@@ -493,6 +493,47 @@ def test_a_plate_lays_each_part_down_as_it_prints(tmp_path: Path) -> None:
         export_plate(on_a_plate(folder, lost))
 
 
+def supports_told(data: bytes) -> dict[str, dict[str, str]]:
+    """What the file tells Bambu Studio and OrcaSlicer of each object, by its
+    id: their own reader's form (`bbs_3mf.cpp`)."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        told = ET.fromstring(archive.read("Metadata/model_settings.config"))
+    assert told.tag == "config"
+    return {o.get("id", ""): {m.get("key", ""): m.get("value", "") for m in o}
+            for o in told.iter("object")}
+
+
+def test_a_plate_says_which_of_its_pieces_get_supports(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    flat = {**part(*plate()), "part": "flat", "name": 'Räder & "Co"',
+            "pieces": pieces((30.0, 20.0, 0), (100.0, 40.0, 90))}
+    pair = {**two_bodies(), "part": "pair", "name": "Pair", "pieces": pieces((200.0, 60.0, 90))}
+    plain = export_plate(on_a_plate(folder, flat, pair))
+    params = on_a_plate(folder, {**flat, "supports": False}, {**pair, "supports": True})
+    result = export_plate(params)
+    data = (folder / result["file"]).read_bytes()
+    root = model_root(data)
+    # A slicer gives the settings of an object that lies there twice to one of
+    # the two alone, so each piece is an object. The mesh is there once.
+    items = [item.get("objectid", "") for item in root.iter(f"{CORE}item")]
+    assert len(set(items)) == 3
+    assert len(list(root.iter(f"{CORE}mesh"))) == 3
+    assert supports_told(data) == {
+        items[0]: {"name": 'Räder & "Co"', "enable_support": "0"},
+        items[1]: {"name": 'Räder & "Co"', "enable_support": "0"},
+        items[2]: {"name": "Pair", "enable_support": "1"},
+    }
+    # Everything lies where it does in the file that says nothing of supports,
+    # which is the one a user opens: that has no slicer settings (F-509).
+    asked = (folder / plain["file"]).read_bytes()
+    assert boxes(root) == boxes(model_root(asked))
+    assert {k: v for k, v in result.items() if k not in ("file", "bytes")} \
+        == {k: v for k, v in plain.items() if k not in ("file", "bytes")}
+    with zipfile.ZipFile(io.BytesIO(asked)) as archive:
+        assert not [name for name in archive.namelist() if name.endswith(".config")]
+    assert export_plate(params) == result
+
+
 def test_the_server_exports_a_plate_and_refuses_a_malformed_one(tmp_path: Path) -> None:
     folder = project(tmp_path)
     spec = {**part(*plate()), "name": "Plate", "pieces": pieces((50.0, 50.0, 0))}
@@ -509,6 +550,8 @@ def test_the_server_exports_a_plate_and_refuses_a_malformed_one(tmp_path: Path) 
         {**good, "parts": [{**spec, "pieces": pieces(*[(50.0, 50.0, 0)] * 301)}]},
         {**good, "parts": [{**spec, "pieces": [{"center_mm": [1.0, 2.0]}]}]},
         {**good, "parts": [{**spec, "orientation": {"up": "sideways"}}]},
+        {**good, "parts": [{**spec, "supports": 1}]},
+        {**good, "parts": [{**spec, "supports": True}, {**spec, "part": "other"}]},
     ]:
         assert server.export_plate(2, bad, ready_kernel())["error"]["code"] \
             == server.INVALID_PARAMS, bad

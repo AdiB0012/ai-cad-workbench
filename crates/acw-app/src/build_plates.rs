@@ -72,6 +72,9 @@ pub struct PieceView {
     /// Where the part's own mesh lies, in plate coordinates, as
     /// [`crate::plate::OnPlate::pose`].
     pub pose: Option<Pose>,
+    /// Whether it prints with supports. `None` while its part's print checks
+    /// wait, and for one that has no body.
+    pub supports: Option<bool>,
     /// What keeps it from lying there.
     pub in_the_way: Vec<InTheWay>,
 }
@@ -162,6 +165,7 @@ fn piece(now: &PieceNow, lying: Option<&Lying>) -> PieceView {
         size_mm,
         turn_deg: now.piece.turn_deg,
         pose: lying.filter(|_| size_mm.is_some()).map(|l| pose(now, l)),
+        supports: now.footprint.and_then(|footprint| footprint.supports),
         in_the_way: now.in_the_way.iter().map(InTheWay::from).collect(),
     }
 }

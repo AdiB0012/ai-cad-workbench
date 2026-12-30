@@ -5,7 +5,7 @@ import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
 import { setLocale } from './i18n/index.svelte';
 import { hasFailed, movePiece, noteCameOut, registerPlateActions, registerPlateRows, showPlate, whyNotArrange } from './plate-actions';
-import { allOnPlates, freePlate, leftOver, openPieces, partsOn, pickedPiece, pickedPlate, pieceCount, pieceName, piecesOf, platesBeside, plateNotes } from './plates';
+import { allOnPlates, freePlate, leftOver, openPieces, partsOn, pickedPiece, pickedPlate, pieceCount, pieceName, piecesOf, platesBeside, plateNotes, supportNote } from './plates';
 import { groupsBesidePlates, piecesNote, plateRowStatus, plateShown } from './print-prep';
 import { View } from './view.svelte';
 
@@ -37,7 +37,7 @@ async function open(project = 'racer') {
 }
 
 const piece = (part: string, copy: number, more: Partial<PieceView> = {}): PieceView =>
-  ({ part, copy, at_mm: [50, 50], size_mm: [10, 10], turn_deg: 0, pose: {}, in_the_way: [], ...more }) as PieceView;
+  ({ part, copy, at_mm: [50, 50], size_mm: [10, 10], turn_deg: 0, pose: {}, supports: false, in_the_way: [], ...more }) as PieceView;
 
 afterEach(() => setLocale('en'));
 
@@ -194,6 +194,21 @@ describe('what is wrong on a plate, in words', () => {
     const gone = [piece('wheel', 1, { pose: null }), piece('wheel', 2, { pose: null })];
     expect(plateNotes(plate(gone), state).map((n) => n.text)).toEqual(['Wheel has nothing to print yet, or does not rebuild.']);
     expect(plateNotes(plate(gone, { printable: null }), state)).toEqual([]);
+  });
+
+  it('names the parts that need supports, unless that is all of them', async () => {
+    await open();
+    const mount = piece('motor_mount', 1, { supports: true });
+    const note = (...pieces: PieceView[]) => supportNote(plate(pieces, { supports: pieces.some((p) => p.supports) }));
+    const some = note(mount, piece('motor_mount', 2, { supports: true }), piece('wheel', 1), piece('nose', 1));
+    expect(some?.text).toBe('Turn supports on in the slicer, but only for Motor mount.');
+    expect(some?.how).toContain('list of objects');
+    expect(note(mount)).toEqual({ text: 'Turn supports on in the slicer.', how: null });
+    expect(note(piece('wheel', 1))).toBeNull();
+    // Not known yet, while a check of a part waits.
+    expect(supportNote(plate([mount, piece('wheel', 1, { supports: null })], { supports: null }))).toBeNull();
+    setLocale('de');
+    expect(note(mount, piece('wheel', 1))?.text).toMatch(/^Stützen im Slicer einschalten, aber nur für .+\.$/);
   });
 
   it('names the parts that found no plate', () => {

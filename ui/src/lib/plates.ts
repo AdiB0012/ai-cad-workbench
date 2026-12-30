@@ -119,6 +119,20 @@ export function plateNotes(plate: BuildPlateView, core: CoreState): PlateNote[] 
   return [...notes.values()].sort((a, b) => Number(b.stops) - Number(a.stops));
 }
 
+/**
+ * What to do about supports in the slicer's own window, where `plate` needs
+ * some. The file carries no settings (F-509), and pieces that need none may
+ * lie nearer to each other than supports reach: with supports on for the whole
+ * plate, these grow into the next piece. So it names the parts to turn them on
+ * for, unless that is all of them.
+ */
+export function supportNote(plate: BuildPlateView): { text: string; how: string | null } | null {
+  if (!plate.supports) return null;
+  const parts = [...new Set(plate.pieces.filter((piece) => piece.supports).map(({ part }) => part))];
+  if (parts.length === partsOn(plate).length) return { text: t('checks.supports'), how: null };
+  return { text: t('plates.supports', { parts: listed(parts.map((part) => partName(part))) }), how: t('plates.supportsHow') };
+}
+
 /** The parts `arrange_plates` found no plate for. */
 export function leftOver(measure: Record<string, unknown>): string | null {
   const left = Array.isArray(measure.left) ? (measure.left as { part: string }[]) : [];

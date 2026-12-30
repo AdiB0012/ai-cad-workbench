@@ -9,6 +9,7 @@
 use std::sync::{Arc, Mutex, RwLock};
 
 use acw_core::rebuild::part_build;
+use acw_core::test_piece::Side;
 use acw_core::transaction::NoJournal;
 use acw_core::{ProjectState, Transactions};
 use acw_print::Catalog;
@@ -341,8 +342,25 @@ fn the_user_picks_the_other_side() {
         .collect();
     assert_eq!(points, [json!("b"), Value::Null]);
 
+    // Sliced, only the hook's block gets supports. The user's file carries no
+    // settings (F-509).
+    let hook = Asked {
+        side: Side::new("mount", "hinge"),
+        point: Some("b".into()),
+        with: Some(Side::new("hook_arm", "stub")),
+    };
+    path.test_piece(&hook).unwrap();
+    let question = path.test_piece_file_question(&hook).unwrap();
+    let told = |request: &Value| -> Vec<Value> {
+        let parts = request["parts"].as_array().unwrap().iter();
+        parts.map(|part| part["supports"].clone()).collect()
+    };
+    assert_eq!(told(question.call()), [json!(false), json!(true)]);
+    let opened = worker.0.lock().unwrap().written[0].clone();
+    assert_eq!(told(&opened), [Value::Null, Value::Null]);
+
     let asked = Asked {
-        side: acw_core::test_piece::Side::new("mount", "hinge"),
+        side: Side::new("mount", "hinge"),
         point: None,
         with: None,
     };

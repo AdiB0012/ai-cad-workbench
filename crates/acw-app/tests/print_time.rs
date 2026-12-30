@@ -2,9 +2,10 @@
 //! a real slicer (F-510): time, filament and support of a plate and of a
 //! table that needs support, what a thicker plate adds in the preview, and
 //! what an undo brings back. A plate with several parts (F-511), whose
-//! pieces the slicer prints where the app put them. The test piece of a
-//! bearing's seat (F-513), which prints in minutes. And a print as the
-//! dialog shows it, on its way to Bambu Connect (F-807).
+//! pieces the slicer prints where the app put them, with support under the
+//! one part alone that needs it. The test piece of a bearing's seat (F-513),
+//! which prints in minutes. And a print as the dialog shows it, on its way to
+//! Bambu Connect (F-807).
 //!
 //! The tests need the worker's Python in `ACW_PYTHON`, as those of
 //! `workflow.rs` do, and the program of Bambu Studio or OrcaSlicer in
@@ -447,6 +448,60 @@ fn a_real_slicer_prints_each_piece_where_the_app_put_it() {
     assert_eq!(
         (&bar["at_mm"], &bar["turn_deg"]),
         (&json!([220.0, 200.0]), &json!(90))
+    );
+    run.stop();
+}
+
+/// F-511, F-504: on a plate where one part needs support, the slicer gives it
+/// to that part alone, as when each is printed by itself. Two bars with an eye
+/// through them lie as near to a block as the app puts them. With support for
+/// everything, the slicer props the eyes up too, and the feet of its trees run
+/// into the block: it then refuses the plate (ACW-258).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON and a slicer in ACW_SLICER"]
+fn only_the_part_that_needs_support_gets_it_on_a_plate() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = start(dir.path(), None);
+    let table = [
+        (10.0, 10.0, 0.0, json!(15.0)),
+        (40.0, 40.0, 15.0, json!(3.0)),
+    ];
+    part(&run, "table", &table);
+    part(&run, "block", &[(10.0, 84.0, 0.0, json!(10.0))]);
+    part(&run, "bar", &[(4.0, 78.0, 0.0, json!(7.0))]);
+    run.edit(
+        "add_sketch",
+        json!({ "part": "bar", "id": "eyes_outline", "intent": "A pin goes through each end",
+                "on": { "plane": "YZ", "offset_mm": -10 },
+                "entities": [{ "id": "a", "circle": { "centre_mm": [-36, 3.5], "d_mm": 3 } },
+                             { "id": "b", "circle": { "centre_mm": [36, 3.5], "d_mm": 3 } }] }),
+    );
+    run.edit(
+        "add_extrude",
+        json!({ "part": "bar", "id": "eyes", "intent": "The eyes", "profile": "eyes_outline",
+                "distance_mm": 20, "operation": "cut" }),
+    );
+    let alone = ["table", "bar", "block"].map(|part| of(&run, part));
+    assert_eq!(
+        alone.each_ref().map(|part| part["supports"].clone()),
+        [true, false, false]
+    );
+    let pieces = [("table", 1), ("block", 1), ("bar", 2)];
+    let pieces = pieces.map(|(part, count)| json!({ "part": part, "count": count }));
+    run.edit("arrange_plates", json!({ "pieces": pieces }));
+    let plate = sliced("the plate", || run.slices()["slicing"]["plates"][0].clone());
+    println!(
+        "F-511 a plate with one part on supports: {}",
+        plate["sliced"]
+    );
+    assert_eq!(plate["supports"], true);
+    let (all, one) = (
+        number(&plate, "support_grams"),
+        number(&alone[0], "support_grams"),
+    );
+    assert!(
+        one > 0.5 && (all - one).abs() < 0.02 * one,
+        "{all} g for {one} g"
     );
     run.stop();
 }

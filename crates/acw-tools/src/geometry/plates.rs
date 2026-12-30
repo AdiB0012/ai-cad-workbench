@@ -82,6 +82,13 @@ pub enum Blocked {
     TooNear(PieceId),
 }
 
+impl PieceNow {
+    /// Whether it gets supports, as far as that is known.
+    pub fn supports(&self) -> bool {
+        self.footprint.and_then(|footprint| footprint.supports) == Some(true)
+    }
+}
+
 impl PlateNow {
     /// The first piece that cannot print where it lies, and why: one that
     /// lies past the plate before one that runs into another.
@@ -425,9 +432,19 @@ impl Gate {
         }
         let supports = plate.supports()?;
         let version = plate.version.clone()?;
-        let (request, metadata) = self.plate_request(state, &plate).ok()?;
+        let (mut request, metadata) = self.plate_request(state, &plate).ok()?;
         let fine = resolution::tag(state.export_resolution());
-        let key = format!("{version}{fine} plate {}", Value::Object(metadata));
+        let told = supports.then(|| {
+            tell_supports(&mut request, |_, part| {
+                let mut on_it = plate.pieces.iter().filter(|now| now.piece.part == part);
+                on_it.any(PieceNow::supports)
+            })
+        });
+        let key = format!(
+            "{version}{fine} plate {}{}",
+            Value::Object(metadata),
+            told.unwrap_or_default()
+        );
         let file = self.files.get(&key);
         let question = file
             .is_none()
@@ -443,6 +460,25 @@ impl Gate {
         };
         Some((slice, question))
     }
+}
+
+/// Says in `request`, the worker's for the file of a plate, which of its parts
+/// get supports: `gets` says it of a part by its place in the request and its
+/// id. Bambu Studio and OrcaSlicer then give the others none, so these print
+/// as they do alone, and need no more room than the packer left them.
+///
+/// It is for the file the app has sliced, which nobody sees. The one the user
+/// opens carries no settings (F-509). Answers what tells this file from one
+/// that says something else.
+pub(super) fn tell_supports(request: &mut Value, gets: impl Fn(usize, &str) -> bool) -> String {
+    let mut told = String::from(" supports ");
+    let parts = request["parts"].as_array_mut();
+    for (at, part) in parts.into_iter().flatten().enumerate() {
+        let supports = gets(at, part["part"].as_str().unwrap_or_default());
+        part["supports"] = json!(supports);
+        told.push(if supports { '1' } else { '0' });
+    }
+    told
 }
 
 /// What a slicer, and the program that prints it, shows the plate `number`

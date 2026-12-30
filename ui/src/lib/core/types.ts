@@ -2777,6 +2777,8 @@ export interface PieceView extends PieceId {
   turn_deg: number;
   /** Where the part's own mesh lies, as {@link OnPlate.pose}. */
   pose: Pose | null;
+  /** It prints with supports. `null` while its part's print checks wait, and for one that has no body. */
+  supports: boolean | null;
   /** What keeps it from lying there: past the plate's edge, in another piece, or nearer to one than a slicer puts them, which prints all the same. */
   in_the_way: { what: 'plate' | 'piece' | 'too_near'; piece: PieceId | null }[];
 }

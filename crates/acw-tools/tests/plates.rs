@@ -657,6 +657,48 @@ fn a_part_with_supports_keeps_its_distance() {
     assert_eq!(file.measure["supports"], true);
 }
 
+/// The file the app has sliced says which parts get supports, so that the
+/// slicer gives none to the others, which lie nearer to each other than its
+/// supports reach. The one the user opens carries no settings (F-509).
+#[test]
+fn only_the_parts_that_need_supports_are_sliced_with_them() {
+    let (mut path, worker) = project(&[
+        ("bar", 80.0, 10.0),
+        ("cube", 40.0, 40.0),
+        ("hook", 40.0, 40.0),
+    ]);
+    let told = |request: &Value| -> Vec<(String, Value)> {
+        let parts = request["parts"].as_array().unwrap().iter();
+        parts
+            .map(|p| (p["part"].as_str().unwrap().into(), p["supports"].clone()))
+            .collect()
+    };
+    arrange(&mut path, &[("bar", 2), ("cube", 1), ("hook", 1)]);
+    now(&mut path);
+    let question = path.plate_file_question(1).unwrap();
+    let expected = [("bar", false), ("cube", false), ("hook", true)];
+    assert_eq!(
+        told(question.call()),
+        expected.map(|(part, supports)| (part.to_owned(), json!(supports)))
+    );
+    let to_slice = path.plate_to_slice(1).unwrap();
+    assert!(to_slice.supports);
+
+    done(&mut path, "export_plate", json!({ "plate": 1 }));
+    let mut opened = question.call().clone();
+    for part in opened["parts"].as_array_mut().unwrap() {
+        part.as_object_mut().unwrap().remove("supports");
+    }
+    assert_eq!(worker.written.lock().unwrap()[0], opened);
+
+    // Without a part that needs them, supports are off for the whole plate.
+    arrange(&mut path, &[("bar", 2), ("cube", 1)]);
+    now(&mut path);
+    assert!(!path.plate_to_slice(1).unwrap().supports);
+    let question = path.plate_file_question(1).unwrap();
+    assert!(told(question.call()).iter().all(|(_, s)| s.is_null()));
+}
+
 /// The file holds each part once and every piece where the window shows it.
 /// It is named after the plate's version, which a move changes.
 #[test]
