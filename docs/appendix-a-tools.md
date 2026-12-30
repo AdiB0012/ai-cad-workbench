@@ -951,7 +951,7 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 | `delete_parameter@1` | yes | propose | safe | Remove a parameter that nothing uses. | F-102, F-107 |
 | `set_feature@1` | yes | propose | safe | Change inputs of an existing feature, suppress it or move it. Fields the call leaves out keep their value. | F-107 |
 | `add_sketch@1` | yes | propose | safe | A sketch on a base plane or a planar face. Draw a rect, slot, polygon, circle, wing or closed spline as one entity, and other outlines from lines and arcs. | F-101, F-106 |
-| `edit_sketch@1` | yes | propose | safe | Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id. | F-101, F-106, F-107 |
+| `edit_sketch@1` | yes | propose | safe | Add, change or delete entities of a sketch. | F-101, F-106, F-107 |
 | `add_extrude@1` | yes | propose | safe | Extrude a sketch's closed loops: a new body, or add, cut or intersect. | F-101 |
 | `add_revolve@1` | yes | propose | safe | Revolve a sketch's closed loops about an axis with a sense (Appendix B, 5.2). | F-101 |
 | `add_fillet@1` | yes | propose | safe | Round edges named by the two faces they lie between (Appendix B, 4.3). | F-101, F-106 |

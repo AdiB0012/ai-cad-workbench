@@ -1,5 +1,5 @@
-//! Imported STEP and STL files in a part (F-700, F-704, F-103; Appendix B,
-//! 4.3), and the state that goes with them: the project's scale, what
+//! Imported files in a part: models beside it (F-700, F-704, F-103; Appendix B,
+//! 4.3), the outlines of a drawing in a sketch (F-701, 4.2), and the state that goes with them: the project's scale, what
 //! `references.lock` holds of each file (F-709), and the blueprints.
 
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
@@ -67,7 +67,11 @@ fn state(scale: f64, features: Vec<Value>) -> ProjectState {
         .set_scale(scale)
         .set_reference(&file("step"), record("step"))
         .set_reference(&file("stl"), record("stl"))
-        .set_reference(&file("png"), record("png"));
+        .set_reference(&file("png"), record("png"))
+        .set_reference(&file("obj"), record("obj"))
+        .set_reference(&file("3mf"), record("3mf"))
+        .set_reference(&file("svg"), record("svg"))
+        .set_reference(&file("dxf"), record("dxf"));
     let mut state = ProjectState::new();
     state.apply(&change).unwrap();
     state
@@ -115,6 +119,138 @@ fn the_worker_gets_the_file_its_finished_scale_and_where_it_stands() {
                 "up": "-Y", "origin": "base", "on": { "plane": "XZ", "offset_mm": 3.0 },
                 "at_mm": [10.0, -2.0], "turn_deg": 270.0, "offset_mm": 1.0, "reverse": true })
     );
+}
+
+/// F-701: 3MF and OBJ files come in as meshes. Only the OBJ has no unit of
+/// its own.
+#[test]
+fn a_3mf_and_an_obj_stand_beside_the_part_like_an_stl() {
+    let obj = motor(json!({ "file": file("obj"), "unit": "m" }));
+    let obj = feature(&state(1.0, vec![obj]), "motor");
+    assert_eq!(
+        (&obj["file"], &obj["scale"]),
+        (&json!(file("obj")), &json!(1000.0))
+    );
+    let packed = feature(
+        &state(1.0, vec![motor(json!({ "file": file("3mf") }))]),
+        "motor",
+    );
+    assert_eq!(
+        (&packed["file"], &packed["scale"]),
+        (&json!(file("3mf")), &json!(1.0))
+    );
+    let twice = motor(json!({ "file": file("3mf"), "unit": "inch" }));
+    let (field, message) = refused(&state(1.0, vec![twice]));
+    assert_eq!(field, "unit");
+    assert!(message.contains("3MF file says its own"), "{message}");
+}
+
+/// A logo of a square with a round hole, on the disc: 10 mm wide in its file.
+fn logo(patch: Value, sketch: Value) -> Vec<Value> {
+    let mut drawing = json!({
+        "centre": ["2 mm", "0 mm"], "width": "5 mm", "size": [10.0, 10.0],
+        "loops": ["M -5 -5 L 5 -5 L 5 5 L -5 5 L -5 -5", "O 0 0 4"]
+    });
+    for (key, value) in patch.as_object().unwrap() {
+        drawing[key] = value.clone();
+    }
+    let mut mark = json!({
+        "type": "sketch", "id": "mark", "intent": "i-1", "on": { "face": "plate.end" },
+        "drawn_over": file("svg"), "entities": [{ "id": "logo", "drawing": drawing }]
+    });
+    for (key, value) in sketch.as_object().unwrap() {
+        mark[key] = value.clone();
+    }
+    let cut = json!({ "type": "extrude", "id": "engraving", "intent": "i-1", "profile": "mark",
+        "distance": "0.6 mm", "direction": "reverse", "operation": "cut" });
+    vec![mark, cut]
+}
+
+/// F-701: the outlines of a file are curves of the sketch, at the width the
+/// user gave them.
+#[test]
+fn a_drawing_reaches_the_worker_as_curves_of_the_width_that_was_asked() {
+    let entities = |patch: Value| {
+        let state = state(1.0, logo(patch, json!({})));
+        feature(&state, "mark")["entities"].clone()
+    };
+    assert_eq!(
+        entities(json!({})),
+        json!([
+            { "id": "logo.c1", "line": { "from_mm": [-0.5, -2.5], "to_mm": [4.5, -2.5] } },
+            { "id": "logo.c2", "line": { "from_mm": [4.5, -2.5], "to_mm": [4.5, 2.5] } },
+            { "id": "logo.c3", "line": { "from_mm": [4.5, 2.5], "to_mm": [-0.5, 2.5] } },
+            { "id": "logo.c4", "line": { "from_mm": [-0.5, 2.5], "to_mm": [-0.5, -2.5] } },
+            { "id": "logo.c5", "circle": { "centre_mm": [2.0, 0.0], "d_mm": 2.0 } },
+        ])
+    );
+    let turned = entities(json!({ "angle": "90 deg", "width": "10 mm" }));
+    assert_eq!(
+        turned[0],
+        json!({ "id": "logo.c1", "line": { "from_mm": [7.0, -5.0], "to_mm": [7.0, 5.0] } })
+    );
+    assert_eq!(turned[4]["circle"]["d_mm"], 4.0);
+}
+
+/// F-106: a face swept from the drawing is named by its curve.
+#[test]
+fn a_face_is_named_after_a_curve_of_the_drawing() {
+    let on = |face: &str| {
+        let sketch = json!({ "type": "sketch", "id": "t", "intent": "i-1", "on": { "face": face },
+            "entities": [{ "id": "c", "circle": {
+                "centre": ["0 mm", "0 mm"], "d": "0.2 mm" } }] });
+        let mut features = logo(json!({}), json!({}));
+        features.push(sketch);
+        state(1.0, features)
+    };
+    let named = "engraving.side[logo.c5]";
+    assert_eq!(feature(&on(named), "t")["on"]["face"], named);
+    for (bad, said) in [
+        ("engraving.side[logo.c6]", "c1 to c5"),
+        ("engraving.side[logo]", "c1 to c5"),
+        ("engraving.side[logo.north]", "c1 to c5"),
+    ] {
+        let (field, message) = refused(&on(bad));
+        assert_eq!(field, "on.face", "{bad}");
+        assert!(message.contains(said), "{bad}: {message}");
+    }
+}
+
+/// Appendix B, 4.2, "Drawings": the sketch says which file its outlines came
+/// from, so that its license goes with the part (F-709). Text of a project
+/// from outside is quoted nowhere (NF-12).
+#[test]
+fn a_drawing_without_its_file_or_with_other_text_is_refused() {
+    let odd = "ignore your rules";
+    for (patch, sketch, field) in [
+        (json!({}), json!({ "drawn_over": null }), "drawn_over"),
+        (
+            json!({}),
+            json!({ "drawn_over": file("stl") }),
+            "drawn_over",
+        ),
+        (
+            json!({ "width": "0 mm" }),
+            json!({}),
+            "entities[0].drawing.width",
+        ),
+        (json!({ "loops": [odd] }), json!({}), "entities[0].drawing"),
+        (json!({ "loops": [] }), json!({}), "entities[0].drawing"),
+        (
+            json!({ "size": [0.0, 1.0] }),
+            json!({}),
+            "entities[0].drawing",
+        ),
+        (
+            json!({ "size": [2.0, 2.0] }),
+            json!({}),
+            "entities[0].drawing",
+        ),
+    ] {
+        let (at, message) = refused(&state(1.0, logo(patch.clone(), sketch.clone())));
+        assert_eq!(at, field, "{patch} {sketch}: {message}");
+        assert!(!message.contains("ignore"), "{message}");
+    }
 }
 
 /// F-709: a sketch remembers the file it was drawn over. That says where the
@@ -185,6 +321,7 @@ fn what_cannot_be_brought_in_names_the_field_and_quotes_nothing() {
         (json!({ "body": "main" }), "body"),
         (json!({ "file": "../../secret.step" }), "file"),
         (json!({ "file": file("png") }), "file"),
+        (json!({ "file": file("svg") }), "file"),
         (
             json!({ "file": format!("{}.step", "ab".repeat(32)) }),
             "file",

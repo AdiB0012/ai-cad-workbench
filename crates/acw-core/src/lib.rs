@@ -76,6 +76,7 @@ pub mod carried;
 pub mod component;
 pub mod decisions;
 pub mod display;
+pub mod drawing;
 pub mod error;
 pub mod explain;
 pub mod expr;

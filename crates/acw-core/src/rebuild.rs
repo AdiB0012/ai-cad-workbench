@@ -28,18 +28,19 @@ use sha2::{Digest, Sha256};
 use crate::assembly::Pose;
 use crate::carried;
 use crate::component;
+use crate::drawing;
 use crate::error::Error;
 use crate::expr::parse;
 use crate::fits::{ArmUse, FitPoint, FitSize, FitUse, Fits, TailUse};
 use crate::graph::{
     self, AlignmentPin, AxisRef, BaseAxis, BasePlane, Boolean, BooleanOperation, Chamfer, Circle,
-    CircleEntity, Component, Count, CrossPartRef, Direction, Dovetail, DovetailEnd, Entity, Expect,
-    Extrude, FaceRef, Feature, FileUnit, Fillet, FitClass, FitCorrection, Hole, HoleAt, HoleKind,
-    HolePoint, Import, InterfaceRef, Loft, MAIN_BODY, Mirror, NamedEdgeRef, Operation, PartGraph,
-    Pattern, Pin, PinEnd, PlaneRef, Point, Polygon, Rect, Revolve, Roof, RoofShape, SCHEMA_VERSION,
-    Shell, ShellDirection, Sketch, SketchOn, SketchPlane, Slot, SlotRun, Smooth, SnapEnd, SnapFit,
-    SplineEntity, SplitEnd, SplitJoint, SplitShape, StandardAt, StandardPart, Sweep, Text,
-    TextStyle, Tilt, Up, Wing,
+    CircleEntity, Component, Count, CrossPartRef, Direction, Dovetail, DovetailEnd, Drawing,
+    Entity, Expect, Extrude, FaceRef, Feature, FileUnit, Fillet, FitClass, FitCorrection, Hole,
+    HoleAt, HoleKind, HolePoint, Import, InterfaceRef, Loft, MAIN_BODY, Mirror, NamedEdgeRef,
+    Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Polygon, Rect, Revolve, Roof,
+    RoofShape, SCHEMA_VERSION, Shell, ShellDirection, Sketch, SketchOn, SketchPlane, Slot, SlotRun,
+    Smooth, SnapEnd, SnapFit, SplineEntity, SplitEnd, SplitJoint, SplitShape, StandardAt,
+    StandardPart, Sweep, Text, TextStyle, Tilt, Up, Wing,
 };
 use crate::interface::{self, Drawn, HOLE_POINTS, Interface, Made, Outline};
 use crate::memo::{Around, Memo};
@@ -47,7 +48,7 @@ use crate::mirrored;
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
 use crate::pieces;
-use crate::reference::Format;
+use crate::reference::{self, Format};
 use crate::shape::{self, Across, Curve};
 use crate::sketch_frame::{SketchFrame, in_plane};
 use crate::spline::{self, Spline};
@@ -764,6 +765,9 @@ fn drawn(id: &str, side: &shape::Side) -> Value {
         Curve::Arc { from, through, to } => {
             json!({ "id": name, "arc": { "from_mm": from, "through_mm": through, "to_mm": to } })
         }
+        Curve::Circle { centre, d } => {
+            json!({ "id": name, "circle": { "centre_mm": centre, "d_mm": d } })
+        }
         Curve::Spline(spline) => json!({ "id": name, "spline": spline.to_request() }),
     }
 }
@@ -1475,6 +1479,10 @@ impl<'g> Resolver<'g> {
                 ("circle with a roof", sides.map(str::to_owned).collect())
             }
             Entity::Wing(_) => ("wing", shape::WING_SIDES.map(str::to_owned).into()),
+            Entity::Drawing(e) => {
+                let curves = drawing::count(&e.drawing.loops);
+                ("drawing", (0..curves).map(drawing::name).collect())
+            }
             Entity::Outline(e) if self.outline_sides(&e.outline.interface).is_some() => {
                 let sides = self.outline_sides(&e.outline.interface).unwrap_or_default();
                 ("rectangle", sides.into_iter().map(str::to_owned).collect())
@@ -1489,7 +1497,7 @@ impl<'g> Resolver<'g> {
                     None => Ok(()),
                     Some(_) => Err(format!(
                         "{id:?} is one curve, so its face is side[{id}]; only a rectangle, a \
-                         slot, a polygon or a wing has sides of its own"
+                         slot, a polygon, a wing or a drawing has sides of its own"
                     )),
                 };
             }
@@ -1498,7 +1506,9 @@ impl<'g> Resolver<'g> {
             return Ok(());
         }
         let list = match (entity, sides.first(), sides.last()) {
-            (Entity::Polygon(_), Some(first), Some(last)) => format!("{first} to {last}"),
+            (Entity::Polygon(_) | Entity::Drawing(_), Some(first), Some(last)) => {
+                format!("{first} to {last}")
+            }
             _ => sides.join(", "),
         };
         Err(format!(
@@ -1521,7 +1531,7 @@ impl<'g> Resolver<'g> {
                 let sides = self.shape("", "", entity)?.ok()?;
                 match sides.iter().find(|s| s.name == side)?.curve {
                     Curve::Line { from, to } => Some([from, to]),
-                    Curve::Arc { .. } | Curve::Spline(_) => None,
+                    Curve::Arc { .. } | Curve::Circle { .. } | Curve::Spline(_) => None,
                 }
             }
         }
@@ -2108,8 +2118,7 @@ impl<'g> Resolver<'g> {
         if let Some(file) = &f.drawn_over {
             // Nothing here quotes a name the rules do not allow (NF-12).
             if Format::of(file).is_none() {
-                let why = "a file is named by its SHA-256 and step, stl, png, jpg or webp";
-                return Err(self.slip(id, "drawn_over", why));
+                return Err(self.slip(id, "drawn_over", reference::NAMED));
             }
             if !self.pinned.files.contains(file) {
                 return Err(self.error(
@@ -2189,6 +2198,19 @@ impl<'g> Resolver<'g> {
                 });
                 continue;
             }
+            if matches!(entity, Entity::Drawing(_))
+                && !f
+                    .drawn_over
+                    .as_deref()
+                    .and_then(Format::of)
+                    .is_some_and(Format::is_drawing)
+            {
+                return Err(self.slip(
+                    id,
+                    "drawn_over",
+                    "a sketch with a drawing names the svg or dxf file it came from",
+                ));
+            }
             // The worker gets a shape as the curves it is made of.
             if let Some(sides) = self.shape(id, &field, entity) {
                 entities.extend(sides?.iter().map(|side| drawn(entity.id(), side)));
@@ -2219,7 +2241,8 @@ impl<'g> Resolver<'g> {
                 | Entity::Slot(_)
                 | Entity::Polygon(_)
                 | Entity::Wing(_)
-                | Entity::Outline(_) => continue,
+                | Entity::Outline(_)
+                | Entity::Drawing(_) => continue,
             });
         }
         if entities.is_empty() {
@@ -2255,6 +2278,7 @@ impl<'g> Resolver<'g> {
             Entity::Rect(e) => Some(self.rect(id, &format!("{field}.rect"), &e.rect)),
             Entity::Slot(e) => Some(self.slot(id, &format!("{field}.slot"), &e.slot)),
             Entity::Polygon(e) => Some(self.polygon(id, &format!("{field}.polygon"), &e.polygon)),
+            Entity::Drawing(e) => Some(self.drawing(id, &format!("{field}.drawing"), &e.drawing)),
         }
     }
 
@@ -2459,6 +2483,16 @@ impl<'g> Resolver<'g> {
         Ok(shape::slot(place, between, width))
     }
 
+    /// The outlines of a drawing as wide as it says (F-701).
+    fn drawing(&self, id: &str, field: &str, e: &Drawing) -> Result<Vec<shape::Side>, Error> {
+        let loops = drawing::read(e).map_err(|why| self.slip(id, field, why))?;
+        let centre = self.place(id, &format!("{field}.centre"), &e.centre)?;
+        let at = format!("{field}.width");
+        let width = self.positive(id, &at, &e.width)?;
+        let place = shape::Place::new(centre, self.shape_angle(id, field, e.angle.as_deref())?);
+        Ok(drawing::sides(&loops, width / e.size[0], place))
+    }
+
     fn polygon(&self, id: &str, field: &str, e: &Polygon) -> Result<Vec<shape::Side>, Error> {
         let centre = self.place(id, &format!("{field}.centre"), &e.centre)?;
         let at = format!("{field}.sides");
@@ -2551,7 +2585,7 @@ impl<'g> Resolver<'g> {
         // over. No published profile does.
         let folded = sides.iter().find(|side| match &side.curve {
             Curve::Spline(curve) => curve.crosses_itself().is_some(),
-            Curve::Line { .. } | Curve::Arc { .. } => false,
+            Curve::Line { .. } | Curve::Arc { .. } | Curve::Circle { .. } => false,
         });
         if let Some(side) = folded {
             let (at, mend) = if tail.given {
@@ -2877,6 +2911,7 @@ impl<'g> Resolver<'g> {
             Entity::Polygon(_) => Some(("polygon", e.id())),
             Entity::Wing(_) => Some(("wing", e.id())),
             Entity::Outline(_) => Some(("interface's outline", e.id())),
+            Entity::Drawing(_) => Some(("drawing", e.id())),
             Entity::Spline(s) if s.spline.closed => Some(("spline", e.id())),
             Entity::Line(_) | Entity::Arc(_) | Entity::Point(_) | Entity::Spline(_) => None,
         });
@@ -3215,7 +3250,7 @@ impl<'g> Resolver<'g> {
                 Curve::Arc { from, through, .. } => {
                     json!({ "at_mm": from, "via_mm": through, "role": role })
                 }
-                Curve::Spline(_) => Value::Null,
+                Curve::Circle { .. } | Curve::Spline(_) => Value::Null,
             }
         };
         Ok(sides.iter().map(corner).collect())
@@ -4142,12 +4177,12 @@ impl<'g> Resolver<'g> {
         // What the file is stands in its name. Nothing here quotes a name
         // the rules do not allow: it came with the project's files (NF-12).
         let format = match Format::of(&f.file) {
-            Some(format) if !format.is_image() => format,
+            Some(format) if format.is_model() => format,
             _ => {
                 return Err(self.slip(
                     id,
                     "file",
-                    "a file is named by its SHA-256 and step or stl",
+                    "a model is named by its SHA-256 and step, stl, 3mf or obj",
                 ));
             }
         };
@@ -4158,11 +4193,11 @@ impl<'g> Resolver<'g> {
                 "references.lock does not list this file; bring it in again",
             ));
         }
-        if f.unit.is_some() && format != Format::Stl {
+        if f.unit.is_some() && !format.takes_unit() {
             return Err(self.slip(
                 id,
                 "unit",
-                "only an STL file takes a unit; a STEP file says its own",
+                "only an STL or OBJ file takes a unit; a STEP or 3MF file says its own",
             ));
         }
         let unit = f.unit.map_or(1.0, FileUnit::mm);

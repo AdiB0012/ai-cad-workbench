@@ -29,6 +29,7 @@ pub mod component;
 pub mod core_executor;
 pub mod decisions;
 pub mod delete;
+pub mod drawing;
 pub mod edit;
 pub mod envelope;
 pub mod error;

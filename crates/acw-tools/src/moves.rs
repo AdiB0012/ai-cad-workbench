@@ -214,6 +214,10 @@ fn outwards(extrude: &Value, sketch: &Value, curve: &str) -> Option<f64> {
 /// How far the straight side `curve` of a shape moves away from where the
 /// middle of the shape was. `None` when it turns, or is no side of a shape.
 fn slide(was: &Value, now: &Value, curve: &str) -> Option<f64> {
+    // Which side of a line in a drawing is inside, its middle does not say.
+    if acw_core::drawing::place(curve).is_some() {
+        return None;
+    }
     let (from, to) = line(was, curve)?;
     let (new_from, new_to) = line(now, curve)?;
     let [x, y] = [to[0] - from[0], to[1] - from[1]];

@@ -1,5 +1,5 @@
-//! `add_import@1`: a STEP or STL file in a part, to design around or after
-//! (F-700, F-704, F-103; Appendix A, 2.37; Appendix B, 4.3).
+//! `add_import@1`: a STEP, STL, 3MF or OBJ file in a part, to design around or
+//! after (F-700, F-701, F-704, F-103; Appendix A, 2.37; Appendix B, 4.3).
 //!
 //! An import is a reference like a bought component: it stands beside the
 //! part's bodies, and is in no volume, no check and no export.
@@ -15,7 +15,7 @@ use crate::tools::keep_reference::EXAMPLE_MODEL;
 use crate::tools::set_orientation::Upward;
 use crate::types::{Angle, BBox, Id, Intent, Length, PlaneRef, Point};
 
-/// What one unit of an STL file is.
+/// What one unit of an STL or OBJ file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -43,11 +43,11 @@ pub struct AddImportInput {
     pub part: Id,
     pub id: Id,
     pub intent: Intent,
-    /// A STEP or STL file the project holds (keep_reference).
-    #[schemars(extend("pattern" = r"^[0-9a-f]{64}\.(step|stl)$"))]
+    /// A STEP, STL, 3MF or OBJ file the project holds (keep_reference).
+    #[schemars(extend("pattern" = r"^[0-9a-f]{64}\.(step|stl|3mf|obj)$"))]
     pub file: String,
-    /// What one unit of an STL file is. Default: mm. A STEP file says it
-    /// itself.
+    /// What one unit of an STL or OBJ file is. Default: mm. A STEP or 3MF
+    /// file says it itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<FileUnit>,
     /// It is as large as the real thing, so the project's scale makes it
@@ -80,15 +80,23 @@ impl Validate for AddImportInput {
     fn validate(&self) -> Result<(), Problem> {
         use acw_core::reference::Format;
         match Format::of(&self.file) {
-            Some(Format::Stl) => Ok(()),
-            Some(Format::Step) if self.unit.is_none() => Ok(()),
-            Some(Format::Step) => Err(Problem::new(
-                "unit",
-                "a STEP file says itself what its unit is; leave unit out",
+            Some(format) if format.is_model() => {
+                if self.unit.is_none() || format.takes_unit() {
+                    return Ok(());
+                }
+                Err(Problem::new(
+                    "unit",
+                    "a STEP or 3MF file says itself what its unit is; leave unit out",
+                ))
+            }
+            Some(format) if format.is_drawing() => Err(Problem::new(
+                "file",
+                "an SVG or DXF file is a drawing; add_drawing makes a sketch of it",
             )),
             _ => Err(Problem::new(
                 "file",
-                "an import is a STEP or STL file of the project, by its name in references/",
+                "an import is a STEP, STL, 3MF or OBJ file of the project, by its name in \
+                 references/",
             )),
         }
     }
@@ -99,7 +107,7 @@ impl Validate for AddImportInput {
 #[serde(deny_unknown_fields)]
 pub struct ImportMeasure {
     pub bbox_mm: BBox,
-    /// None of an STL file that is no closed body
+    /// None of a file of triangles that is no closed body
     pub solid_count: u32,
     pub face_count: u32,
 }
@@ -115,8 +123,8 @@ impl Tool for AddImport {
         risk: Risk::NeverAi,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "The user puts a STEP or STL file of the project into a part, to design around. It is a reference: in no volume, check or export, and it cuts nothing.",
-        requirements: &["F-700", "F-704", "F-103"],
+        summary: "The user puts a STEP, STL, 3MF or OBJ file of the project into a part, to design around. It is a reference: in no volume, check or export, and it cuts nothing.",
+        requirements: &["F-700", "F-701", "F-704", "F-103"],
         errors: &FEATURE_ERRORS,
     };
     type Input = AddImportInput;

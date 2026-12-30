@@ -59,8 +59,20 @@ pub const WING_SIDES: [&str; 3] = ["upper", "lower", "trailing"];
 /// One line, arc or smooth curve of a shape, run counter-clockwise.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Curve {
-    Line { from: P, to: P },
-    Arc { from: P, through: P, to: P },
+    Line {
+        from: P,
+        to: P,
+    },
+    Arc {
+        from: P,
+        through: P,
+        to: P,
+    },
+    /// A whole circle, which only a drawing has beside other curves.
+    Circle {
+        centre: P,
+        d: f64,
+    },
     Spline(Spline),
 }
 
@@ -107,7 +119,7 @@ impl Place {
     }
 
     /// A point of the shape's own frame in the sketch's.
-    fn at(&self, [x, y]: P) -> P {
+    pub(crate) fn at(&self, [x, y]: P) -> P {
         let ([cx, cy], [cos, sin]) = (self.centre, self.east);
         [cx + (cos * x - sin * y), cy + (sin * x + cos * y)]
     }
@@ -339,6 +351,7 @@ mod tests {
     fn ends(side: &Side) -> (P, P) {
         match &side.curve {
             Curve::Line { from, to } | Curve::Arc { from, to, .. } => (*from, *to),
+            Curve::Circle { .. } => panic!("no shape has one"),
             Curve::Spline(spline) => (spline.poles[0], spline.poles[spline.poles.len() - 1]),
         }
     }

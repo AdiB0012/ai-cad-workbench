@@ -43,7 +43,7 @@ FIT = 2e-4
 # An arc that bulges less than this is a line.
 FLAT = 1e-5
 # A curve shorter than this is a point.
-SHORT = 1e-5
+SHORT = 5e-5
 # Arcs whose points lie this near to one circle are on that circle.
 SAME = 5e-5
 
