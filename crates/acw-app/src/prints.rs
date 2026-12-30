@@ -5,10 +5,13 @@
 //!
 //! Each record also lists the holes, seats and joints it still shows, with
 //! what the user said of them (F-904). A test piece lists those it was cut
-//! round (F-513).
+//! round (F-513). A failed print says what went wrong, and the next one names
+//! the failed one it answers (F-907).
+
+use std::collections::BTreeSet;
 
 use acw_core::fits::FitPoint;
-use acw_core::prints::{self, PrintRecord, PrintResult, Verdict};
+use acw_core::prints::{self, Cause, PrintRecord, PrintResult, Verdict};
 use acw_core::rebuild::part_build;
 use acw_core::{Evaluation, ProjectState};
 use acw_print::Target;
@@ -67,6 +70,44 @@ pub struct PrintView {
     pub whole: bool,
     /// The part is Fit confirmed by this print (F-900).
     pub confirmed: bool,
+    /// What went wrong, where the user said so (F-907).
+    pub failure: Option<FailureView>,
+    /// The failed print of the part it was the next try after.
+    pub answers: Option<Answered>,
+}
+
+/// What went wrong with a print, as the user said it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FailureView {
+    pub cause: Cause,
+    pub photo: Option<PhotoView>,
+}
+
+/// The user's photo of a print.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PhotoView {
+    /// Its file in the project, which the window gets as an image.
+    pub file: String,
+    /// The project's folder lacks it, as after a clone: git leaves photos
+    /// out.
+    pub missing: bool,
+}
+
+impl PhotoView {
+    pub(crate) fn of(record: &PrintRecord, missing: &BTreeSet<String>) -> Option<Self> {
+        let file = record.failure.as_ref()?.photo.clone()?;
+        let missing = missing.contains(&file);
+        Some(Self { file, missing })
+    }
+}
+
+/// A failed print that a later one answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Answered {
+    pub id: u64,
+    pub at: String,
+    /// `None` where the user did not say what went wrong.
+    pub cause: Option<Cause>,
 }
 
 /// One hole, seat or joint of a print, and what the user said of it.
@@ -111,8 +152,14 @@ pub struct PartPrints {
 }
 
 /// The print records of `part`. A part without records costs nothing; one
-/// with records is resolved once.
-pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> PartPrints {
+/// with records is resolved once. `missing` names the files the project's
+/// folder lacks.
+pub fn of_part(
+    model: &ProjectState,
+    part: &str,
+    values: &Evaluation,
+    missing: &BTreeSet<String>,
+) -> PartPrints {
     let mut records = model.prints_of(part).peekable();
     if records.peek().is_none() {
         return PartPrints::default();
@@ -155,6 +202,18 @@ pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> PartPri
                     .outdated_by
                     .clone()
                     .filter(|edit| !edit.is_empty() && outdated),
+                failure: record.failure.as_ref().map(|failure| FailureView {
+                    cause: failure.cause,
+                    photo: PhotoView::of(record, missing),
+                }),
+                answers: record.answers.and_then(|answered| {
+                    let before = model.print(answered)?;
+                    Some(Answered {
+                        id: answered,
+                        at: before.at.clone(),
+                        cause: before.failure.as_ref().map(|failure| failure.cause),
+                    })
+                }),
             }
         })
         .collect();
@@ -343,7 +402,7 @@ mod tests {
                     ),
             )
             .unwrap();
-        let views = of_part(&state, "plate", &state.params().evaluate()).prints;
+        let views = of_part(&state, "plate", &state.params().evaluate(), &BTreeSet::new()).prints;
         assert_eq!(views.iter().map(|v| v.id).collect::<Vec<_>>(), [2, 1]);
         assert_eq!(views[0].version, now[..8]);
         assert!(!views[0].outdated);
@@ -356,7 +415,7 @@ mod tests {
         assert_eq!(with.printer.name, "Bambu Lab P1S");
         assert_eq!(with.material.id, "pla");
         assert!(
-            of_part(&state, "lid", &state.params().evaluate())
+            of_part(&state, "lid", &state.params().evaluate(), &BTreeSet::new())
                 .prints
                 .is_empty()
         );
@@ -383,7 +442,7 @@ mod tests {
                     .add_print(4, record(&now, PrintResult::Failed, pinned())),
             )
             .unwrap();
-        let views = of_part(&state, "plate", &state.params().evaluate()).prints;
+        let views = of_part(&state, "plate", &state.params().evaluate(), &BTreeSet::new()).prints;
         let asks: Vec<u64> = views.iter().filter(|v| v.asks).map(|v| v.id).collect();
         assert_eq!(asks, [1]);
         let other: Vec<u64> = views
@@ -403,7 +462,7 @@ mod tests {
         state
             .apply(&ChangeSet::default().add_print(1, record(&old, PrintResult::Ok, pinned())))
             .unwrap();
-        let view = of_part(&state, "plate", &state.params().evaluate()).prints[0].clone();
+        let view = of_part(&state, "plate", &state.params().evaluate(), &BTreeSet::new()).prints[0].clone();
         let shows = |id: u64, test_piece: bool, features: &[&str]| PrintView {
             id,
             test_piece: test_piece.then(Vec::new),
@@ -452,7 +511,7 @@ mod tests {
         state
             .apply(&ChangeSet::default().set_parameter("t", "4 deg"))
             .unwrap();
-        let views = of_part(&state, "plate", &state.params().evaluate()).prints;
+        let views = of_part(&state, "plate", &state.params().evaluate(), &BTreeSet::new()).prints;
         assert!(views[0].outdated);
     }
 }

@@ -205,6 +205,7 @@ fn the_fix_commands_answer_without_a_failure() {
             json!({ "part": "box", "check": "overhang" }),
             "no_project",
         ),
+        ("fix_print", json!({ "record": 1 }), "no_project"),
         ("fix_preview", json!({ "index": 0 }), "no_fix"),
         ("fix_accept", json!({ "label": "Remove rounds" }), "no_fix"),
     ];

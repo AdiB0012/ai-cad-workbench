@@ -2,7 +2,7 @@
 // model data (AD-01): the model's state comes only from the core.
 import { SvelteSet } from 'svelte/reactivity';
 import type { Piece } from './calibration';
-import type { Asked, CheckName, EditResult, PanelId, PieceId, TreeSection } from './core';
+import type { Asked, CheckName, EditResult, Failure, PanelId, PieceId, TreeSection, WentWrong } from './core';
 import type { HistoryFilter } from './history';
 import type { ModeId } from './modes';
 import { Player } from './play.svelte';
@@ -113,7 +113,17 @@ export interface PrintForm {
   part: string;
   /** The project it is in. */
   folder: string;
+  /** The print that is recorded, where the form only says what went wrong with it; `null` for a new print. */
+  record: number | null;
   result: 'ok' | 'failed';
+  /** What the user picked at "What went wrong?" (F-907). */
+  cause: WentWrong | null;
+  /** The photo's file in the project (F-907). */
+  photo: string | null;
+  /** The system's picker for the photo is open. */
+  picking: boolean;
+  /** Why the last photo cannot be taken. */
+  photoFailure: Failure | null;
   /** How many pieces the print was, as typed: for a part the project needs more than one of (F-511). */
   pieces: string;
   note: string;

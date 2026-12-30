@@ -520,6 +520,10 @@
           {:else if message.role === 'user' && message.text !== ''}
             <!-- What the user typed shows as they typed it. -->
             <p class="text">{message.text}</p>
+            {#if message.facts}
+              <!-- What went to the model with it, which the user did not type (F-907). -->
+              <details class="facts"><summary>{t('chat.facts')}</summary><p>{message.facts}</p></details>
+            {/if}
           {:else if message.state === 'streaming' || message.text !== ''}
             {@const streaming = message.state === 'streaming'}
             <div class="text" aria-busy={streaming || undefined}>
@@ -847,6 +851,18 @@
     margin: 0;
     font-size: 12px;
     color: var(--muted);
+  }
+  .facts {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .facts summary {
+    cursor: pointer;
+  }
+  .facts p {
+    margin: 4px 0 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .thinking {
     font-style: italic;

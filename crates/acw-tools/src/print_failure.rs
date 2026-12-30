@@ -601,11 +601,11 @@ impl FailureSearch {
                     .iter()
                     .filter(|s| !s.flexes && holds(s.material) >= least)
                     .collect();
-                // The easiest to print first, then the strongest.
+                // The strongest first, and of two alike the one that asks for
+                // less.
                 fit.sort_by(|a, b| {
-                    let hold = |s: &Suited<'_>| holds(s.material);
-                    let care = a.care.len().cmp(&b.care.len());
-                    care.then(hold(b).total_cmp(&hold(a)))
+                    let strength = holds(b.material).total_cmp(&holds(a.material));
+                    strength.then(a.care.len().cmp(&b.care.len()))
                 });
                 fit
             }
@@ -707,4 +707,253 @@ enum Made {
     /// It changes or moves other parts.
     Moves(Vec<String>),
     Worse,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use acw_core::ChangeSet;
+
+    use super::*;
+
+    /// A part that can be laid down in `ways`, whose checks say what `finds`
+    /// has for the face it lies on, and whose change to another material
+    /// moves the parts of `moves`.
+    struct Shop {
+        ways: Vec<Way>,
+        finds: BTreeMap<&'static str, Vec<CheckResult>>,
+        laid: Option<String>,
+        moves: Vec<String>,
+        /// The answer to the next call, if not the usual one.
+        fails: Option<ToolError>,
+    }
+
+    impl Shop {
+        fn new(ways: Vec<Way>) -> Self {
+            Self {
+                ways,
+                finds: BTreeMap::new(),
+                laid: None,
+                moves: Vec::new(),
+                fails: None,
+            }
+        }
+
+        fn finds(mut self, face: &'static str, check: &str, status: &str) -> Self {
+            let found = json!({ "check": check, "status": status });
+            let found = serde_json::from_value(found).unwrap();
+            self.finds.entry(face).or_default().push(found);
+            self
+        }
+    }
+
+    impl Bench for Shop {
+        fn run(
+            &mut self,
+            _: &Context,
+            state: &ProjectState,
+            call: &FixCall,
+        ) -> Result<ProjectState, ToolError> {
+            self.laid = call.input["face"].as_str().map(str::to_string);
+            self.fails.take().map_or_else(|| Ok(state.clone()), Err)
+        }
+        fn rebuilt(&mut self, _: &ProjectState, _: &str) -> Result<Option<Arc<Value>>, ToolError> {
+            let bbox = json!({ "min": [0, 0, 0], "max": [10, 60, 10] });
+            Ok(Some(Arc::new(
+                json!({ "bodies": { "arm": { "bbox_mm": bbox } } }),
+            )))
+        }
+        fn query(&mut self, _: &ProjectState, _: &str, _: Value) -> Result<Value, ToolError> {
+            Err(ToolError::new(ErrorCode::CheckFailed, "nothing to measure"))
+        }
+        fn checks(&mut self, _: &ProjectState, _: &str) -> Result<Vec<CheckResult>, ToolError> {
+            let face = self.laid.take();
+            let found = face.and_then(|face| self.finds.get(face.as_str()));
+            Ok(found.cloned().unwrap_or_default())
+        }
+        fn ways(&mut self, _: &ProjectState, _: &str) -> Result<Vec<Way>, ToolError> {
+            Ok(self.ways.clone())
+        }
+    }
+
+    impl Surroundings for Shop {
+        fn accepted(&mut self, _: &ProjectState, _: &str) -> Result<Vec<Check>, ToolError> {
+            Ok(Vec::new())
+        }
+        fn nozzle_mm(&mut self, _: &ProjectState, _: &str) -> Result<f64, ToolError> {
+            Ok(0.4)
+        }
+        fn others(
+            &mut self,
+            _: &ProjectState,
+            _: &ProjectState,
+            _: &str,
+        ) -> Result<Vec<String>, ToolError> {
+            Ok(self.moves.clone())
+        }
+        fn clashes(&mut self, _: &ProjectState, _: &ProjectState, _: &str) -> bool {
+            false
+        }
+        fn walls(
+            &mut self,
+            _: &ProjectState,
+            _: &str,
+            _: f64,
+        ) -> Result<CheckResult, ToolError> {
+            Ok(serde_json::from_value(json!({ "check": "min_wall", "status": "pass" })).unwrap())
+        }
+        fn materials(&self) -> Vec<Material> {
+            acw_rules::builtin().unwrap()
+        }
+    }
+
+    /// A way to lie on `face`, with `contact_mm2` on the plate and `strength`
+    /// points for how its layers run.
+    fn way(face: &str, contact_mm2: f64, strength: f64, chosen: bool) -> Way {
+        serde_json::from_value(json!({
+            "face": face, "score": 80.0, "support_score": 100.0, "strength_score": strength,
+            "surface_score": 100.0, "bed_score": 100.0, "overhang_deg": 0.0, "support_mm3": 0.0,
+            "contact_mm2": contact_mm2, "size_mm": [10.0, 10.0, 10.0], "fits": true,
+            "chosen": chosen
+        }))
+        .unwrap()
+    }
+
+    /// A project of the part `arm`, made for `material` on a P1S.
+    fn made_of(material: &str) -> ProjectState {
+        let catalog = acw_print::Catalog::builtin().unwrap();
+        let mut state = ProjectState::default();
+        let part = ChangeSet::default().set_part("arm", json!({}));
+        state.apply(&part).unwrap();
+        let input = json!({ "printer": "bambu-lab-p1s", "material": material });
+        let input = serde_json::from_value(input).unwrap();
+        let made = crate::target::set_target(&input, &state, &catalog).unwrap();
+        state
+            .apply(&serde_json::from_value(made.change.unwrap()).unwrap())
+            .unwrap();
+        state
+    }
+
+    fn run(shop: &mut Shop, state: ProjectState, cause: Cause) -> FailureSearch {
+        let mut search = FailureSearch::new(state, "arm", cause);
+        while search.is_searching() {
+            search.step(shop);
+        }
+        search
+    }
+
+    fn of(search: &FailureSearch, remedy: Remedy) -> Option<&Cure> {
+        search.cures().iter().find(|cure| cure.remedy == remedy)
+    }
+
+    #[test]
+    fn a_wider_foot_is_a_quarter_wider_at_least_and_the_widest_comes_first() {
+        let ways = vec![
+            way("now", 100.0, 100.0, true),
+            way("bit_more", 120.0, 100.0, false),
+            way("more", 130.0, 100.0, false),
+            way("most", 200.0, 100.0, false),
+        ];
+        let mut shop = Shop::new(ways.clone());
+        let search = run(&mut shop, made_of("pla"), Cause::CameOff);
+        let cure = of(&search, Remedy::WiderFoot).unwrap();
+        assert_eq!(cure.fix.calls[0].input["face"], "most");
+        assert!(cure.brings.is_none() && !cure.sources.is_empty());
+
+        // One the checks refuse makes room for the next.
+        let mut shop = Shop::new(ways).finds("most", "build_volume", "fail");
+        let search = run(&mut shop, made_of("pla"), Cause::CameOff);
+        let cure = of(&search, Remedy::WiderFoot).unwrap();
+        assert_eq!(cure.fix.calls[0].input["face"], "more");
+
+        // A little more is no reason to turn a part over.
+        let mut shop = Shop::new(vec![
+            way("now", 100.0, 100.0, true),
+            way("bit_more", 120.0, 100.0, false),
+        ]);
+        let search = run(&mut shop, made_of("pla"), Cause::CameOff);
+        assert!(search.cures().is_empty());
+        assert!(search.stopped().is_none() && search.may_be_the_design());
+    }
+
+    #[test]
+    fn a_turn_that_needs_supports_is_offered_only_where_no_other_one_works() {
+        let ways = vec![
+            way("now", 100.0, 0.0, true),
+            way("strong", 100.0, 100.0, false),
+            way("less_strong", 100.0, 60.0, false),
+        ];
+        let hangs = |shop: Shop| shop.finds("strong", "overhang", "warn");
+        let mut shop = hangs(Shop::new(ways.clone()));
+        let search = run(&mut shop, made_of("pla"), Cause::BrokeAlongLayer);
+        let cure = of(&search, Remedy::AlongLayers).unwrap();
+        assert_eq!(cure.fix.calls[0].input["face"], "less_strong");
+        assert!(cure.brings.is_none());
+
+        let mut shop = hangs(Shop::new(ways)).finds("less_strong", "min_wall", "warn");
+        let search = run(&mut shop, made_of("pla"), Cause::BrokeAlongLayer);
+        let cure = of(&search, Remedy::AlongLayers).unwrap();
+        assert_eq!(cure.fix.calls[0].input["face"], "strong");
+        assert_eq!(cure.brings.as_ref().unwrap().check, Check::Overhang);
+        // The longest side stood in for the load.
+        let load = search.load().unwrap();
+        assert!(load.axis == Axis::Y && !load.named);
+    }
+
+    #[test]
+    fn another_material_names_what_it_changes_and_never_moves_other_parts() {
+        let ways = vec![way("now", 100.0, 100.0, true)];
+        let mut shop = Shop::new(ways.clone());
+        let search = run(&mut shop, made_of("abs"), Cause::CornerLifted);
+        let cure = of(&search, Remedy::LessWarp).unwrap();
+        let FixAction::Material(other) = &cure.fix.action else {
+            panic!("{:?}", cure.fix.action);
+        };
+        assert_eq!((other.was.as_str(), other.name.as_str()), ("ABS", "PETG"));
+        assert!(other.heat_c < other.was_heat_c);
+        assert_eq!(
+            cure.fix.calls[0].input,
+            json!({ "part": "arm", "material": "petg" })
+        );
+
+        let mut shop = Shop::new(ways);
+        shop.moves = vec!["lid".into()];
+        let search = run(&mut shop, made_of("abs"), Cause::CornerLifted);
+        assert!(of(&search, Remedy::LessWarp).is_none());
+        let moved = |left: &Left| matches!(left, Left::Moves { parts, .. } if parts == &["lid"]);
+        assert!(search.left().iter().any(moved), "{:?}", search.left());
+    }
+
+    #[test]
+    fn a_worker_that_died_ends_the_search_and_a_change_that_fails_does_not() {
+        let ways = || {
+            vec![
+                way("now", 100.0, 100.0, true),
+                way("most", 200.0, 100.0, false),
+                way("more", 150.0, 100.0, false),
+            ]
+        };
+        let mut shop = Shop::new(ways());
+        shop.fails = Some(ToolError::new(ErrorCode::WorkerCrashed, "it died"));
+        let search = run(&mut shop, made_of("pla"), Cause::CameOff);
+        assert_eq!(search.stopped().unwrap().code, ErrorCode::WorkerCrashed);
+        assert!(search.cures().is_empty() && !search.is_searching());
+
+        let mut shop = Shop::new(ways());
+        shop.fails = Some(ToolError::invalid("face", "it is not flat"));
+        let search = run(&mut shop, made_of("pla"), Cause::CameOff);
+        let cure = of(&search, Remedy::WiderFoot).unwrap();
+        assert_eq!(cure.fix.calls[0].input["face"], "more");
+    }
+
+    #[test]
+    fn strings_are_never_the_design() {
+        let mut shop = Shop::new(vec![way("now", 100.0, 100.0, true)]);
+        let search = run(&mut shop, made_of("pla"), Cause::Strings);
+        assert!(!search.may_be_the_design() && search.cures().is_empty());
+        let outside = not_the_design(Cause::Strings);
+        assert!(outside.iter().any(|one| one.what == Outside::WetFilament));
+        assert!(outside.iter().all(|one| !one.sources.is_empty()));
+    }
 }

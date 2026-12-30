@@ -1,5 +1,5 @@
-// Fixes in words, for guided recovery (F-214, UC-11) and for what a print
-// check finds (F-505): what failed and where, what each fix does, and the
+// Fixes in words, for guided recovery (F-214, UC-11), for what a print check
+// finds (F-505) and for a print that went wrong (F-907): what failed and where, what each fix does, and the
 // history step an accepted fix makes. The core sends all of it as data; this
 // only words it in the UI's language (NF-19).
 import { resultLabel } from './checks';
@@ -88,8 +88,8 @@ function sizeText(part: string, size: FixSize, t: Translate): string {
 }
 
 /** The part the fixes are for. */
-export function fixedPart(view: Pick<FixesView, 'error' | 'finding'>): string {
-  return view.error?.part ?? view.finding?.part ?? '';
+export function fixedPart(view: Pick<FixesView, 'error' | 'finding' | 'print'>): string {
+  return view.error?.part ?? view.finding?.part ?? view.print?.part ?? '';
 }
 
 /** What a fix of `part` does. */
@@ -135,6 +135,10 @@ export function fixText(part: string, fix: FixAction, t: Translate): string {
     }
     case 'foot':
       return t('fix.foot', { mm: numberText(fix.mm) });
+    case 'material':
+      return t('fix.material', { name: fix.name, was: fix.was });
+    case 'together':
+      return fix.actions.map((action) => fixText(part, action, t)).join('. ');
   }
 }
 
@@ -151,7 +155,7 @@ export function fateText(fix: Fix, t: Translate): string | null {
 }
 
 /** The history step an accepted fix makes: the change with what fixed it, or the fix alone where it corrects or replaces the change. */
-export function stepText(view: Pick<FixesView, 'change' | 'error' | 'finding'>, fix: Fix, t: Translate): string {
+export function stepText(view: Pick<FixesView, 'change' | 'error' | 'finding' | 'print'>, fix: Fix, t: Translate): string {
   const text = fixText(fixedPart(view), fix, t);
   return view.change !== null && fix.change === 'kept' ? t('fix.step', { change: view.change, fix: text }) : text;
 }

@@ -184,7 +184,7 @@ describe('what a fix does (F-214)', () => {
   });
 
   it('names the history step: a change made with a fix names both', () => {
-    const view = { change: 'Set base_t = 9 mm', error: error(at), finding: null };
+    const view = { change: 'Set base_t = 9 mm', error: error(at), finding: null, print: null };
     const remove: Fix = { kind: 'remove', features: [at] };
     expect(stepText(view, { ...remove, change: 'kept' }, t)).toBe('Set base_t = 9 mm. Remove Rounds');
     expect(stepText(view, { ...remove, change: 'dropped' }, t)).toBe('Remove Rounds');

@@ -80,6 +80,7 @@ pub mod language;
 pub mod look;
 pub mod memory;
 pub mod mode;
+pub mod print_failure;
 pub mod proposal;
 mod refusal;
 pub mod retry;

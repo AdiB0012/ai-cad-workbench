@@ -1356,6 +1356,17 @@ mod tests {
         fn clashes(&mut self, _: &ProjectState, _: &ProjectState, _: &str) -> bool {
             false
         }
+        fn walls(
+            &mut self,
+            _: &ProjectState,
+            _: &str,
+            _: f64,
+        ) -> Result<CheckResult, ToolError> {
+            Err(ToolError::new(ErrorCode::CheckFailed, "no walls here"))
+        }
+        fn materials(&self) -> Vec<acw_rules::Material> {
+            Vec::new()
+        }
     }
 
     fn overhang() -> CheckResult {

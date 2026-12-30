@@ -17,6 +17,10 @@ export const REFUSED = [
   'nothing_to_redo',
   'step_gone',
   'part_gone',
+  // A print that went wrong, and its photo.
+  'no_print_failure',
+  'photo_kind',
+  'photo_missing',
   'stale',
   'no_fix',
   'no_failure',

@@ -11,7 +11,8 @@
   // the plate. There the prints stand beside the assistant, elsewhere in a
   // section of the tree. The print the core names asks how each hole, seat
   // and joint fits (FitReport), and where one does not, the app proposes the
-  // correction (FitCorrection, F-904).
+  // correction (FitCorrection, F-904). Of the newest print the user can say
+  // what went wrong, and look for what to change (F-907).
   import { getContext, tick, untrack } from 'svelte';
   import type { PrintView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -20,17 +21,20 @@
   import { writtenAt } from '../lib/intent';
   import { piecesOf } from '../lib/plates';
   import { typedPieces } from '../lib/print-actions';
+  import { answersText, causeName, isLastGo } from '../lib/print-failure';
   import { outdatedText, partOnPlate, triedOn } from '../lib/print-prep';
   import { openedPart } from '../lib/project-tree';
   import { isMade, notMadeTitle } from '../lib/references';
   import { jumpTo } from '../lib/reveal';
   import { targetLine } from '../lib/target';
   import { saidLine } from '../lib/fits';
-  import type { View } from '../lib/view.svelte';
+  import type { PrintForm, View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
+  import FailureFields from './FailureFields.svelte';
   import FitCorrection from './FitCorrection.svelte';
   import FitReport from './FitReport.svelte';
+  import PrintPhoto from './PrintPhoto.svelte';
   import TreeSection from './TreeSection.svelte';
 
   let { section = false }: {
@@ -94,7 +98,10 @@
     const fields = form;
     if (!fields || !recording?.opened) return;
     untrack(() => (recording.opened = false));
-    void tick().then(() => fields.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus());
+    void tick().then(() => {
+      const radios = [...fields.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+      (radios.find((radio) => radio.checked) ?? radios[0])?.focus();
+    });
   });
 
   function made(print: PrintView): string {
@@ -108,6 +115,16 @@
     }
   }
 </script>
+
+{#snippet end(recording: PrintForm)}
+  <label class="field" for="print-note">{t('prints.note')} <span class="optional">{t('form.optional')}</span></label>
+  <textarea id="print-note" rows="2" maxlength={NOTE_MAX} placeholder={t('prints.notePlaceholder')} bind:value={recording.note}></textarea>
+  {#if recording.answer}<EditResultLine result={recording.answer} />{/if}
+  <div class="buttons">
+    <ActionButton id="print.record.cancel" variant="text" tone="secondary" />
+    <ActionButton id="print.record.submit" variant="text" tone="primary" />
+  </div>
+{/snippet}
 
 {#snippet prints()}
   {#if shown}
@@ -133,7 +150,10 @@
             <p class="what">{t('prints.version', { version: print.version })} · {made(print)}</p>
             {#if print.name !== partName(shown.id)}<p class="what">{t('prints.calledThen', { name: print.name })}</p>{/if}
             {#if print.outdated}<p class="what">{outdatedText(print)}</p>{/if}
+            {#if print.failure}<p class="cause">{causeName(print.failure.cause)}</p>{/if}
             {#if print.note}<p class="note">{print.note}</p>{/if}
+            {#if print.failure?.photo && recording?.record !== print.id}<PrintPhoto photo={print.failure.photo} />{/if}
+            {#if print.answers}<p class="what">{answersText(print.answers)}</p>{/if}
             {#each said(print) as line, i (i)}<p class="what">{line}</p>{/each}
             {#if print.asks}
               <FitReport part={shown.id} {print} />
@@ -141,12 +161,24 @@
               <!-- The part is printed, but the next step cannot be done on this print (F-906). -->
               <p class="what">{t('fitReport.otherTarget', { part: partName(shown.id) })}</p>
             {/if}
+            {#if recording?.record === print.id}
+              <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+              <div class="form" role="group" aria-label={t('printFailure.formOf', { part: partName(shown.id) })} bind:this={form} {onkeydown}>
+                <FailureFields form={recording} />
+                {@render end(recording)}
+              </div>
+            {:else if isLastGo(shown, print)}
+              <div class="buttons start">
+                {#if print.failure}<ActionButton id={`print.answer.${print.id}`} variant="text" tone="secondary" />{/if}
+                <ActionButton id={`print.wrong.${print.id}`} variant="text" tone={print.result === 'failed' && !print.failure ? 'secondary' : undefined} />
+              </div>
+            {/if}
           </li>
         {/each}
       </ul>
     {/if}
     <FitCorrection part={shown} />
-    {#if recording}
+    {#if recording && recording.record === null}
       <!-- Escape closes the form from any field inside it. -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div class="form" role="group" aria-label={t('prints.formOf', { part: partName(shown.id) })} bind:this={form} {onkeydown}>
@@ -171,16 +203,11 @@
             {miscounted ? t('plates.countWrong') : t('plates.countHint', { part: partName(shown.id), needed })}
           </p>
         {/if}
+        {#if recording.result === 'failed'}<FailureFields form={recording} />{/if}
         <p class="hint">{t('prints.formHint')}</p>
-        <label class="field" for="print-note">{t('prints.note')} <span class="optional">{t('form.optional')}</span></label>
-        <textarea id="print-note" rows="2" maxlength={NOTE_MAX} placeholder={t('prints.notePlaceholder')} bind:value={recording.note}></textarea>
-        {#if recording.answer}<EditResultLine result={recording.answer} />{/if}
-        <div class="buttons">
-          <ActionButton id="print.record.cancel" variant="text" tone="secondary" />
-          <ActionButton id="print.record.submit" variant="text" tone="primary" />
-        </div>
+        {@render end(recording)}
       </div>
-    {:else if isMade(shown)}
+    {:else if isMade(shown) && !recording}
       <div class="buttons start">
         <ActionButton id={`print.record.${shown.id}`} variant="text" tone="secondary" />
         <!-- A small print of one hole or joint, before the whole part (F-513). -->
@@ -266,6 +293,9 @@
   }
   .note {
     font-style: italic;
+  }
+  .cause {
+    color: var(--bad);
   }
   li:focus {
     outline: none;

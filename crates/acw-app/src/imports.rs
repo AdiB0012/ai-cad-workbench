@@ -182,16 +182,30 @@ pub fn missing(root: &Path, listed: &BTreeSet<String>) -> BTreeSet<String> {
     }
 }
 
-/// The files that `calls` bring into the project and it does not list yet.
+/// The files that `calls` bring into the project and it does not list yet:
+/// what an import or a blueprint uses, and the photo of a print (F-907).
 pub fn brought<'c>(
     calls: impl Iterator<Item = (&'c str, &'c Value)>,
     model: &ProjectState,
 ) -> Vec<&'c str> {
+    let photos: BTreeSet<&str> = photos(model).collect();
     calls
-        .filter(|(tool, _)| *tool == "keep_reference")
-        .filter_map(|(_, input)| input.get("file")?.as_str())
-        .filter(|file| model.reference(file).is_none())
+        .filter_map(|(tool, input)| match tool {
+            "keep_reference" => input.get("file"),
+            "record_print" => input.get("failure")?.get("photo"),
+            "report_failure" => input.get("photo"),
+            _ => None,
+        })
+        .filter_map(Value::as_str)
+        .filter(|file| model.reference(file).is_none() && !photos.contains(file))
         .collect()
+}
+
+/// The photos of the project's print records (F-907).
+pub fn photos(model: &ProjectState) -> impl Iterator<Item = &str> {
+    model
+        .prints()
+        .filter_map(|(_, print)| print.failure.as_ref()?.photo.as_deref())
 }
 
 /// Puts `files` into `references/` before the edit that uses them runs, so

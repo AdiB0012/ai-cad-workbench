@@ -188,7 +188,14 @@ impl Bench for Trials<'_> {
             versions: &NoVersions,
             gate: RefCell::new(&mut *self.gate),
         };
-        let mut envelope = self.registry.dispatch(&checked, ctx, None, &routed, state);
+        // What the window tries for the user needs no click yet, since the
+        // copy is thrown away: another material, for one. Making the change
+        // does (F-209).
+        let user = ctx.actor == Actor::User;
+        let tried = user.then(|| Confirmation::user_clicked(&checked));
+        let mut envelope = self
+            .registry
+            .dispatch(&checked, ctx, tried.as_ref(), &routed, state);
         if let Some(err) = envelope.error {
             return Err(err);
         }
