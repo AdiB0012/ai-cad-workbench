@@ -41,10 +41,10 @@ const CHANGE: Duration = Duration::from_secs(10);
 const CLICK: Duration = Duration::from_secs(1);
 
 /// How long the work of `common/machine.py` takes on a computer that the two
-/// limits above are for, in seconds: a quick one of GitHub's Linux machines.
-/// A computer that takes longer for it gets as much more time, and one that is
-/// quicker gets no less. That work asks the kernel alone, so an app that got
-/// slower does not pass for a slow computer.
+/// limits above are for, in seconds: one of medium speed among GitHub's Linux
+/// machines, which take 2.4 to 4.1 s. A computer that takes longer for it gets
+/// as much more time, and one that is quicker gets no less. That work asks the
+/// kernel alone, so an app that got slower does not pass for a slow computer.
 const WORK_S: f64 = 3.0;
 
 /// One of the two tests runs at a time.
