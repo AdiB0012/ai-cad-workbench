@@ -245,6 +245,15 @@ impl Script {
         });
         texts.collect::<Vec<_>>().join("\n")
     }
+
+    /// Whether the request under way offers questions to the user.
+    fn may_ask(&self) -> bool {
+        let (_, request) = self.next.as_ref().unwrap();
+        request
+            .tools
+            .iter()
+            .any(|tool| tool.name == "ask_questions")
+    }
 }
 
 use StageState::{Accepted, Asked as Asking, Built, Failed, LeftOut, Rejected, Working};
@@ -467,11 +476,14 @@ fn a_question_of_the_project_plan_holds_every_stage_it_is_about() {
     run.next = run.chat.answer_stage(1, &given, &mut run.host).unwrap();
     let answer = "Which wheels?\n   70 mm";
     assert!(run.asked().contains(answer), "{}", run.asked());
+    // The plan's question takes none of the stage's own round (F-203).
+    assert!(run.may_ask());
     run.builds("frame");
     assert!(!run.asked().contains(answer), "{}", run.asked());
     run.builds("bed");
     assert!(run.asked().contains("Stage 4 of 4, hitch"));
     assert!(run.asked().contains(answer), "{}", run.asked());
+    assert!(run.may_ask());
     run.builds("hitch");
     assert_eq!(run.states(), [Built; 4]);
     for n in [1, 3] {
@@ -515,6 +527,7 @@ fn what_the_model_asks_is_not_for_the_project_plan() {
     assert_eq!(run.states()[1], Asking);
     run.builds("hitch");
     run.next = run.chat.answer_stage(1, &[None], &mut run.host).unwrap();
+    assert!(!run.may_ask(), "it asked once (F-203)");
     run.builds("frame");
     assert_eq!(run.chat.runs()[0].stages[1].answers.len(), 1);
     assert!(answers_of(&run, 1).is_empty());

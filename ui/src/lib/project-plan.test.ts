@@ -262,16 +262,22 @@ describe('where a plan stands', () => {
 
   it('ticks what a part needs first with it, and unticks what needs it', () => {
     const items = mockPlanView(plan, []).items;
-    const toBuild = items.filter((item) => toBeBuilt(item, []));
-    const ticks = (from: string[], id: string, on: boolean) => [...ticksWith(toBuild, new Set(from), id, on)].sort();
+    const ticks = (from: string[], id: string, on: boolean, of = items) => [...ticksWith(of, [], new Set(from), id, on)].sort();
     // The body stands on both mounts, and those on the chassis. The coupon is a task, so nobody builds it.
     expect(ticks([], 'body_shell', true)).toEqual(['body_shell', 'chassis', 'motor_mount', 'servo_mount']);
     expect(ticks(['nose'], 'servo_mount', true)).toEqual(['chassis', 'nose', 'servo_mount']);
     expect(ticks(['body_shell', 'chassis', 'motor_mount', 'servo_mount'], 'servo_mount', false)).toEqual(['chassis', 'motor_mount']);
     expect(ticks(['chassis', 'front_wing', 'nose'], 'chassis', false)).toEqual([]);
-    // What has a shape already needs no tick.
-    const left = toBuild.filter((item) => item.id !== 'chassis');
-    expect([...ticksWith(left, new Set(), 'nose', true)]).toEqual(['nose']);
+    // What has a shape already needs no tick, and neither does what only that one needed.
+    const modeled = (id: string) => items.map((item) => (item.id === id ? { ...item, status: 'modeled' as const } : item));
+    expect(ticks([], 'nose', true, modeled('chassis'))).toEqual(['nose']);
+    expect(ticks([], 'front_wing', true, modeled('nose'))).toEqual(['front_wing']);
+    // A task between two parts ties them until it is done, and is not ticked itself.
+    const between = (done: boolean) =>
+      items.map((item) => (item.id === 'fit_coupon' ? { ...item, needs: ['nose'], done } : item.id === 'rear_wing' ? { ...item, needs: ['fit_coupon'] } : item));
+    expect(ticks([], 'rear_wing', true, between(false))).toEqual(['chassis', 'nose', 'rear_wing']);
+    expect(ticks(['chassis', 'nose', 'rear_wing'], 'nose', false, between(false))).toEqual(['chassis']);
+    expect(ticks([], 'rear_wing', true, between(true))).toEqual(['rear_wing']);
   });
 
   it('offers to build a part until it has a shape', () => {

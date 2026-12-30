@@ -52,7 +52,7 @@
                     type="checkbox"
                     aria-label={t('planPage.tick', { name: part.name })}
                     checked={view.planTicks.has(part.id)}
-                    onchange={(event) => (view.planTicks = ticksWith(toBuild, view.planTicks, part.id, event.currentTarget.checked))}
+                    onchange={(event) => (view.planTicks = ticksWith(core.plan.items, core.parts, view.planTicks, part.id, event.currentTarget.checked))}
                   />
                 </label>
               {/if}

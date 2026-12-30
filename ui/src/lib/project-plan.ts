@@ -293,18 +293,22 @@ export function requestForAll(items: readonly PlanItemView[], t: Translate): str
 export const allToBuild = (items: readonly PlanItemView[], parts: readonly PartView[]): PlanItemView[] => items.filter((item) => toBeBuilt(item, parts));
 
 /**
- * `ticks` with the entry `id` ticked, or without it. Of the entries that are
- * still `toBuild`, the ones it needs first are ticked with it, and the ones
- * that need it go with it: a part is not built before what it stands on.
+ * `ticks` with the entry `id` ticked, or without it. The parts to build that
+ * it needs first are ticked with it, and the ones that need it go with it: a
+ * part is not built before what it stands on. A task between two parts, such
+ * as a test print, ties them too until it is done; a part that has a shape
+ * waits for nothing any more, so it ties none.
  */
-export function ticksWith(toBuild: readonly PlanItemView[], ticks: ReadonlySet<string>, id: string, on: boolean): Set<string> {
-  const needs = (one: string, other: string) => toBuild.find((item) => item.id === one)?.needs.includes(other) === true;
+export function ticksWith(items: readonly PlanItemView[], parts: readonly PartView[], ticks: ReadonlySet<string>, id: string, on: boolean): Set<string> {
+  const open = items.filter((item) => (item.task ? !item.done : item.status === 'planned'));
+  const needs = (one: string, other: string) => open.find((item) => item.id === one)?.needs.includes(other) === true;
   // It grows while it is read, until nothing more is tied to what it holds.
   const along = [id];
   for (const at of along) {
-    along.push(...toBuild.map((item) => item.id).filter((other) => !along.includes(other) && (on ? needs(at, other) : needs(other, at))));
+    along.push(...open.map((item) => item.id).filter((other) => !along.includes(other) && (on ? needs(at, other) : needs(other, at))));
   }
-  return new Set(on ? [...ticks, ...along] : [...ticks].filter((tick) => !along.includes(tick)));
+  const toBuild = allToBuild(items, parts).filter((item) => along.includes(item.id));
+  return new Set(on ? [...ticks, ...toBuild.map((item) => item.id)] : [...ticks].filter((tick) => !along.includes(tick)));
 }
 
 /** Whether the entry is a part that waits for its first body: it does not exist yet, or nothing in it has a shape. One that does not rebuild has features to mend. */

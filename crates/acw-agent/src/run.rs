@@ -728,10 +728,12 @@ impl Conversation {
                 stage: n,
             };
             let answers = run.stages[n].answers.clone();
-            let phase = if answers.is_empty() {
-                Phase::Clarify
-            } else {
+            // One round of questions is for a stage's own ones (F-203). What
+            // the project plan asked took none of it.
+            let phase = if answers.len() > run.planned_answers(n).count() {
                 Phase::Plan
+            } else {
+                Phase::Clarify
             };
             let mut entry = Entry::new(self.next_id, Role::User);
             entry.text = brief(run, n);
