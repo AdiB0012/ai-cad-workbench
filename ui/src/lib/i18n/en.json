@@ -4915,5 +4915,8 @@
   "warning.swap.unchecked.label": "Not checked",
   "warning.swap.unchecked.text": "The app could not check everything about how {feature} fits.",
   "failure.no_component": "This component cannot be swapped: it is gone, or the project does not know its sizes.",
-  "failure.no_swap": "The last change swapped no component, so there is nothing to repair."
+  "failure.no_swap": "The last change swapped no component, so there is nothing to repair.",
+  "swap.fitting": "How it fits",
+  "swap.misfits": "What no longer fits",
+  "swap.otherThings": "Different: {what}"
 }

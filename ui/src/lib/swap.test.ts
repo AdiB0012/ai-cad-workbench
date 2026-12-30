@@ -3,7 +3,7 @@ import type { ComponentSpec, ComponentSwaps, FeatureView, PartView, PreviewView,
 import type { CoreState } from './core-state.svelte';
 import { setLocale } from './i18n/index.svelte';
 import { learnNames } from './names.svelte';
-import { differences, followsRows, leftBySwap, misfitsIn, selectedComponent, swapCall } from './swap';
+import { differences, followsRows, inShort, leftBySwap, misfitsIn, selectedComponent, swapCall } from './swap';
 
 const feature = (id: string, kind: string, inputs: object): FeatureView => ({ id, name: id, kind, inputs: { id, ...inputs } }) as unknown as FeatureView;
 const mount = {
@@ -61,6 +61,7 @@ describe('one component in place of another (F-405)', () => {
     const field = (name: string, before: unknown, after: unknown) => ({ field: name, before, after });
     const changed = (id: string, fields: object[], change = 'changed') => ({ id, name: id, kind: 'hole', change, moved: false, fields });
     const preview = {
+      parameters: [{ name: 'mount_round', before: { expression: '36 mm', value: '36 mm' }, after: { expression: '42 mm', value: '42 mm' } }],
       parts: [
         {
           part: 'mount',
@@ -80,10 +81,18 @@ describe('one component in place of another (F-405)', () => {
       ['Mount · bore: Place on it', 'Its shaft', 'Its middle', null],
       ['Mount · bore: Diameter', '14 mm', '16 mm', null],
       ['Mount · Washer', null, null, 'removed'],
+      ['mount_round', '36 mm', '42 mm', null],
     ]);
     // With the same holes nothing goes anywhere, and a component by itself has its holes in the parts beside its places.
-    expect(followsRows({ parts: [] } as unknown as PreviewView, at, core, false)).toEqual([]);
-    expect(followsRows({ parts: [] } as unknown as PreviewView, { part: 'battery', feature: 'battery' }, core, true).map(({ label }) => label)).toEqual(['Tray · straps']);
+    expect(followsRows({ parts: [], parameters: [] }, at, core, false)).toEqual([]);
+    expect(followsRows({ parts: [], parameters: [] }, { part: 'battery', feature: 'battery' }, core, true).map(({ label }) => label)).toEqual(['Tray · straps']);
+  });
+
+  it('tells the others apart at a glance', () => {
+    const other = (differs: string[]) => inShort({ id: 'new', spec: spec({ ...holes(19), mass: { g: 330 } }), price: { amount: 39.9, currency: 'EUR' }, differs } as unknown as ComponentSwaps['others'][number]);
+    expect(other(['envelope', 'mount', 'shaft', 'mass', 'price'])).toBe('Ø36 × 52 mm · 2 × M3, up to 5 mm deep · 330 g · €39.90');
+    expect(other(['shaft', 'boss'])).toBe('Different: Shaft, Boss round the shaft');
+    expect(other([])).toBe('Same sizes');
   });
 
   it('leaves to the assistant only what does not fit since the last edit', () => {
@@ -94,6 +103,8 @@ describe('one component in place of another (F-405)', () => {
     const input = { part: 'mount', id: 'motor', set: { component: 'new' } };
     expect(after('set_feature', input, ['SWAP_EDGE'])).toEqual({ part: 'mount', component: 'new' });
     expect(after('set_feature', input, ['SWAP_KEPT'])).toBeNull();
+    // Nobody but the user can measure the real one.
+    expect(after('set_feature', input, ['SWAP_MEASURE'])).toBeNull();
     expect(after('set_feature', input, ['SWAP_EDGE'], false)).toBeNull();
     expect(after('set_feature', { ...input, set: { offset_mm: 2 } }, ['SWAP_EDGE'])).toBeNull();
     expect(leftBySwap({ answer: null } as unknown as CoreState)).toBeNull();

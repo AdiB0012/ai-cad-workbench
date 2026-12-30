@@ -16,6 +16,7 @@
   let {
     draft,
     of = 'design.import',
+    brief = false,
     working,
     children,
     height = $bindable(0),
@@ -23,6 +24,8 @@
     draft: Draft;
     /** What the ids of the buttons' actions start with: `apply` and `cancel`, and `look` where the user asks for the preview. */
     of?: string;
+    /** Says of the core's answer only why it refuses: the form itself says the rest. */
+    brief?: boolean;
     /** What to say while the core works, where it takes long. */
     working?: string;
     children?: Snippet;
@@ -36,7 +39,7 @@
 
 <div class="choices" bind:offsetHeight={height}>
   <div class="answer">
-    {#if draft.shown?.result}<EditResultLine result={draft.shown.result} />{/if}
+    {#if draft.shown?.result && !(brief && draft.shown.result.ok)}<EditResultLine result={draft.shown.result} />{/if}
     {#if draft.shown && !draft.shown.result && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
     {@render children?.()}
     {#if working !== undefined}<Working busy={draft.looking || menu.sending} text={working} />{/if}

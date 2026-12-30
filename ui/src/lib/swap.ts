@@ -9,7 +9,7 @@ import { describeOne, fieldLabel } from './edit/describe';
 import { madeBy } from './fits';
 import { t } from './i18n/index.svelte';
 import { fullName, partName } from './names.svelte';
-import type { PreviewRow } from './preview';
+import { parameterRows, type PreviewRow } from './preview';
 import { money } from './slicing';
 
 /** A component that stands in a part: the part, and its feature there. */
@@ -59,6 +59,17 @@ function difference(was: SwapKind, is: SwapKind, what: SwapDifference): Differen
 /** What `other` has otherwise than the component that is there. */
 export const differences = ({ was }: ComponentSwaps, other: ComponentSwaps['others'][number]): Difference[] => other.differs.map((what) => difference(was, other, what));
 
+/** What tells one from another at a glance: its size, its holes, its weight and its price. */
+const AT_A_GLANCE: readonly SwapDifference[] = ['envelope', 'span', 'mount', 'eyes', 'hex', 'mass', 'price'];
+
+/** What `other` has otherwise, in the line below its name, such as "Ø42 × 60 mm · 4 × M4, up to 7 mm deep · 330 g". The rest goes by its name alone. */
+export function inShort(other: ComponentSwaps['others'][number]): string {
+  const shown = other.differs.filter((what) => AT_A_GLANCE.includes(what));
+  if (other.differs.length === 0) return t('swap.same');
+  if (shown.length === 0) return t('swap.otherThings', { what: other.differs.map(differenceName).join(', ') });
+  return shown.map((what) => (what === 'price' ? priceOf(other) : groupText(other.spec, what))).join(' · ');
+}
+
 /**
  * What stands at the mounting holes of the component at `at` and so goes
  * where the new one has its own: in its part, or in those beside its places
@@ -77,8 +88,8 @@ function atItsHoles({ parts, places }: Pick<CoreState, 'parts' | 'places'>, at: 
     );
 }
 
-/** What changes with the component: what goes to its new holes, where it has `others`, and the values that follow it, before and after. The component itself, which the user picked, is left out. */
-export function followsRows({ parts }: PreviewView, at: Placed, core: Pick<CoreState, 'parts' | 'places'>, others: boolean): PreviewRow[] {
+/** What changes with the component: what goes to its new holes, where it has `others`, and the values and named parameters that follow it, before and after. The component itself, which the user picked, is left out. */
+export function followsRows({ parts, parameters }: Pick<PreviewView, 'parts' | 'parameters'>, at: Placed, core: Pick<CoreState, 'parts' | 'places'>, others: boolean): PreviewRow[] {
   const { part, feature } = at;
   const moves = others ? atItsHoles(core, at).map((one): PreviewRow => ({ label: fullName(one.part, one.feature), before: null, after: null, note: t('swap.moves') })) : [];
   const values = parts.flatMap((changed) =>
@@ -94,7 +105,7 @@ export function followsRows({ parts }: PreviewView, at: Placed, core: Pick<CoreS
         });
     }),
   );
-  return [...moves, ...values];
+  return [...moves, ...values, ...parameterRows({ parameters }, t)];
 }
 
 /** The parts that a swap rebuilds beside the one that holds it. */
@@ -106,10 +117,13 @@ export const misfitsIn = (warnings: readonly ToolWarning[]): ToolWarning[] => wa
 /** The codes that only say what the app did, or left as it is. */
 const NOTES = new Set(['SWAP_KEPT', 'SWAP_RESET']);
 
+/** Whether a change of the model can put any of `misfits` right: a size that nobody has measured it cannot. */
+export const repairable = (misfits: readonly ToolWarning[]): boolean => misfits.some(({ code }) => code !== 'SWAP_MEASURE' && code !== 'SWAP_UNCHECKED');
+
 /** The component that the last edit put in another one's place, while something does not fit since: what the assistant can repair. */
 export function leftBySwap(core: CoreState): { part: string; component: string } | null {
   const { answer } = core;
   const input = answer?.input as { part?: unknown; set?: { component?: unknown } } | undefined;
   if (answer?.tool !== 'set_feature' || !answer.result.ok || typeof input?.set?.component !== 'string') return null;
-  return misfitsIn(answer.result.warnings).length > 0 ? { part: String(input.part), component: input.set.component } : null;
+  return repairable(misfitsIn(answer.result.warnings)) ? { part: String(input.part), component: input.set.component } : null;
 }

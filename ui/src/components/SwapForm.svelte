@@ -10,17 +10,18 @@
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { whyNotAsk } from '../lib/ask';
-  import { componentTitle } from '../lib/component-text';
+  import { componentTitle, unmeasuredText } from '../lib/component-text';
   import type { ComponentSwaps, FeatureView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { Draft } from '../lib/menu/draft.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { partName } from '../lib/names.svelte';
-  import { differences, followsRows, misfitsIn, othersRebuilt, swapCall } from '../lib/swap';
+  import { differences, followsRows, inShort, misfitsIn, othersRebuilt, repairable, swapCall } from '../lib/swap';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import ChangeRows from './ChangeRows.svelte';
+  import EditResultLine from './EditResultLine.svelte';
   import ToolAnswer from './ToolAnswer.svelte';
   import ToolPanel from './ToolPanel.svelte';
 
@@ -67,7 +68,10 @@
   const rows = $derived(swaps && chosen ? differences(swaps, chosen).map(({ name, was: before, is: after }) => ({ label: name, before, after, note: null })) : []);
   /** What the core made of the pick: `null` until it has answered, and where it refuses it. */
   const made = $derived(draft.shown?.result?.ok ? draft.shown.result : null);
+  /** What it says of the swap. Which sizes of the new one nobody has measured the library knows, and the Checks tab still speaks of the old one. */
+  const said = $derived(made && { ...made, measure: {}, warnings: made.warnings.filter(({ code }) => code !== 'COMPONENT_UNMEASURED') });
   const misfits = $derived(made ? misfitsIn(made.warnings) : []);
+  const unmeasured = $derived(core.components.components.find(({ id }) => id === picked)?.unmeasured ?? []);
   const holesDiffer = $derived(chosen?.differs.some((what) => what === 'mount' || what === 'eyes') ?? false);
   const follows = $derived(made && menu.draft ? followsRows(menu.draft, at, core, holesDiffer) : []);
   const beside = $derived(made && menu.draft ? othersRebuilt(menu.draft, at) : []);
@@ -128,16 +132,20 @@
             <input type="radio" name="swap-other" value={other.id} bind:group={picked} disabled={menu.sending} />
             <span class="other">
               <span class="name">{componentTitle(other.spec)}</span>
-              {#if other.differs.length === 0}
-                <span class="has">{t('swap.same')}</span>
-              {:else if other.id !== picked}
-                <!-- The picked one has them below, beside those of the old one. -->
-                <span class="has">{differences(swaps, other).map(({ name, is }) => `${name} ${is}`).join(' · ')}</span>
-              {/if}
+              <span class="has">{inShort(other)}</span>
             </span>
           </label>
         {/each}
       </div>
+    {/if}
+    {#if chosen && unmeasured.length > 0}<p class="about">{unmeasuredText(unmeasured)}</p>{/if}
+    {#if said}
+      <section>
+        <h3>{t(misfits.length > 0 ? 'swap.misfits' : 'swap.fitting')}</h3>
+        {#if misfits.length === 0}<p class="about" role="status">{t('swap.fits')}</p>{/if}
+        <EditResultLine result={said} />
+        {#if repairable(misfits)}<div><ActionButton id="swap.applyAsk" variant="text" tone="secondary" /></div>{/if}
+      </section>
     {/if}
     {#if rows.length > 0}
       <section>
@@ -157,13 +165,7 @@
       </section>
     {/if}
   </div>
-  <ToolAnswer {draft} of="swap" bind:height={foot}>
-    {#if made && misfits.length === 0}
-      <p class="fits" role="status">{t('swap.fits')}</p>
-    {:else if made}
-      <div class="ask"><ActionButton id="swap.applyAsk" variant="text" tone="secondary" /></div>
-    {/if}
-  </ToolAnswer>
+  <ToolAnswer {draft} of="swap" brief bind:height={foot} />
 </ToolPanel>
 
 <style>
@@ -172,8 +174,7 @@
     flex-direction: column;
     gap: 10px;
   }
-  .about,
-  .fits {
+  .about {
     margin: 0;
     font-size: 12px;
     color: var(--muted);
@@ -184,7 +185,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    max-height: 34vh;
+    max-height: 30vh;
     overflow-y: auto;
   }
   label {
@@ -232,8 +233,5 @@
     margin: 0;
     font-size: 12px;
     font-weight: 600;
-  }
-  .ask {
-    margin-top: 6px;
   }
 </style>

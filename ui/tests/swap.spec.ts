@@ -56,7 +56,7 @@ test('another motor takes the place of one in one step, and its holes go along (
   const others = swap.getByRole('radiogroup', { name: 'Others of its kind' });
   await expect(others.getByRole('radio')).toHaveCount(1);
   await expect(others).toContainText('Mabuchi Motor RS-540SH');
-  await expect(others).toContainText('Weight 160 g');
+  await expect(others).toContainText('Ø35.8 × 50 mm · 2 × M3, up to 5 mm deep · 160 g');
   await expect(swap.getByRole('button', { name: 'Swap', exact: true })).toBeDisabled();
 
   await others.getByRole('radio').check();

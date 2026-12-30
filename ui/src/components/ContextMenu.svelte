@@ -41,15 +41,15 @@
     }
     // Among several parts, the menu also shows only the selected ones, or
     // hides them (F-109); deleting stays last.
-    const listed: { action: Action; group: string }[] = [...entries];
+    // Before all of them, another component in the place of a bought one (F-405).
+    const swaps = swapEntries(actions, core, 'selection').map((id) => ({ action: actions.get(id), group: 'swap' }));
+    const listed: { action: Action; group: string }[] = [...swaps, ...entries];
     const beforeDelete = (more: { action: Action; group: string }[]) => {
       const last = listed.findIndex((entry) => entry.group === 'delete');
       listed.splice(last < 0 ? listed.length : last, 0, ...more);
     };
     // The other side of a part, or the way from a mirrored part to its original (F-101).
     if (listed.length > 0) beforeDelete(mirrorEntries(actions, core).map((id) => ({ action: actions.get(id), group: 'mirror' })));
-    // Another component in the place of a bought one (F-405).
-    beforeDelete(swapEntries(actions, core, 'selection').map((id) => ({ action: actions.get(id), group: 'swap' })));
     if (listed.length > 0 && core.parts.length > 1) {
       beforeDelete(PART_VIEW_ENTRIES.map((id) => ({ action: actions.get(id), group: 'view' })));
     }

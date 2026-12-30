@@ -4915,5 +4915,8 @@
   "warning.swap.unchecked.label": "Nicht geprüft",
   "warning.swap.unchecked.text": "Die App konnte nicht alles daran prüfen, wie {feature} passt.",
   "failure.no_component": "Diese Komponente lässt sich nicht tauschen: Sie ist weg, oder das Projekt kennt ihre Maße nicht.",
-  "failure.no_swap": "Die letzte Änderung hat keine Komponente getauscht, es gibt also nichts zu reparieren."
+  "failure.no_swap": "Die letzte Änderung hat keine Komponente getauscht, es gibt also nichts zu reparieren.",
+  "swap.fitting": "Wie es passt",
+  "swap.misfits": "Was nicht mehr passt",
+  "swap.otherThings": "Anders: {what}"
 }
