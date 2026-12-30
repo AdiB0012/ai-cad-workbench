@@ -20,8 +20,11 @@ use std::time::Duration;
 use acw_agent::context::image_size;
 use acw_core::ProjectState;
 use acw_core::blueprint::{Blueprint, Sheet};
+use acw_core::graph::Traced;
 use acw_core::reference::{self, Format, MAX_AREA, MAX_BYTES, MAX_PIXELS};
 use acw_store::references;
+use acw_tools::geometry::guided::Kept;
+use acw_tools::traced::{self, Line};
 use acw_workers::{Supervisor, WorkerError};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -81,6 +84,8 @@ pub struct ImportsView {
     pub followed: bool,
     pub files: Vec<FileView>,
     pub blueprints: Vec<BlueprintView>,
+    /// The lines the user traced on them, by part.
+    pub traces: Vec<TraceView>,
 }
 
 impl Default for ImportsView {
@@ -90,6 +95,7 @@ impl Default for ImportsView {
             followed: false,
             files: Vec::new(),
             blueprints: Vec::new(),
+            traces: Vec::new(),
         }
     }
 }
@@ -120,8 +126,43 @@ pub struct BlueprintView {
     pub sheet: Sheet,
 }
 
-/// The slice of `model`, whose folder lacks the files `missing`.
-pub fn view(model: &ProjectState, followed: bool, missing: &BTreeSet<String>) -> ImportsView {
+/// A line the user traced on a blueprint: an edge of a body (F-700, F-101).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TraceView {
+    pub part: String,
+    /// Its sketch.
+    pub feature: String,
+    pub edge: Traced,
+    /// The blueprint to draw it anew on: one with the image it was traced on,
+    /// in its plane. None once that is gone.
+    pub blueprint: Option<String>,
+    /// The places it runs through, in pixels of that image.
+    pub points_px: Vec<[f64; 2]>,
+    /// Places all along it, in the part, to draw it by.
+    pub curve_mm: Vec<[f64; 3]>,
+    /// The bodies that follow it.
+    pub bodies: Vec<TracedBody>,
+}
+
+/// How near a body stays to a line it follows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TracedBody {
+    /// Its loft.
+    pub feature: String,
+    /// The largest distance between the two.
+    pub off_mm: f64,
+    /// Where on the line that is.
+    pub at_mm: [f64; 3],
+}
+
+/// The slice of `model`, whose folder lacks the files `missing` and whose
+/// traced lines are `traces`.
+pub fn view(
+    model: &ProjectState,
+    followed: bool,
+    missing: &BTreeSet<String>,
+    traces: Vec<TraceView>,
+) -> ImportsView {
     // Most projects bring in no file, and then no part is looked through.
     let parts = model
         .part_ids()
@@ -151,7 +192,58 @@ pub fn view(model: &ProjectState, followed: bool, missing: &BTreeSet<String>) ->
             })
             .collect(),
         blueprints: blueprints(model),
+        traces,
     }
+}
+
+/// The lines traced in `model`, each with its part.
+pub fn lines(model: &ProjectState) -> Vec<(String, Line)> {
+    let of = |part| {
+        let lines = traced::lines(model, part).into_iter();
+        lines.map(move |line| (part.to_owned(), line))
+    };
+    model.part_ids().flat_map(of).collect()
+}
+
+/// The `lines` of `model` for the window. `kept` says how near the lofts of a
+/// part stay to theirs, as its rebuild measured it.
+pub fn traces<'k>(
+    model: &ProjectState,
+    lines: &[(String, Line)],
+    kept: impl Fn(&str) -> &'k [Kept],
+) -> Vec<TraceView> {
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let sheets = blueprints(model);
+    let trace = |(part, line): &(String, Line)| {
+        let sheet = sheets.iter().find(|sheet| {
+            let laid = &sheet.blueprint;
+            line.file.as_deref() == Some(&laid.file) && line.plane == laid.plane
+        });
+        let pixels = sheet.map(|sheet| {
+            let on = |at: &[f64; 2]| sheet.sheet.pixel(line.place(*at));
+            line.points.iter().map(on).collect()
+        });
+        let bodies = kept(part).iter().filter(|kept| kept.line == line.feature);
+        let bodies = bodies.filter_map(|kept| {
+            Some(TracedBody {
+                feature: kept.feature.clone(),
+                off_mm: kept.off_mm,
+                at_mm: line.beside(kept.side, kept.at_mm)?,
+            })
+        });
+        TraceView {
+            part: part.clone(),
+            feature: line.feature.clone(),
+            edge: line.edge,
+            blueprint: sheet.map(|sheet| sheet.id.clone()),
+            points_px: pixels.unwrap_or_default(),
+            curve_mm: line.curve.iter().map(|at| line.place(*at)).collect(),
+            bodies: bodies.collect(),
+        }
+    };
+    lines.iter().map(trace).collect()
 }
 
 /// The blueprints of `model`, each with where its image lies.

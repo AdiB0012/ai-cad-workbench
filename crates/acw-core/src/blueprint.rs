@@ -96,6 +96,15 @@ impl Sheet {
         let [x, y] = px.map(|p| p * self.mm_per_px);
         std::array::from_fn(|i| self.corner_mm[i] + self.right[i] * x + self.down[i] * y)
     }
+
+    /// The point of the image that lies at `at` in the project, or before or
+    /// behind it.
+    pub fn pixel(&self, at: [f64; 3]) -> [f64; 2] {
+        [self.right, self.down].map(|way| {
+            let along: f64 = (0..3).map(|i| (at[i] - self.corner_mm[i]) * way[i]).sum();
+            along / self.mm_per_px
+        })
+    }
 }
 
 /// The frame of a base plane (Appendix B, 4.2): its first and its second

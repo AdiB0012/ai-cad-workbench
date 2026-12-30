@@ -28,7 +28,7 @@ use crate::policy::Context;
 use crate::recovery::features_of;
 use crate::tools::add_body_over::Opening;
 use crate::tools::add_traced_body::{AddTracedBodyInput, Roundness};
-use crate::traced::{self, BESIDE, Line};
+use crate::traced::{self, BESIDE, Line, reach};
 use crate::types::BaseAxis;
 
 /// A body is this wide and high at least, and as this many of its walls.
@@ -529,21 +529,6 @@ impl Room<'_> {
         let offset = sizes.offset(axis, station.at_mm);
         json!({ "on": { "plane": plane, "offset_mm": offset }, "entities": entities })
     }
-}
-
-/// How far across a line lies at `at` along its way.
-fn reach(curve: &[P], way: usize, at: f64) -> f64 {
-    let across = 1 - way;
-    let next = curve.partition_point(|p| p[way] < at);
-    if next == 0 {
-        return curve[0][across];
-    }
-    let Some(b) = curve.get(next) else {
-        return curve[curve.len() - 1][across];
-    };
-    let a = curve[next - 1];
-    let share = (at - a[way]) / (b[way] - a[way]).max(1e-12);
-    a[across] + (b[across] - a[across]) * share.clamp(0.0, 1.0)
 }
 
 /// The sections of the body, in their order: those the call names and the two

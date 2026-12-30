@@ -14,7 +14,7 @@
 //! - **It follows the scale with its blueprint** (F-103). On one of the real
 //!   thing the points hold its sizes, each divided by `scale`.
 
-use acw_core::graph::{BasePlane, Traced};
+use acw_core::graph::{BasePlane, Traced, Way};
 use acw_core::params::SCALE;
 use acw_core::shape::P;
 use acw_core::spline::Spline;
@@ -66,6 +66,33 @@ impl Line {
         let [x, y, out] = skeleton::axes(self.plane);
         std::array::from_fn(|i| x[i] * at[0] + y[i] * at[1] + out[i] * self.offset_mm + 0.0)
     }
+
+    /// The place of the line `along_mm` along a body whose edge to `side` it
+    /// is, in the part. None for a side that is no axis of its plane.
+    pub fn beside(&self, side: Way, along_mm: f64) -> Option<[f64; 3]> {
+        let (_, ways) = plane(self.plane);
+        let across = ways
+            .into_iter()
+            .position(|axis| axis == side.axis() as usize)?;
+        let mut at = [along_mm; 2];
+        at[across] = reach(&self.curve, 1 - across, along_mm);
+        Some(self.place(at))
+    }
+}
+
+/// How far across a line lies at `at` along its way.
+pub(crate) fn reach(curve: &[P], way: usize, at: f64) -> f64 {
+    let across = 1 - way;
+    let next = curve.partition_point(|p| p[way] < at);
+    if next == 0 {
+        return curve[0][across];
+    }
+    let Some(b) = curve.get(next) else {
+        return curve[curve.len() - 1][across];
+    };
+    let a = curve[next - 1];
+    let share = (at - a[way]) / (b[way] - a[way]).max(1e-12);
+    a[across] + (b[across] - a[across]) * share.clamp(0.0, 1.0)
 }
 
 /// The lines traced in `part`, in the order of its features. A suppressed one
