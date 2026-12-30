@@ -63,8 +63,10 @@
   import { wayDrawing, wayLine, wayShown } from '../lib/on-the-way';
   import { selectionLabel } from '../lib/selection-label';
   import { swappable } from '../lib/swap';
+  import { splitCard } from '../lib/split-actions';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
+  import { allPieces, leftOut } from '../lib/pieces';
   import { movePiece } from '../lib/plate-actions';
   import { pickedPiece, pieceKey, samePiece } from '../lib/plates';
   import { boughtPlaced } from '../lib/preview';
@@ -79,6 +81,8 @@
   import DesignForm from './DesignForm.svelte';
   import ImportPanel from './ImportPanel.svelte';
   import Measurements from './Measurements.svelte';
+  import CutPlanes from './CutPlanes.svelte';
+  import CutsForm from './CutsForm.svelte';
   import MirrorForm from './MirrorForm.svelte';
   import SwapForm from './SwapForm.svelte';
   import ReadyPartForm from './ReadyPartForm.svelte';
@@ -166,6 +170,19 @@
     if (menu.bar === 'swap' && !swapping && !menu.sending) menu.bar = null;
   });
 
+  /** The part whose cuts the open form moves. It can go meanwhile too, or become a piece itself. */
+  const sliced = $derived(core.parts.find(({ id, piece }) => id === menu.cut && !piece) ?? null);
+  $effect(() => {
+    if (menu.bar === 'cuts' && !sliced && !menu.sending) menu.bar = null;
+  });
+  /** The box round it, which holds its cuts, once the scene draws it: also while its pieces show in its place. */
+  const slicedBox = $derived.by(() => {
+    // The scene has other bodies then.
+    void drawn;
+    const keys = inScene.filter(({ part }) => part === sliced?.id).map(({ key }) => key);
+    return menu.bar === 'cuts' && keys.length > 0 ? (scene?.boxAround(keys) ?? null) : null;
+  });
+
   /** How many faces and edges the selection marks in the scene, for tests. */
   let marked = $state(0);
   /** How many elements of the skeleton the scene draws (F-117), for the legend and for tests. */
@@ -230,9 +247,15 @@
   }
 
   const NONE: ReadonlySet<string> = new Set();
-  /** The parts the user hid. The one on the plate shows all the same: it is what Print prep is open for. So do those Analyze mode speaks of by name. */
+  /**
+   * The parts the user hid, and those that others show in place of: a split
+   * part or its pieces (F-803). The one on the plate shows all the same: it is
+   * what Print prep is open for. So do those Analyze mode speaks of by name.
+   */
   function hiddenParts(): ReadonlySet<string> {
-    return hides ? view.hidden : NONE;
+    if (!hides) return NONE;
+    const drawn = new Set([...inScene, ...inGhost].map(({ part }) => part));
+    return new Set([...view.hidden, ...leftOut(sceneMode, core.parts, view.inPieces, core.partInView?.id ?? null, drafted, drawn)]);
   }
 
   /** `shown` without the other pieces of a part of which one is picked: four wheels have one name, and only one is meant (F-511). */
@@ -739,6 +762,12 @@
   /** Where the view was before it first moved for the change that waits, and at which revision of the model. Any other move of the camera ends it. */
   let before: { at: Viewpoint; users: boolean; revision: number | null } | null = null;
 
+  /** The parts of `bodies` that the view may move for: a piece of a part fills the room of that one (F-803). */
+  function framedAlone(bodies: { part: string }[]): string[] {
+    const pieces = allPieces(core.parts, drafted);
+    return bodies.map(({ part }) => part).filter((part) => !pieces.has(part));
+  }
+
   /** Frames the parts `which` picks, given whether the picture holds some parts. In Print prep the plate is what shows, not the parts. */
   function frame(current: ViewportScene, which: (whole: (parts: string[]) => boolean) => string[]): void {
     const plated = sceneMode === 'print';
@@ -872,7 +901,9 @@
     ...spokenOf.filter((m) => m.error !== null).map((m): [string, string] => [m.part, m.error ?? '']),
     ...unloaded.filter(([part]) => spokenOf.some((m) => m.part === part)),
   ]);
-  const hiddenCount = $derived(view.mode === 'print' ? 0 : view.hidden.size);
+  /** The parts that others show in place of now. */
+  const standIns = $derived(leftOut(view.mode, core.parts, view.inPieces, core.partInView?.id ?? null, drafted));
+  const hiddenCount = $derived(view.mode === 'print' ? 0 : [...view.hidden].filter((part) => !standIns.has(part)).length);
   /** Parts that do not rebuild, as after opening a project: the core looks for their fixes on request (F-214). */
   const broken = $derived(new Set(core.meshes.filter((m) => m.state === 'failed').map((m) => m.part)));
   $effect.pre(() => {
@@ -1214,7 +1245,7 @@
         framing.fitted();
       } else if (appears) current.fitPlate();
       fitCompared(current);
-      frame(current, (whole) => framing.showModel(loaded.bodies.map((body) => body.part), building, whole, held, placed));
+      frame(current, (whole) => framing.showModel(framedAlone(loaded.bodies), building, whole, held, placed));
       stepAside(current);
     });
   });
@@ -1228,7 +1259,8 @@
   $effect(() => {
     const current = scene;
     const folder = core.project?.folder;
-    const bodies = pictureStands(core.meshes, core.places);
+    const pieces = new Set(core.parts.flatMap(({ id, piece }) => (piece ? [id] : [])));
+    const bodies = pictureStands(core.meshes.filter(({ part }) => !pieces.has(part)), core.places);
     // The meshes load after the core named them, some later than that moment.
     void drawn;
     if (!current || folder === undefined || bodies === null || bodies.length === 0 || replying) {
@@ -1254,7 +1286,7 @@
   // The user hid a part or shows it again. New meshes are followed above,
   // once the scene has them.
   $effect(() => {
-    void [...view.hidden];
+    void [[...view.hidden], standIns];
     const current = scene;
     if (!current) return;
     untrack(() => {
@@ -1293,7 +1325,7 @@
       followShown(current);
       fitCompared(current);
       // The view must not move below a face that is being dragged.
-      if (onModel.drag === null) frame(current, (whole) => framing.showGhost(loaded.bodies.map((body) => body.part), whole, held, coming));
+      if (onModel.drag === null) frame(current, (whole) => framing.showGhost(framedAlone(loaded.bodies), whole, held, coming));
       stepAside(current);
     });
   });
@@ -1434,13 +1466,27 @@
     // Another name is the same image.
     if (was && was.from === from && (was.sheet.mm_per_px === now.mm_per_px || current.followSheet(was.sheet, now))) return;
     // Beside the form, since the user clicks its two points.
-    const form = toolSlot?.firstElementChild?.getBoundingClientRect();
-    current.frameSheet(id, from, form && canvas ? form.right - canvas.getBoundingClientRect().left : 0);
+    current.frameSheet(id, from, coveredByForm());
     framing.move();
   }
 
   /** Where the forms of the Design tool bar stand. */
   let toolSlot = $state<HTMLElement>();
+  /** How much of the picture's left side the open form covers, in CSS pixels. */
+  const coveredByForm = (): number => {
+    const form = toolSlot?.firstElementChild?.getBoundingClientRect();
+    return form && canvas ? form.right - canvas.getBoundingClientRect().left : 0;
+  };
+
+  // The part whose cuts are to be moved shows whole beside the form, once: a
+  // handle behind the form is out of reach (F-803).
+  let slicedSince: number | null = null;
+  $effect(() => {
+    const [current, box, opened] = [scene, slicedBox, menu.opened];
+    if (!current || !box || !toolSlot || slicedSince === opened) return;
+    slicedSince = opened;
+    current.frameBeside(box, coveredByForm());
+  });
 
   /** The form is gone. When it changed nothing, the view goes back to where it was, as after Reject. */
   function leaveSheet(current: ViewportScene): void {
@@ -1793,6 +1839,7 @@
   {#if webgl}
     {#if scene}
       <SectionHandle {scene} {cutting} />
+      {#if menu.slicing}<CutPlanes {scene} slicing={menu.slicing} />{/if}
       <ViewLabels {scene} {labels} {onModel} {clicked} locked={noEdit && t(noEdit)} quiet={measuring || joining || cutting.placing} />
       <div class="tools" role="toolbar" aria-label={t('viewport.tools')} aria-orientation="vertical">
         <ActionButton id="viewport.select"><Icon name="select" /></ActionButton>
@@ -1825,7 +1872,7 @@
       </section>
     {/if}
     {#if !measuring && !joining && core.selectedRefs.length > 0}
-      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || away !== null || mapLimit !== null || clash !== null || unreached !== null} aria-label={t('selection.panel')}>
+      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || away !== null || mapLimit !== null || clash !== null || unreached !== null || splitCard(core, view, menu) !== null} aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
             <li>{selectionLabel(selected)}</li>
@@ -1969,6 +2016,8 @@
           {#if mirrored}{#key `${mirrored.of.id}.${mirrored.image?.id}`}<MirrorForm of={mirrored.of} image={mirrored.image} />{/key}{/if}
         {:else if menu.bar === 'swap'}
           {#if swapping}{#key `${swapping.part}.${swapping.feature.id}`}<SwapForm part={swapping.part} feature={swapping.feature} />{/key}{/if}
+        {:else if menu.bar === 'cuts'}
+          {#if sliced}{#key sliced.id}<CutsForm part={sliced} box={slicedBox} />{/key}{/if}
         {:else}
           {#key menu.bar}<DesignForm button={menu.bar} />{/key}
         {/if}

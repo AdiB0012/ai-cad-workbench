@@ -16,7 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::error::Fault;
 use acw_core::interface::taken_by;
-use acw_core::mirrored::{self, Mirrored};
+use acw_core::mirrored::Mirrored;
+use acw_core::pieces::{self, PieceOf};
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Why, display, expr};
 use serde_json::{Map, Value, json};
 
@@ -374,24 +375,25 @@ pub(crate) const THROUGH: &str = "through";
 /// `names`, at any depth of the feature.
 pub fn features_using(model: &ProjectState, names: &BTreeSet<String>) -> Vec<String> {
     let mut found = BTreeSet::new();
-    // A part that follows another one has the other's features.
-    let own = |part: &&str| mirrored::original(model, part).is_none();
-    for part in model.part_ids().filter(own) {
-        let Some(features) = model
-            .part(part)
-            .and_then(|g| g.get("features"))
-            .and_then(Value::as_array)
-        else {
-            continue;
-        };
-        for feature in features {
+    let uses_any = |text: &str| {
+        acw_core::expr::parse(text).is_ok_and(|e| e.names().iter().any(|n| names.contains(n)))
+    };
+    for part in model.part_ids() {
+        // F-803: where a part is cut may follow a parameter too.
+        let split = model.part(part).and_then(pieces::Split::read);
+        for cut in split.into_iter().flat_map(|split| split.cuts) {
+            if uses_any(&cut.at) {
+                found.insert(format!("{part}/{}", cut.id));
+            }
+        }
+        // A part that follows another one has the other's features.
+        for feature in pieces::own(model, part) {
             let Some(id) = feature.get("id").and_then(Value::as_str) else {
                 continue;
             };
             let mut uses = false;
             rewrite_quantities(&mut feature.clone(), &mut |text| {
-                uses |= acw_core::expr::parse(text)
-                    .is_ok_and(|e| e.names().iter().any(|n| names.contains(n)));
+                uses |= uses_any(text);
                 None
             });
             if uses {
@@ -589,9 +591,18 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
                 entry.insert("texts".into(), json!(link.texts));
             }
         }
+        // F-803: a piece's own features come after those of the whole part.
+        let piece = model.part(part).and_then(PieceOf::read);
+        if let Some(piece) = &piece {
+            entry.insert("piece_of".into(), json!(piece.of));
+        }
+        if let Some(split) = model.part(part).and_then(pieces::Split::read) {
+            let cuts = split.cuts.iter();
+            let cuts = cuts.map(|c| json!({ "id": c.id, "across": c.across, "at": c.at }));
+            entry.insert("cuts".into(), cuts.collect());
+        }
         if detail != Detail::Outline && link.is_none() {
-            let features = model.part(part).and_then(|g| g.get("features"));
-            let features = features.and_then(Value::as_array).into_iter().flatten();
+            let features = pieces::own(model, part).iter();
             let ids: Vec<Value> = features
                 .clone()
                 .filter_map(|f| f.get("id").cloned())
@@ -764,6 +775,9 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
     use acw_core::Error as E;
     if let E::Follows { part, original } = &err {
         return crate::mirrored::change_the_other("part", part, original);
+    }
+    if let E::Piece { part, whole } = &err {
+        return crate::split::change_the_whole("part", part, whole);
     }
     let code = match err {
         E::Busy { .. } | E::Stale { .. } | E::NoWorkspace | E::UnknownSavepoint => {

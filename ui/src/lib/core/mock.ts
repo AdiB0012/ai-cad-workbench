@@ -80,6 +80,7 @@ import type {
   SlicerView,
   Selected,
   Slices,
+  SplitMeasure,
   Snapshot,
   SteeringView,
   TargetChange,
@@ -136,6 +137,7 @@ import { mockExplain, mockWorked } from './mock-explain';
 import { mockSizes } from './mock-sizes';
 import { mockGearMesh } from './mock-gears';
 import { mockFollowed, mockLeavesAlone, mockMirror, type MockLinks } from './mock-mirror';
+import { MockSplitting, mockAsFar, mockChecksInPieces, mockJointsAt, mockOfThePieces, mockSplit } from './mock-split';
 import { mockSetSteering, mockSteerings } from './mock-steering';
 import { mockOver, type OverRefusal } from './mock-over';
 import { mockBought, mockGist } from './mock-gist';
@@ -460,6 +462,7 @@ const EDITS = [
   'add_ready_part',
   'add_body_over',
   'mirror_part',
+  'split_part',
   'set_name',
   'set_project_plan',
   'set_decisions',
@@ -518,11 +521,16 @@ function proposeEdit(tool: string, input: unknown, model: Model, context: EditCo
   // A mirrored part takes no change of its features, and what changes its original changes it too (F-101).
   const left = mockLeavesAlone(tool, (input ?? {}) as Record<string, unknown>, model.parts);
   if (left) return outRefusal(tool, left);
+  // Neither does a piece of what it takes from its part, and a split part does not go to the plate (F-803).
+  const aside = mockOfThePieces(tool, (input ?? {}) as Record<string, unknown>, model.parts);
+  if (aside) return outRefusal(tool, aside);
   const made = withComponents(tool, input, runEdit(tool, input, model, context), model, context);
   if (!made.model) return made;
   const proposed = { ...made, model: { ...made.model, parts: mockFollowed(made.model.parts, made.model.links) } };
   const images = proposed.model.parts.filter(({ follows }) => follows !== undefined && made.result.affected.includes(follows)).map(({ id }) => id);
-  const result = { ...made.result, affected: [...new Set([...made.result.affected, ...images])] };
+  // So do the pieces of a split part.
+  const pieces = proposed.model.parts.filter(({ piece }) => piece !== undefined && made.result.affected.includes(piece.of)).map(({ id }) => id);
+  const result = { ...made.result, affected: [...new Set([...made.result.affected, ...images, ...pieces])] };
   // A part follows its interface wherever a parameter or the skeleton takes it (F-118).
   const [was, now] = [seated(model), seated(proposed.model)];
   const follows = now === proposed.model.parts ? [] : now.filter((part) => JSON.stringify(part) !== JSON.stringify(was.find((p) => p.id === part.id)));
@@ -701,6 +709,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return addBodyOver(args, model);
     case 'mirror_part':
       return mirrorPart(args, model);
+    case 'split_part':
+      return splitPart(args, model, context);
     case 'set_name':
       return setName(args, model);
     case 'set_project_plan':
@@ -972,6 +982,20 @@ function mirrorPart(args: Record<string, unknown>, model: Model): Proposed {
   const { parts, links, layout, measure, warnings } = done;
   const part = String(args.part);
   return { model: { ...model, parts, links, layout }, result: { ok: true, measure, warnings, affected: [part], rebuilt: [part], moves: [], error: null } };
+}
+
+/** `split_part`: a part that is too big for its printer in pieces, or whole again (F-803). */
+function splitPart(args: Record<string, unknown>, model: Model, { boxes, laying }: EditContext): Proposed {
+  const tool = 'split_part';
+  const plate = laying.alone.find(({ part }) => part === args.part)?.plate;
+  const most = plate ? Math.min(...plate.size_mm) - 2 * plate.edge_margin_mm : null;
+  const done = mockSplit(args, model.parts, boxes.get(String(args.part)), most, model.parameters);
+  if ('code' in done) return outRefusal(tool, done);
+  const { parts, measure, warnings } = done;
+  const affected = [String(args.part), ...parts.filter(({ piece }) => piece?.of === args.part).map(({ id }) => id)];
+  // The pieces that go leave their build plates.
+  const plates = model.plates?.map((plate) => ({ ...plate, pieces: plate.pieces.filter(({ part }) => parts.some(({ id }) => id === part)) })).filter((plate) => plate.pieces.length > 0);
+  return { model: { ...model, parts, ...(plates && { plates }) }, result: { ok: true, measure, warnings, affected, rebuilt: affected.slice(1), moves: [], error: null } };
 }
 
 /** A refusal that says why as data. */
@@ -1387,7 +1411,7 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
   return dropped({
     model: {
       ...model,
-      parts: model.parts.filter((p) => p !== part),
+      parts: model.parts.filter((p) => p !== part && p.piece?.of !== part.id),
       ...(model.links && { links: Object.fromEntries(Object.entries(model.links).filter(([id]) => id !== part.id)) }),
       ...(model.plates && { plates: plates.filter((p) => p.pieces.length > 0) }),
       ...(model.plan && { plan: mockWithoutPart(model.plan, part) }),
@@ -2955,6 +2979,7 @@ function emptySlices(): Slices {
     first_run: { open: false, printer_picked: false, printable_s: null },
     slicer: new MockSlicer().view(),
     slicing: { on: true, currency: 'EUR', prices: {}, parts: [], plates: [], test_piece: null },
+    splitting: { mode: 'ask', offer: null },
     last_run: null,
     recent: { items: [], error: null },
     panel: { closed: [], sizes: {} },
@@ -3083,6 +3108,8 @@ export function createMockCore(
    * its parameter with `before`.
    */
   let steps: { undo: (Model | null)[]; redo: (Model | null)[] } = { undo: [], redo: [] };
+  /** The `steps` that the last undo or redo went through: an edit makes new ones. */
+  let replayed: typeof steps | null = null;
   /** Every mesh file made so far, by handle, as the project's cache keeps them. */
   const meshFiles = new Map<string, ArrayBuffer>();
   /** Each part's box, as the meshes show it, for `measure`. */
@@ -3121,6 +3148,7 @@ export function createMockCore(
   const ownLayouts = new MockOwnLayouts();
   /** What a slicer says of the parts, and what filament costs (F-510). */
   const slicing = new MockSlicing();
+  const splitting = new MockSplitting();
   /** What the form of a test piece shows (F-513). */
   let trying: TestPieceChoice | null = null;
   /** The problem report, and how the last run of the app ended (F-121). */
@@ -4033,7 +4061,7 @@ export function createMockCore(
     state.plates = mockPlates(state.parts, state.meshes, boxes, laid, usableOf);
     // F-504: the core checks each part after its rebuild; here at once.
     const [committed, fits] = [modelNow(), fitLibrary()];
-    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges, accepted, state.parameters).map((checks) => {
+    state.checks = mockChecksInPieces(mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges, accepted, state.parameters), state.parts).map((checks) => {
       const part = state.parts.find((p) => p.id === checks.part);
       return {
         ...checks,
@@ -4053,7 +4081,7 @@ export function createMockCore(
         .filter((plate) => lifecycleFacts.plates.has(mockPlateKey(plate, versionOf)))
         .flatMap((plate) => plate.pieces.map((piece) => piece.part)),
     );
-    state.parts = state.parts.map((part) => ({
+    state.parts = mockAsFar(state.parts.map((part) => ({
       ...part,
       weight: mockWeight(part, volume(part, state.parameters), boxes.get(part.id), library),
       lifecycle: mockLifecycle(
@@ -4066,7 +4094,7 @@ export function createMockCore(
         liesKey(laid[part.id]),
         written.has(part.id),
       ),
-    }));
+    })));
     // F-511: the build plates, and what is to be laid out on them.
     state.build_plates = mockBuildPlates(plates, { ...laying, parts: state.parts }, {
       stands: state.places.map((place) => place.part),
@@ -4114,6 +4142,10 @@ export function createMockCore(
     state.slicer = slicer.view();
     state.slicing = slicing.view(state.parts.map((part) => ({ part, weight: part.weight })), state.checks, state.slicer, state.build_plates.plates, triedMass());
     state.shopping = mockTimed(state.shopping, state.slicing.parts);
+    // F-804: whether a part is too big, once nothing waits for the user.
+    const free = state.preview === null && state.chat.turn === null && !['review', 'run', 'confirmation'].includes(state.chat.waiting ?? '') && state.recovery === null;
+    splitting.follow(state.project && { folder: state.project.folder, revision: modelRevision, replayed: replayed === steps }, free, state.parts, state.checks);
+    state.splitting = splitting.view();
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
     const live = state.chat.turn !== null || state.chat.waiting === 'confirmation';
@@ -4309,6 +4341,7 @@ export function createMockCore(
       first_run: { ...firstRun },
       slicer: slicer.view(),
       slicing: slicing.view([], [], slicer.view()),
+      splitting: splitting.view(),
       last_run: problems.lastRun,
       recent: recent.view(),
       panel: state.panel,
@@ -4436,6 +4469,7 @@ export function createMockCore(
 
   /** Takes one step to the other side of the undo history. */
   function stepOnce(from: 'undo' | 'redo'): void {
+    replayed = steps;
     const [label = '', ...rest] = state.history[from];
     const to = from === 'undo' ? 'redo' : 'undo';
     state.history = { ...state.history, [from]: rest, [to]: [label, ...state.history[to]] };
@@ -5447,6 +5481,14 @@ export function createMockCore(
       slicing.on = on;
       return savedSettings();
     },
+    split_mode_set: ({ mode }) => {
+      splitting.pick(mode);
+      return savedSettings();
+    },
+    split_offer_dismiss: () => {
+      splitting.decline();
+      return applied();
+    },
     slicing_again: () => {
       slicer.look();
       return applied();
@@ -5574,6 +5616,7 @@ export function createMockCore(
     history_read: ({ since }) => Promise.resolve(timeline.page(since)),
     tools_list: () => Promise.resolve(structuredClone(MENU_TOOLS) as MenuTool[]),
     edit_call: ({ tool, input, label, confirmed, based_on }) => {
+      if (tool === 'split_part') splitting.starts(String((input as { part?: unknown }).part));
       const refused = editable(tool, based_on);
       if (refused) {
         return refused;
@@ -5832,6 +5875,17 @@ export function createMockCore(
       }
       const { model, result } = proposeAll(calls, modelNow(), editContext());
       return Promise.resolve({ result, preview: model && previewOf(model) });
+    },
+    split_joints: ({ calls, based_on, part, cut, comes_apart }) => {
+      const refused = calls.map(({ tool }) => editable(tool, based_on)).find((why) => why !== null);
+      if (refused) {
+        return refused;
+      }
+      const { result } = proposeAll(calls, modelNow(), editContext());
+      if (!result.ok) return Promise.resolve(result);
+      const found = mockJointsAt((result.measure as unknown as SplitMeasure).joints, cut, comes_apart);
+      if (!found) return Promise.resolve(refusal('split_part', 'INVALID_INPUT', `no two pieces of ${part} are joined at the cut ${cut}`, { part, field: 'cut' }).result);
+      return Promise.resolve({ ok: true, measure: { ...found }, warnings: [], affected: [], rebuilt: [], moves: [], error: null });
     },
   };
 

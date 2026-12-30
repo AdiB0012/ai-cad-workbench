@@ -48,6 +48,8 @@
 //!   to build around (F-404).
 //! - [`mirrored`]: a part that is the mirror image of another one and follows
 //!   it.
+//! - [`pieces`]: a part that is printed in pieces, and the parts that are
+//!   its pieces (F-803).
 //! - [`state`]: the project state in memory, and change sets with exact
 //!   inverses.
 //! - [`prints`]: print records, and whether a part is printed in its
@@ -87,6 +89,7 @@ pub mod mirrored;
 pub mod motion;
 pub mod names;
 pub mod params;
+pub mod pieces;
 pub mod plates;
 pub mod prices;
 pub mod prints;

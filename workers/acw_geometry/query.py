@@ -123,7 +123,7 @@ from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_SOLID, TopAbs_VERTEX, 
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
-from acw_geometry import cuts, finish, mounting, near
+from acw_geometry import cuts, dividing, finish, mounting, near
 from acw_geometry.errors import RebuildError
 from acw_geometry.flat import plane_of
 from acw_geometry.freeform import area_of
@@ -158,6 +158,8 @@ MAX_POINTS = 100_000
 BESIDE = "beside"
 # Smooth sections of an imported file, for a body over it (F-704).
 SECTIONS = "sections"
+# What cuts at some places would do to a part too big for the plate (F-803).
+CUTS = "cuts"
 # The sections found last, by the model's triangles and what was asked: the
 # call that adds a body asks again for what its preview was drawn from, and a
 # large model takes seconds.
@@ -262,6 +264,8 @@ def check(spec: Any) -> str | None:
         return None
     if isinstance(spec, dict) and spec.get("what") == SECTIONS:
         return _check_sections(spec)
+    if isinstance(spec, dict) and spec.get("what") == CUTS:
+        return dividing.refused(spec)
     if not isinstance(spec, dict) or spec.get("what") not in QUANTITIES:
         return f"measure takes {{\"what\": one of {', '.join((*QUANTITIES, FACES, ORIENTATIONS))}}}"
     if refused := _check_places(spec):
@@ -445,6 +449,8 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
         return {"beside": _beside(state, spec["feature"])}
     if what == SECTIONS:
         return {"sections": _sections(state, spec)}
+    if what == CUTS:
+        return {"cuts": dividing.cuts(state, spec)}
     if what in (ORIENTATIONS, *finish.TAKES):
         if not state.bodies:
             raise QueryError("INVALID_INPUT", "the part has no body to lay down")

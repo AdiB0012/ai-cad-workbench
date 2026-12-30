@@ -128,7 +128,7 @@ def _mesh(shape: TopoDS_Shape, resolution: Resolution = FINEST,
     BRepTools.Clean_s(shape)
     BRepMesh_IncrementalMesh(shape, resolution.max_error_mm, False,
                              math.radians(resolution.max_turn_deg), False)
-    points, tris, owners = _read(faces_of(shape))
+    points, tris, owners = read(faces_of(shape))
     flaps = _flaps(tris)
     if flaps:
         kept = [i for i in range(len(tris)) if i not in flaps]
@@ -136,7 +136,7 @@ def _mesh(shape: TopoDS_Shape, resolution: Resolution = FINEST,
     return points, tris, owners
 
 
-def _read(faces: list[TopoDS_Face]) -> tuple[list[Point], list[Triangle], list[TopoDS_Face]]:
+def read(faces: list[TopoDS_Face]) -> tuple[list[Point], list[Triangle], list[TopoDS_Face]]:
     """The triangles that `faces` hold, on welded points, and the face of
     each."""
     points: list[Point] = []
@@ -372,7 +372,7 @@ def _doubled(shape: TopoDS_Shape, group: TopoDS_Compound,
     lost = [face for face in faces if _outline(face) is None]
     if lost:
         return lost
-    _, tris, _ = _read(faces)
+    _, tris, _ = read(faces)
     if not _twice(tris):
         return []
     # Rare. A neighbour's triangle may lie flat on the second one, so the

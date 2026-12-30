@@ -6,6 +6,7 @@ import { onMount, untrack } from 'svelte';
 import type { EditCall, EditResult, PreviewView } from '../core/types';
 import type { CoreState } from '../core-state.svelte';
 import { Coalescer } from '../edit/coalesce';
+import { learnNames } from '../names.svelte';
 import { lockedBy } from './design-bar';
 import type { EditMenu } from './edit-menu.svelte';
 
@@ -45,6 +46,8 @@ export class Draft {
       this.looking = false;
       if (this.gone || menu.sending || asked !== this.key) return;
       menu.draft = shows(draft?.preview ?? null);
+      // What it would make has a name already, for what the form says about it.
+      learnNames(core.parts, draft?.preview ?? null);
       this.answer = draft && { key: asked, of, result: draft.result };
     });
     $effect(() => {
@@ -69,6 +72,7 @@ export class Draft {
       this.gone = true;
       this.live.drop();
       menu.draft = null;
+      learnNames(core.parts, core.pendingChange);
     });
   }
 

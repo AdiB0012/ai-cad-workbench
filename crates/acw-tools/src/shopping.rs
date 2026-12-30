@@ -183,7 +183,10 @@ pub fn of(
     let mut filament: BTreeMap<String, (f64, u32)> = BTreeMap::new();
     // Nothing of a file to design around or of a bought component is printed
     // (F-704, F-404).
-    for part in state.part_ids().filter(|part| is_made(state, part)) {
+    // Of one that is printed in pieces, the pieces are (F-803).
+    let printed_as_is =
+        |part: &&str| is_made(state, part) && !acw_core::pieces::is_split(state, part);
+    for part in state.part_ids().filter(printed_as_is) {
         let weight = weigh(part);
         // Nothing is printed of a part that holds bought parts alone.
         if weight == Err(Missing::Empty) && holds.contains(part) {

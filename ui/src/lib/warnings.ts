@@ -90,6 +90,19 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
       return say('warn', t('warning.offItsHoles.label'), t('warning.offItsHoles.text', names));
     case 'JOINTS_NOT_MIRRORED':
       return say('note', t('warning.jointsAlone.label'), t('warning.jointsAlone.text', names));
+    // The pieces of a split part, two of them by their joint (F-803).
+    case 'JOINT_LEFT_OUT':
+      return say('warn', t('warning.jointLeftOut.label'), t('warning.jointLeftOut.text', { ...names, other: partName(reference) }));
+    case 'JOINT_PLACED_ANEW':
+      return say('note', t('warning.jointAnew.label'), t('warning.jointAnew.text', { ...names, other: partName(reference) }));
+    case 'JOINT_CHANGED':
+      return say('warn', t('warning.jointChanged.label'), t('warning.jointChanged.text', { ...names, other: partName(reference) }));
+    case 'FEATURE_LEFT_OUT':
+      return say('warn', t('warning.featureLeftOut.label'), t('warning.featureLeftOut.text', names));
+    case 'NUMBER_LEFT_OUT':
+      return say('note', t('warning.numberLeftOut.label'), t('warning.numberLeftOut.text', names));
+    case 'PIECE_TOO_BIG':
+      return say('warn', t('warning.pieceTooBig.label'), t('warning.pieceTooBig.text', names));
     case 'VEHICLE_SIZE':
       return say('warn', t('warning.vehicle.label'), t('warning.vehicle.text', { parameter: reference }));
     case 'SCALED_SIZE':

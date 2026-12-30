@@ -61,11 +61,19 @@ pub struct Passing {
 /// How many pieces of each part the project holds: one for each place it
 /// stands at (F-111), and one while it has none. The loose pin and the
 /// bow-tie key of a joint (F-507) are made at least as often as the joint
-/// has holes or slots for them, however many of them stand somewhere.
+/// has holes or slots for them, however many of them stand somewhere. A piece
+/// of a split part stands nowhere itself: there are as many of it as of the
+/// whole part (F-803).
 pub fn pieces(state: &ProjectState, values: &Evaluation) -> BTreeMap<String, u32> {
     let mut stands: BTreeMap<String, u32> = BTreeMap::new();
     for (_, placement) in state.placements() {
         *stands.entry(placement.part.clone()).or_default() += 1;
+    }
+    for piece in state.part_ids() {
+        let whole = crate::pieces::whole(state, piece);
+        if let Some(places) = whole.and_then(|whole| stands.get(whole).copied()) {
+            stands.insert(piece.to_string(), places);
+        }
     }
     let mut pieces = BTreeMap::new();
     for part in state.part_ids() {
@@ -134,6 +142,9 @@ pub fn needed(state: &ProjectState, values: &Evaluation) -> Needed {
             count,
         } in of_part(&Graph::of(state, part, values))
         {
+            if taken(state, part, &feature) {
+                continue;
+            }
             let holder = Holder {
                 part: part.to_string(),
                 feature,
@@ -192,6 +203,13 @@ pub fn needed(state: &ProjectState, values: &Evaluation) -> Needed {
         .collect();
     passing.sort_by(|a, b| width(&a.thread).total_cmp(&width(&b.thread)));
     Needed { items, passing }
+}
+
+/// Whether a piece of a split part takes `feature` from the whole part, which
+/// says already what it asks for (F-803).
+pub(crate) fn taken(state: &ProjectState, part: &str, feature: &str) -> bool {
+    crate::pieces::whole(state, part).is_some()
+        && !(crate::pieces::own(state, part).iter()).any(|own| own["id"] == feature)
 }
 
 const SCREW: &str = "screw";

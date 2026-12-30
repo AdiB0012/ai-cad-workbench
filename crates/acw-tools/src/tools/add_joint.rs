@@ -49,29 +49,38 @@ pub struct AddJointInput {
 
 impl Validate for AddJointInput {
     fn validate(&self) -> Result<(), Problem> {
-        if self.screw.is_some() && self.kind != JointKind::ScrewFlange {
-            return Err(Problem::new("screw", "only a screw_flange takes a screw"));
-        }
-        let Some(count) = self.count else {
-            return Ok(());
-        };
-        if matches!(
-            self.kind,
-            JointKind::Lap | JointKind::Scarf | JointKind::VGuide | JointKind::TongueGroove
-        ) {
-            return Err(Problem::new(
-                "count",
-                "this joint runs along the whole seam, so it takes no count",
-            ));
-        }
-        if !(1..=MOST).contains(&count) {
-            return Err(Problem::new(
-                "count",
-                format!("a joint has 1 to {MOST} places, not {count}"),
-            ));
-        }
-        Ok(())
+        takes(self.kind, self.screw.as_ref(), self.count)
     }
+}
+
+/// Whether a joint of this kind takes that screw and that many places.
+pub(crate) fn takes(
+    kind: JointKind,
+    screw: Option<&Size>,
+    count: Option<u32>,
+) -> Result<(), Problem> {
+    if screw.is_some() && kind != JointKind::ScrewFlange {
+        return Err(Problem::new("screw", "only a screw_flange takes a screw"));
+    }
+    let Some(count) = count else {
+        return Ok(());
+    };
+    if matches!(
+        kind,
+        JointKind::Lap | JointKind::Scarf | JointKind::VGuide | JointKind::TongueGroove
+    ) {
+        return Err(Problem::new(
+            "count",
+            "this joint runs along the whole seam, so it takes no count",
+        ));
+    }
+    if !(1..=MOST).contains(&count) {
+        return Err(Problem::new(
+            "count",
+            format!("a joint has 1 to {MOST} places, not {count}"),
+        ));
+    }
+    Ok(())
 }
 
 /// The features a joint added to one part.
@@ -148,7 +157,7 @@ impl Tool for AddJoint {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places and sizes the joint, with its clearance. Ask suggest_joints first which kinds fit.",
+        summary: "Joins two pieces where they meet (F-507): one call builds both sides, which the app places and sizes. Ask suggest_joints first which kinds fit.",
         requirements: &["F-507", "F-503", "F-501"],
         errors: &FEATURE_ERRORS,
     };

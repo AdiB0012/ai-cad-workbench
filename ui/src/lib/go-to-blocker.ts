@@ -2,7 +2,7 @@
 // to its row in the issues panel and its faces, the checks without a result
 // to the part's checks, as does a rebuild that stopped, since they say why;
 // a part that does not rebuild to its fixes, a missing target to the picker,
-// and a print to its record. A running rebuild leads nowhere: the user waits
+// a print to its record, and a piece of a split part to that piece. A running rebuild leads nowhere: the user waits
 // it out. The bottom panel's bar and the start page of a project both go this
 // way, and a part that was hidden shows again (F-109).
 import type { Actions } from './actions';
@@ -34,6 +34,11 @@ export function goToBlocker(tools: { actions: Actions; core: CoreState; view: Vi
       break;
     case 'print':
       view.show({ part, print: entry.print });
+      break;
+    case 'piece':
+      // Its own next step says what it still needs (F-803).
+      view.setHidden([entry.part], false);
+      void core.selectTarget({ part: { part: entry.part } }, false);
       break;
     case 'building':
       break;

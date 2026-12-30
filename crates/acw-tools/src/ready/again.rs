@@ -183,6 +183,9 @@ impl Maker<'_> {
             for image in mirrored::following(state, &part) {
                 change = change.remove_part(image);
             }
+            for piece in crate::split::of_the_split(state, &part) {
+                change = change.remove_part(&piece);
+            }
             if state.part(&part).is_some() {
                 change = change.remove_part(&part);
             }

@@ -23,6 +23,7 @@ mod window;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
+use acw_core::pieces;
 use acw_gateway::Part;
 use acw_gateway::testing::{Script, Scripted};
 use acw_print::Catalog;
@@ -603,6 +604,56 @@ fn what_no_longer_fits_is_said_with_its_length() {
     let said = misfits(&mut bench, "it", "hot-motor");
     assert_eq!(said.len(), 1, "{said:?}");
     assert_eq!(said[0].0, "SWAP_KEEPS_FREE");
+}
+
+/// A mount that is printed in pieces takes the new motor as a whole one does:
+/// what follows is said once, and the pieces have it too (F-803).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_mount_in_pieces_follows_like_a_whole_one() {
+    let scratch = tempfile::TempDir::new().unwrap();
+    let mut bench = project(&scratch.path().join("swaps"));
+    let empty = bench.path.transactions().state().clone();
+    let by_hand = |bench: &mut Bench| bench.mount("motor", (120, 60), 13.0, 10);
+    let ready = |bench: &mut Bench| bench.ready("motor_mount", json!({ "motor": "motor" }));
+    let set_ups: [(&dyn Fn(&mut Bench), &str, i32); 2] =
+        [(&by_hand, "it", 40), (&ready, "motor", 0)];
+    for (set_up, feature, cut) in set_ups {
+        set_up(&mut bench);
+        let whole = bench.swap("mount", feature, "wide-motor");
+        assert!(whole.ok, "{:?}", whole.error);
+        assert!(!whole.followed.is_empty());
+        undo(&mut bench.path);
+
+        let cuts = json!([{ "id": "c1", "across": "X", "at_mm": cut }]);
+        bench.does("split_part", json!({ "part": "mount", "cuts": cuts }));
+        let split = bench.path.transactions().state().clone();
+        let pieces: Vec<String> = pieces::of(&split, "mount")
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(pieces.len(), 2);
+        let swapped = bench.swap("mount", feature, "wide-motor");
+        assert!(swapped.ok, "{:?}", swapped.error);
+        assert_eq!(swapped.followed, whole.followed);
+        let codes =
+            |of: &Envelope| -> Vec<String> { says(of).iter().map(|w| w.code.clone()).collect() };
+        assert_eq!(codes(&swapped), codes(&whole));
+        let state = bench.path.transactions().state();
+        let has = |part: &str| {
+            let features = state.part(part).unwrap()["features"].as_array().unwrap();
+            let holds = features.iter().find(|f| f["id"] == feature).unwrap();
+            holds["component"].clone()
+        };
+        for piece in &pieces {
+            assert_eq!(has(piece), "wide-motor");
+        }
+        undo(&mut bench.path);
+        assert_eq!(*bench.path.transactions().state(), split);
+        while *bench.path.transactions().state() != empty {
+            undo(&mut bench.path);
+        }
+    }
 }
 
 /// A swap that cannot work changes nothing and says why.

@@ -76,9 +76,9 @@ pub struct SetOrientationInput {
     /// the part as modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up: Option<Upward>,
-    /// The axis of the model the part is mainly loaded along, for
-    /// score_orientations and the check of sharp corners. auto, as at the
-    /// start: the longer a side, the more load along it, and no such check.
+    /// The axis the part is mainly loaded along, for score_orientations and
+    /// the check of sharp corners. auto, as at the start: the longer a side,
+    /// the more load along it, and no such check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<MainLoad>,
 }
@@ -137,7 +137,7 @@ impl Tool for SetOrientation {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model. score_orientations says which way is best.",
+        summary: "Lay a part on the plate: on a flat face, or with a direction of the model up (F-506). The model stays as it is. score_orientations says which way is best.",
         requirements: &["F-506"],
         errors: &FEATURE_ERRORS,
     };

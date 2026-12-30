@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::carried;
 use acw_core::component::{HOLES, MIDDLE, SHAFT, Spec, is_hole_id, shaft_for, threads};
-use acw_core::{ChangeSet, Dimension, ProjectState};
+use acw_core::{ChangeSet, Dimension, ProjectState, pieces};
 use acw_rules::component::{Feature, MountingHole, ShaftSide};
 use acw_rules::fit::FitClass;
 use acw_rules::standard::{self, Head};
@@ -711,8 +711,8 @@ fn followed(alone: &ProjectState, after: &ProjectState) -> Vec<String> {
         }
     }
     for part in after.part_ids() {
-        let now = features(after, part).into_iter().flatten();
-        for now in now {
+        // A mirror image and a piece have what their original has.
+        for now in pieces::own(after, part) {
             let Some(id) = now["id"].as_str() else {
                 continue;
             };
@@ -724,7 +724,7 @@ fn followed(alone: &ProjectState, after: &ProjectState) -> Vec<String> {
                 Some(_) => {}
             }
         }
-        for was in features(alone, part).into_iter().flatten() {
+        for was in pieces::own(alone, part) {
             if let Some(id) = was["id"].as_str()
                 && feature(after, part, id).is_none()
             {
@@ -961,10 +961,8 @@ fn drilled<'s>(state: &'s ProjectState, at: &SwapAt) -> Vec<Drilled<'s>> {
     };
     let mut found = Vec::new();
     for part in state.part_ids() {
-        if acw_core::mirrored::original(state, part).is_some() {
-            continue;
-        }
-        let all = features(state, part).map_or(&[][..], Vec::as_slice);
+        // A mirror image and a piece have those of their original.
+        let all = pieces::own(state, part);
         let on = all.iter().filter(|hole| {
             let own = part == at.part && hole["at"]["component"] == at.feature.as_str();
             let beside = hole["at"]["placed"].as_str().is_some_and(is_there);

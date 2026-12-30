@@ -103,6 +103,8 @@ import type {
   SlicerApp,
   SlicerInUse,
   SlicingView,
+  SplitMode,
+  SplittingView,
   SlicerView,
   Slices,
   TargetChangeView,
@@ -312,6 +314,8 @@ export class CoreState {
   slicer = $state.raw<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null });
   /** What the parts take to print, as the slicer works it out, and what filament costs (F-510): the core's slicing slice. */
   slicing = $state.raw<SlicingView>({ on: true, currency: 'EUR', prices: {}, parts: [], plates: [], test_piece: null });
+  /** What the app does with a part that is too big for its printer, and the one it would split now (F-804): the core's splitting slice. */
+  splitting = $state.raw<SplittingView>({ mode: 'ask', offer: null });
   /** How the run before this one ended, when it did not end as it should (F-121): the core's last_run slice. */
   lastRun = $state.raw<LastRunView | null>(null);
   /** The projects opened last (ACW-96): the core's recent slice. */
@@ -563,6 +567,7 @@ export class CoreState {
     if (set.first_run !== undefined) this.firstRun = set.first_run;
     if (set.slicer !== undefined) this.slicer = set.slicer;
     if (set.slicing !== undefined) this.slicing = set.slicing;
+    if (set.splitting !== undefined) this.splitting = set.splitting;
     if (set.last_run !== undefined) this.lastRun = set.last_run;
     if (set.recent !== undefined) this.recent = set.recent;
     if (set.panel !== undefined) this.panel = set.panel;
@@ -1048,6 +1053,17 @@ export class CoreState {
     return this.send(async () => {
       try {
         return await this.core.invoke('edit_calls_preview', { calls, based_on: this.project?.revision ?? 0 });
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  /** Every kind of joint for `cut` of `part`, as `calls` would split it (F-803, F-507), or `null` when the core did not answer. It changes nothing. */
+  splitJoints(calls: EditCall[], part: string, cut: string, comes_apart: boolean | null): Promise<EditResult | null> {
+    return this.send(async () => {
+      try {
+        return await this.core.invoke('split_joints', { calls, based_on: this.project?.revision ?? 0, part, cut, comes_apart });
       } catch {
         return null;
       }
@@ -1706,6 +1722,16 @@ export class CoreState {
   /** Whether the slicer works out what each part takes to print, in the background (F-510). */
   setSlicing(on: boolean): Promise<boolean> {
     return this.run('slicing_set', { on });
+  }
+
+  /** What the app does when a part is too big for its printer (F-804). */
+  setSplitMode(mode: SplitMode): Promise<boolean> {
+    return this.run('split_mode_set', { mode });
+  }
+
+  /** Leaves the part of the split offer as it is (F-804). */
+  dismissSplitOffer(): Promise<boolean> {
+    return this.run('split_offer_dismiss');
   }
 
   /** Slices every part again: the user changed something in the slicer, or it failed (F-510). */

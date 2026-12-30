@@ -9,15 +9,15 @@
 //! **A locked plate** stays as it is: arranging leaves it alone, and no piece
 //! goes on it or off it, until the user unlocks it or records its print.
 //!
-//! What is in `plates.json` for a part that is gone, or made for another
-//! target since, lies on no plate ([`acw_core::Plates::standing`]). Every
+//! What is in `plates.json` for a part that is gone, made for another target
+//! or printed in pieces since, lies on no plate ([`acw_core::Plates::standing`]). Every
 //! change here drops it from the file.
 
 use std::collections::BTreeMap;
 
 use acw_core::carried::carried;
 use acw_core::plates::{BuildPlate, MAX_PIECES, MAX_PLATES, Piece, PieceId};
-use acw_core::{ChangeSet, Plates, ProjectState, Why};
+use acw_core::{ChangeSet, Plates, ProjectState, Why, pieces};
 use acw_print::Target;
 use acw_print::packing::{Lying, Piece as Laid};
 
@@ -25,6 +25,7 @@ use crate::envelope::{Outcome, Warning};
 use crate::error::{ErrorCode, ToolError};
 use crate::geometry::{Footprint, Gate, Run, lying, too_tall};
 use crate::references::is_reference;
+use crate::split;
 use crate::tools::arrange_plates::{ArrangePlatesInput, ArrangedPlates, PartCount, PlateCount};
 use crate::tools::change_plates::{ChangePlatesInput, ChangedPlates, PieceRef, PlacePiece, Placed};
 
@@ -95,6 +96,9 @@ fn laying(gate: &mut Gate, model: &ProjectState, part: &str) -> Result<Laying, T
     if carried(model, part).is_some() {
         let message = format!("{part:?} is a bought component, and nobody prints it (F-404)");
         return Err(ToolError::invalid("part", message).in_part(part));
+    }
+    if pieces::is_split(model, part) {
+        return Err(split::in_pieces(model, part));
     }
     let (target_name, target) = Gate::target_of(model, part)?;
     let footprint = gate

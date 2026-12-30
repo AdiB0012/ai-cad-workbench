@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::names::is_device;
+use crate::pieces::{PIECE, joint_of, whole_in};
 use crate::state::ProjectState;
 
 /// The most characters a name has.
@@ -85,8 +86,27 @@ pub fn of_feature(feature: &Value) -> String {
 
 /// What a part is called by itself. [`of_parts`] tells two parts with one
 /// name apart.
-fn own(id: &str, graph: &Value) -> String {
-    given(graph).unwrap_or_else(|| from_id(id))
+fn own(model: &ProjectState, id: &str) -> Option<String> {
+    let graph = model.part(id)?;
+    let called = |id: &str| Some(given(model.part(id)?).unwrap_or_else(|| from_id(id)));
+    // A piece of a split part without a name is called after the part, with
+    // the number that is engraved on it (F-803).
+    let piece = || Some(format!("{} {}", called(whole_in(graph)?)?, number(graph)?));
+    // So is a pin or key that joins two pieces, with both their numbers. Its
+    // id says which of the two it is.
+    let loose = || {
+        let (_, kind) = id.rsplit_once('_')?;
+        let (whole, joint) = joint_of(model, id)?;
+        let [a, b] = joint.between.map(|id| number(model.part(&id)?));
+        Some(format!("{} {kind} {}-{}", called(whole)?, a?, b?))
+    };
+    let name = given(graph).or_else(piece).or_else(loose);
+    Some(name.unwrap_or_else(|| from_id(id)))
+}
+
+/// The number of the piece that `graph` is.
+fn number(graph: &Value) -> Option<u64> {
+    graph.get(PIECE)?.get("number")?.as_u64()
 }
 
 /// What each part of `model` is called, by its id. Two parts never share a
@@ -96,7 +116,7 @@ fn own(id: &str, graph: &Value) -> String {
 pub fn of_parts(model: &ProjectState) -> BTreeMap<String, String> {
     let names: Vec<(&str, String)> = model
         .part_ids()
-        .filter_map(|id| Some((id, own(id, model.part(id)?))))
+        .filter_map(|id| Some((id, own(model, id)?)))
         .collect();
     let mut count: BTreeMap<String, usize> = BTreeMap::new();
     for (_, name) in &names {
@@ -125,11 +145,10 @@ pub fn of_part(model: &ProjectState, id: &str) -> String {
 /// Capitals do not tell two names apart.
 pub fn taken<'m>(model: &'m ProjectState, part: &str, name: &str) -> Option<&'m str> {
     let wanted = folded(name);
-    model.part_ids().filter(|id| *id != part).find(|id| {
-        model
-            .part(id)
-            .is_some_and(|g| folded(&own(id, g)) == wanted)
-    })
+    model
+        .part_ids()
+        .filter(|id| *id != part)
+        .find(|id| own(model, id).is_some_and(|name| folded(&name) == wanted))
 }
 
 /// A name as two of them are compared.

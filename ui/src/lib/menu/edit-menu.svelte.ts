@@ -2,17 +2,22 @@
 // form, the question or the joint picker it opened, and what "Measure" measured. It belongs to
 // the window (AD-01): a change goes to the core as one `edit_call`, and comes
 // back as a patch. The Design tool bar's open form is here too (F-902).
-import type { PreviewView } from '../core/types';
+import type { Axis3, EditResult, JointKind, PreviewView, Vec3 } from '../core/types';
 import type { CoreState } from '../core-state.svelte';
 import type { MessageKey } from '../i18n/index.svelte';
+import type { Apart } from '../joints/choice';
 import type { JointPick, JointStart, Piece } from '../joints/pieces';
 import type { ReadyPart } from '../ready';
 import type { Placed } from '../swap';
 import type { View } from '../view.svelte';
 import { measure, type Line, type Picked } from '../viewport/measure';
+import type { JointWish } from './cuts';
 import type { DesignTool } from './design-bar';
 import type { Reference, Target, ToolForm } from './forms';
 import type { ShownFrom } from './imports';
+
+/** The forms that open beside the view. */
+export type BarForm = DesignTool | 'ready' | 'over' | 'mirrored' | 'cuts' | 'swap';
 
 /** An open menu: about the selection or the picked feature, at a point of the window. */
 export interface OpenMenu {
@@ -53,6 +58,31 @@ export interface Laying {
   onpoint: ((px: [number, number]) => void) | null;
 }
 
+/** The cuts an open form moves, as the viewport draws them over the part (F-803). */
+export interface Slicing {
+  part: string;
+  /** Each cut that lies in the part, by its number in the form. */
+  cuts: { id: string; number: number; across: Axis3; at: number; corners: Vec3[] }[];
+  /** The cut whose fields or handle the user has. */
+  picked: string | null;
+  /** From where to where the part reaches along `axis`, in mm. */
+  reach: (axis: Axis3) => [number, number];
+  onpick: (id: string) => void;
+  onmove: (id: string, at: number) => void;
+}
+
+/** The joint at a cut that is being picked (F-507), for the picker. */
+export interface CutJoint {
+  /** The number of the cut in its form. */
+  number: number;
+  /** What the user asked for there, or `null` while the app picks. */
+  wish: JointWish | null;
+  /** The kind that stands there now, or `null` without one. */
+  stands: JointKind | null;
+  ask: (comesApart: Apart) => Promise<EditResult | null>;
+  take: (wish: JointWish | null) => void;
+}
+
 /** Where the menu of a row opens: at the pointer, or below the row for the keyboard's menu key. */
 export function menuPoint(event: MouseEvent): [number, number] {
   if (event.button === 2) return [event.clientX, event.clientY];
@@ -83,8 +113,8 @@ export class EditMenu {
   turned: ((part: string) => boolean) | null = null;
   /** Whether a piece's face is flat; the viewport sets it too. */
   flat: ((piece: Piece) => boolean) | null = null;
-  /** The form that is open beside the view: that of a button of the Design tool bar, that of a ready-made part (ACW-150), the one that builds a body over an imported model (F-704), the one of a mirrored part (F-101), or the one that swaps a component (F-405). */
-  bar = $state<DesignTool | 'ready' | 'over' | 'mirrored' | 'swap' | null>(null);
+  /** The form that is open beside the view: that of a button of the Design tool bar, that of a ready-made part (ACW-150), the one that builds a body over an imported model (F-704), the one of a mirrored part (F-101), the one that moves the cuts of a part (F-803), or the one that swaps a component (F-405). */
+  bar = $state<BarForm | null>(null);
   /** The ready-made part its form is for. */
   ready = $state<ReadyPart>('motor_mount');
   /** The imported model its form builds a body over. */
@@ -93,6 +123,12 @@ export class EditMenu {
   mirror = $state.raw<{ of: string; image: string | null } | null>(null);
   /** The component its form puts another one in the place of: the part that holds it, and its feature there. */
   swap = $state.raw<Placed | null>(null);
+  /** The part whose cuts its form moves. */
+  cut = $state<string | null>(null);
+  /** Those cuts, for the viewport. */
+  slicing = $state.raw<Slicing | null>(null);
+  /** The joint at one of them that the picker is open for. */
+  cutJoint = $state.raw<CutJoint | null>(null);
   /** The component the library sends to the bar's Component form, which takes it and clears it (F-404). */
   component = $state<string | null>(null);
   /** The blueprint whose form the bar's Import opens, which takes it and clears it; without one it asks for a file (F-700). */

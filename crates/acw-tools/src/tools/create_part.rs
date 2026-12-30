@@ -39,7 +39,7 @@ impl Tool for CreatePart {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target.",
+        summary: "Add an empty part. set_target gives it a target of its own, if it needs one.",
         requirements: &["F-100", "D-03"],
         errors: &[
             ErrorCode::InvalidInput,

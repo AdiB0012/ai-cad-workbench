@@ -25,6 +25,7 @@ use serde_json::json;
 
 use crate::names::is_identifier;
 use crate::params::Evaluation;
+use crate::pieces;
 use crate::prints::PrintRecord;
 use crate::rebuild::{self, part_build};
 use crate::state::ProjectState;
@@ -230,15 +231,23 @@ impl Plates {
     /// The plates as the parts of `state` are now, with what each is made
     /// for: what most of its pieces are made for, the one named first of
     /// equally many. A piece that is made for something else, or for
-    /// nothing, or whose part is gone, is left out, and so is a plate
-    /// without a piece.
+    /// nothing, or whose part is gone or printed in pieces since (F-803), is
+    /// left out, and so is a plate without a piece.
     pub fn standing<'a>(&'a self, state: &'a ProjectState) -> Vec<Standing<'a>> {
+        let split: BTreeSet<&str> = state
+            .part_ids()
+            .filter(|part| pieces::is_split(state, part))
+            .collect();
+        let target_of = |part: &str| match split.contains(part) {
+            true => None,
+            false => state.target_of(part),
+        };
         self.0
             .iter()
             .filter_map(|plate| {
                 let mut count: BTreeMap<&str, usize> = BTreeMap::new();
                 for piece in &plate.pieces {
-                    if let Some(target) = state.target_of(&piece.part) {
+                    if let Some(target) = target_of(&piece.part) {
                         *count.entry(target).or_default() += 1;
                     }
                 }
@@ -247,7 +256,7 @@ impl Plates {
                 let pieces = plate
                     .pieces
                     .iter()
-                    .filter(|piece| state.target_of(&piece.part) == Some(target))
+                    .filter(|piece| target_of(&piece.part) == Some(target))
                     .collect();
                 Some(Standing {
                     plate,

@@ -62,6 +62,7 @@ use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, PanelSettings, PrintingSettings, ProviderKind};
 use crate::shared::Shared;
 use crate::slicing::{Done, NotSliced, Order, Slicing, SlicingView, Subject};
+use crate::splitting::{SplitMode, Splitting, SplittingView};
 use crate::target::{MadeFor, TargetChoices};
 use crate::target_change::{TargetChangeView, TargetChanges};
 use crate::turn::{Halt, TurnControl};
@@ -76,7 +77,7 @@ use acw_core::gist::{self, Bought, Gist};
 use acw_core::lifecycle::{self as life, Lifecycle};
 use acw_core::params::{Evaluation, SCALE};
 use acw_core::rebuild::part_request;
-use acw_core::{Author, ChangeSet, Dimension, ProjectState, Quantity, display, mirrored};
+use acw_core::{Author, ChangeSet, Dimension, ProjectState, Quantity, display, mirrored, pieces};
 use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
@@ -94,6 +95,7 @@ use acw_tools::steering::{Steering, steerings};
 use acw_tools::swap::others::Others;
 use acw_tools::test_piece::Asked;
 use acw_tools::tools::add_ready_part::Language;
+use acw_tools::tools::split_part::CutAt;
 use acw_tools::tools::start_layout::StartLayoutInput;
 use acw_tools::{
     ActionLog, Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, FileActionLog,
@@ -212,6 +214,9 @@ pub struct Slices {
     /// What each part takes to print, as the user's slicer works it out,
     /// and what filament costs (F-510).
     pub slicing: SlicingView,
+    /// What the app does with a part that is too big for its printer, and
+    /// the one it would split now (F-804).
+    pub splitting: SplittingView,
     /// How long the last rebuild took, for the status bar. `None` until the
     /// open project has rebuilt a part (NF-02).
     pub rebuild: Option<RebuildView>,
@@ -287,6 +292,30 @@ pub struct PartView {
     /// of its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
+    /// What it is a piece of, when a part too big for its printer was split
+    /// (F-803), or holds together.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub piece: Option<PieceOfPart>,
+    /// The parts it is printed as, when it is split itself (F-803).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub printed_as: Vec<String>,
+    /// Where it is cut then, as `split_part` takes it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cuts: Vec<CutAt>,
+    /// Whether the user or the assistant picked one of them or a joint, which
+    /// new cuts of the app's own would not keep.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cuts_picked: bool,
+}
+
+/// The split part something belongs to.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PieceOfPart {
+    pub of: String,
+    /// The number that is engraved on it. `None` for a pin or a key between
+    /// two pieces.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
 }
 
 impl PartView {
@@ -901,6 +930,12 @@ impl OfModel {
         let features = state.part_ids().map(|id| {
             let gists = gist::of_part(state, id, &evaluation);
             let mut features = features_of(state.part(id), state, gists);
+            // A piece of a split part shows what is its own: the rest is the
+            // whole part's, and is there.
+            if pieces::whole(state, id).is_some() {
+                let own = pieces::own(state, id);
+                features.retain(|feature| own.iter().any(|f| f["id"] == feature.id));
+            }
             if mirrored::original(state, id).is_some() {
                 for feature in &mut features {
                     feature.settable = false;
@@ -1061,6 +1096,8 @@ pub struct Workbench {
     missing: BTreeSet<String>,
     /// What the parts take to print (F-510).
     slicing: Slicing,
+    /// Which part is too big for its printer and may be split (F-804).
+    splitting: Splitting,
     /// What the user has the form of a test piece open for (F-513).
     trying: Option<Asked>,
     /// The build plates as their parts are now (F-511).
@@ -1277,6 +1314,7 @@ impl Workbench {
             joints: Vec::new(),
             ghost_checks: Vec::new(),
             slicing: Slicing::default(),
+            splitting: Splitting::default(),
             trying: None,
             laid_out: Vec::new(),
             failed: None,
@@ -3075,6 +3113,11 @@ impl Workbench {
         let Open { path, .. } = self.open_mut()?;
         an_edit(path, tool)?;
         check_base(path, based_on)?;
+        if tool == "split_part"
+            && let Some(part) = input["part"].as_str()
+        {
+            self.splitting.starts(part);
+        }
         let kept_before = self.keep_before(tool, based_on, at)?;
         let Open {
             session, path, log, ..
@@ -3920,6 +3963,31 @@ impl Workbench {
             result: EditResult::of_all(answers),
             preview,
         })
+    }
+
+    /// Every kind of joint for `cut` of `part` as `calls` would split it:
+    /// the joint picker of a cut that the user is still moving (F-803,
+    /// F-507). It answers as `suggest_joints` does, with the two pieces in
+    /// `between`, and changes nothing.
+    pub fn split_joints(
+        &mut self,
+        calls: &[EditCall],
+        based_on: u64,
+        (part, cut): (&str, &str),
+        comes_apart: Option<bool>,
+        at: &str,
+    ) -> Result<EditResult, Failure> {
+        self.nothing_compared()?;
+        let meter = self.meter.clone();
+        let Open { path, .. } = self.open_mut()?;
+        let requests = requests(path, calls, at)?;
+        check_base(path, based_on)?;
+        // What it rebuilds never shows.
+        let answer = meter.unless(
+            |_| true,
+            || path.joints_at_cut(&requests, based_on, (part, cut), comes_apart),
+        );
+        Ok(answer.into())
     }
 
     /// Whether `file`, which the user picked again and which waits in the
@@ -5165,6 +5233,7 @@ impl Workbench {
             self.slicing.test_piece().cloned(),
         );
         slices.shopping = slices.shopping.timed(&self.slicing.times());
+        slices.splitting = self.splits();
         slices.last_run = self.last_run.clone();
         slices.recent = self.recent.view();
         slices.clients = self
@@ -5274,6 +5343,7 @@ impl Workbench {
                     on_the_way: self.on_the_way.clone(),
                     imports: crate::imports::view(state, of_model.followed, &self.missing),
                     slicing: SlicingView::default(),
+                    splitting: SplittingView::default(),
                     rebuild: self.meter.view(),
                     // `publish` adds it: it reads the slices above.
                     target_change: None,
@@ -5300,7 +5370,7 @@ impl Workbench {
         let mut weigher = crate::preview::Weigher::new(state);
         let mut names = display::of_parts(state);
         let on_prepared = crate::build_plates::prepared(&self.laid_out, exports);
-        state
+        let mut parts: Vec<PartView> = state
             .part_ids()
             .zip(crate::target::of_parts(state))
             .zip(features)
@@ -5326,9 +5396,41 @@ impl Workbench {
                     fits_off: printed.off,
                     bought: acw_core::carried::carried(state, id).is_some(),
                     follows: mirrored::original(state, id).map(str::to_string),
+                    piece: match state.part(id).and_then(pieces::PieceOf::read) {
+                        Some(link) => Some(PieceOfPart {
+                            of: link.of,
+                            number: Some(link.number),
+                        }),
+                        None => pieces::joint_of(state, id).map(|(whole, _)| PieceOfPart {
+                            of: whole.to_string(),
+                            number: None,
+                        }),
+                    },
+                    printed_as: match pieces::is_split(state, id) {
+                        true => pieces::of(state, id).into_iter().map(Into::into).collect(),
+                        false => Vec::new(),
+                    },
+                    cuts: acw_tools::split::cuts_of(state, id),
+                    cuts_picked: acw_tools::split::picked(state, id),
                 }
             })
-            .collect()
+            .collect();
+        // One that is printed in pieces is as far as they are (F-803).
+        let split = parts.iter().filter(|part| !part.printed_as.is_empty());
+        let lifecycles: Vec<(String, Lifecycle)> = split
+            .map(|part| {
+                let pieces = parts.iter().filter(|p| part.printed_as.contains(&p.id));
+                let pieces: Vec<_> = pieces.map(|p| (p.id.as_str(), &p.lifecycle)).collect();
+                let own = part.lifecycle.clone();
+                (part.id.clone(), life::of_pieces(own, &pieces))
+            })
+            .collect();
+        for (id, lifecycle) in lifecycles {
+            if let Some(part) = parts.iter_mut().find(|part| part.id == id) {
+                part.lifecycle = lifecycle;
+            }
+        }
+        parts
     }
 
     /// The mass of `part` as the viewport shows it, the committed model's
@@ -5462,6 +5564,7 @@ impl Workbench {
         }
         self.target_changes.follow(&now);
         now.target_change = self.target_changes.list().cloned();
+        self.follow_splits(&mut now);
         // The rebuilds of this change are done, unless parts still wait for
         // theirs, as after a project opens: those belong to it too.
         if !self.parts_waiting() {
@@ -5788,6 +5891,60 @@ impl Workbench {
         if let Phase::Open(open) = &mut self.phase {
             open.path.forget_slicer_files();
         }
+    }
+
+    /// What the app does with a part that is too big for its printer, and
+    /// the part it would split now (F-804).
+    fn splits(&self) -> SplittingView {
+        SplittingView {
+            mode: self.settings.split,
+            offer: self.splitting.offer().cloned(),
+        }
+    }
+
+    /// Looks for a part to split among those the window is about to show in
+    /// `now` (F-804).
+    fn follow_splits(&mut self, now: &mut Slices) {
+        let free = self.nothing_waits().is_ok();
+        let project = match &self.phase {
+            Phase::Open(open) => Some((
+                open.root().to_string_lossy(),
+                open.path.transactions().revision(),
+                open.path.transactions().is_replayed(),
+            )),
+            Phase::Closed | Phase::Recovering(_) => None,
+        };
+        self.splitting.follow(
+            self.settings.split,
+            (project.as_ref()).map(|(folder, at, replayed)| (folder.as_ref(), *at, *replayed)),
+            free,
+            crate::splitting::looks(&now.parts, &now.checks, |part| {
+                matches!(&self.phase, Phase::Open(open)
+                    if acw_tools::split::has_own(open.path.transactions().state(), part))
+            }),
+        );
+        now.splitting = self.splits();
+    }
+
+    /// Says what the app does when a part is too big for its printer, and
+    /// keeps it in the settings file (F-804). As for
+    /// [`Workbench::set_limits`], it holds even when the file cannot be
+    /// written.
+    pub fn set_split_mode(&mut self, mode: SplitMode) -> Result<(), Failure> {
+        let settings = AppSettings {
+            split: mode,
+            ..self.settings.clone()
+        };
+        let saved = self.save_settings(&settings);
+        self.settings = settings;
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        self.splitting.begin_again();
+        saved
+    }
+
+    /// Leaves the part the app would split as it is (F-804).
+    pub fn split_offer_dismiss(&mut self) {
+        self.splitting.decline();
     }
 
     /// Whether the app slices the parts in the background, kept in the
@@ -6952,6 +7109,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         on_the_way,
         imports,
         slicing,
+        splitting,
         rebuild,
         target_change,
         first_run,

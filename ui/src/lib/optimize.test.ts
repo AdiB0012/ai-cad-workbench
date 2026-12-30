@@ -127,11 +127,13 @@ describe('before and after (F-510)', () => {
 });
 
 describe('when it can start', () => {
-  const core = (fields: object) => ({ checks: [{ part: 'mount', orientation: { ways: [way()] } }], optimize: null, chat: { turn: null, waiting: null }, waits: null, ...fields }) as unknown as CoreState;
+  const core = (fields: object) => ({ parts: [], checks: [{ part: 'mount', orientation: { ways: [way()] } }], optimize: null, chat: { turn: null, waiting: null }, waits: null, ...fields }) as unknown as CoreState;
 
   it('needs ways to lie, and nothing else that waits', () => {
     expect(cannotOptimize(core({}), 'mount')).toBeNull();
     expect(cannotOptimize(core({ checks: [] }), 'mount')).toBe('prep.whyNoOrient');
+    // What prints in pieces has them on the plate (F-803).
+    expect(cannotOptimize(core({ parts: [{ id: 'mount', printed_as: ['mount_1', 'mount_2'] }] }), 'mount')).toBe('split.whyPieces');
     expect(cannotOptimize(core({ waits: 'failure.fix_waiting' }), 'mount')).toBe('failure.fix_waiting');
     // Its own preview is the way back to it, another part's is not.
     const waiting = { waits: 'failure.optimize_waiting' };

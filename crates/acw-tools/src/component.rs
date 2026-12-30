@@ -516,7 +516,7 @@ pub(crate) fn places<'m>(
 fn placed(model: &ProjectState) -> impl Iterator<Item = (&str, &str, &str)> {
     model
         .part_ids()
-        .filter_map(|part| Some((part, model.part(part)?.get("features")?.as_array()?)))
+        .filter_map(|part| Some((part, acw_core::pieces::own_in(model.part(part)?))))
         .flat_map(|(part, features)| features.iter().map(move |feature| (part, feature)))
         .filter(|(_, feature)| feature["type"] == "component")
         .filter_map(|(part, feature)| {

@@ -18,6 +18,7 @@ use acw_core::assembly::Pose;
 use acw_core::decisions::Decision;
 use acw_core::fits::Fits;
 use acw_core::motion::{Kind, Net};
+use acw_core::pieces::{self, Split};
 use acw_core::project_plan::{Item, ProjectPlan};
 use acw_core::skeleton::Frame;
 use acw_core::units::Dimension;
@@ -131,6 +132,7 @@ pub fn name(check: &Check) -> String {
             format!("in_line {} to {} x{count}", parts[0], parts[1])
         }
         Check::Together { mm, .. } => format!("together {} x {} x {} mm", mm[0], mm[1], mm[2]),
+        Check::Pieces { part, count, .. } => format!("pieces of {part} x{count}"),
         Check::Held { parts, .. } => format!("held {} by {}", parts[0], parts[1]),
         Check::Mounted { component, .. } => format!("mounted {component}"),
         Check::ProjectPlan { parts, .. } => format!("project_plan {} parts", parts.len()),
@@ -656,6 +658,11 @@ impl<'a> Measurer<'a> {
                     Err(format!("the placed parts fill {shown}"))
                 }
             })),
+            Check::Pieces {
+                part,
+                count,
+                tol_pct,
+            } => Some(self.pieces(part, *count, *tol_pct)),
             Check::Held {
                 parts,
                 pull_mm,
@@ -714,6 +721,7 @@ impl<'a> Measurer<'a> {
             | Check::MovesFreely { .. }
             | Check::InLine { .. }
             | Check::Together { .. }
+            | Check::Pieces { .. }
             | Check::Held { .. }
             | Check::Mounted { .. }
             | Check::ProjectPlan { .. }
@@ -842,6 +850,7 @@ impl<'a> Measurer<'a> {
             | Check::MovesFreely { .. }
             | Check::InLine { .. }
             | Check::Together { .. }
+            | Check::Pieces { .. }
             | Check::Held { .. }
             | Check::Mounted { .. }
             | Check::ProjectPlan { .. }
@@ -1593,6 +1602,52 @@ impl<'a> Measurer<'a> {
             Ok(shown)
         } else {
             Err(format!("the volume is {shown}"))
+        }
+    }
+
+    /// What the pieces that `part` is printed in come to (F-803).
+    fn pieces(&mut self, part: &str, count: usize, tol_pct: f64) -> Measured {
+        let ids: Vec<String> = pieces::of(&self.state, part)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        if ids.len() != count {
+            return Err(match ids.is_empty() {
+                true => format!("{part} is printed in one piece"),
+                false => format!("{part} is printed in {}", ids.join(", ")),
+            });
+        }
+        let split = (self.state.part(part))
+            .and_then(Split::read)
+            .ok_or_else(|| format!("nothing says where {part} is cut"))?;
+        for cut in &split.cuts {
+            if !split.joints.iter().any(|joint| joint.cut == cut.id) {
+                return Err(format!("no joint holds the pieces together at {}", cut.id));
+            }
+        }
+        let mut volume = 0.0;
+        for piece in &ids {
+            self.verify(json!({ "id": "hidden", "kind": "fits_target", "part": piece }))
+                .map_err(|why| format!("{piece}: {why}"))?;
+            let numbered = pieces::own(&self.state, piece)
+                .iter()
+                .any(|f| f["id"] == pieces::NUMBER && f["suppressed"] != true);
+            if !numbered {
+                return Err(format!("{piece} has no number"));
+            }
+            volume += self.solid(piece)?;
+        }
+        let whole = self.solid(part)?;
+        let shown = format!(
+            "{} with {} mm³ of {} mm³",
+            ids.join(", "),
+            round(volume),
+            round(whole)
+        );
+        if (volume - whole).abs() <= whole * tol_pct / 100.0 {
+            Ok(shown)
+        } else {
+            Err(shown)
         }
     }
 

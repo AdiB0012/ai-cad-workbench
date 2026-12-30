@@ -127,7 +127,7 @@ impl Tool for ProposeFitCorrection {
         executor: &[Runs::Core, Runs::Rules],
         // It takes no number: the rules engine works every value out.
         fit_critical: true,
-        summary: "From the user's fit reports on a part's prints, correct this part's holes, seats and joints that do not fit, and report the same correction in the fit table with the parts it affects.",
+        summary: "From the user's fit reports on a part's prints, correct its holes, seats and joints, and report the same correction in the fit table with the parts it affects.",
         requirements: &["F-904", "F-501"],
         errors: &FEATURE_ERRORS,
     };

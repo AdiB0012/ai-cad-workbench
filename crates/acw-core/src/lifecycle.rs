@@ -217,6 +217,55 @@ pub enum Blocker {
     /// This version's print came out, and its fit is not confirmed yet
     /// (F-904).
     FitUnconfirmed { print: u64 },
+    /// A piece of the part is not as far as that (F-803).
+    Piece { part: String },
+}
+
+/// The lifecycle of a part that is printed as `pieces` and not as itself
+/// (F-803): as far as the least of them, which is what its next step waits
+/// for. `own` is what the part's own version says, and speaks for a part that
+/// does not rebuild, since its pieces cannot either.
+pub fn of_pieces<'p>(own: Lifecycle, pieces: &[(&'p str, &'p Lifecycle)]) -> Lifecycle {
+    let Some(status) = pieces.iter().map(|(_, piece)| piece.status).min() else {
+        return own;
+    };
+    if own.failed || own.status == Status::Planned {
+        return own;
+    }
+    let sum = |of: fn(&Lifecycle) -> usize| pieces.iter().map(|(_, piece)| of(piece)).sum();
+    let last: Vec<_> = (pieces.iter())
+        .filter(|(_, piece)| piece.status == status)
+        .collect();
+    let step = last.first().and_then(|(_, piece)| piece.next.step);
+    let blockers = match last.iter().find(|(_, piece)| !piece.is_busy()) {
+        _ if step.is_none() => Vec::new(),
+        // Only the app holds them up.
+        None => last[0].1.next.blockers.clone(),
+        Some(_) => (last.iter())
+            .map(|(part, _)| Blocker::Piece {
+                part: (*part).to_string(),
+            })
+            .collect(),
+    };
+    Lifecycle {
+        status,
+        failures: sum(|piece| piece.failures),
+        warnings: sum(|piece| piece.warnings),
+        accepted: sum(|piece| piece.accepted),
+        failed: false,
+        outdated: pieces.iter().any(|(_, piece)| piece.outdated),
+        next: NextStep { step, blockers },
+    }
+}
+
+impl Lifecycle {
+    /// Whether only the app holds the part up: it rebuilds, or a check has no
+    /// result yet. The user has nothing to do on it until then.
+    pub fn is_busy(&self) -> bool {
+        let blockers = &self.next.blockers;
+        let app = |b: &Blocker| matches!(b, Blocker::Building | Blocker::Unchecked { .. });
+        !blockers.is_empty() && blockers.iter().all(app)
+    }
 }
 
 /// The lifecycle of the part the facts describe (F-900).
@@ -423,6 +472,41 @@ mod tests {
         use Status::*;
         let steps = [Planned, Modeled, Checked, PrintReady, Printed, FitConfirmed];
         assert!(steps.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    /// F-803: a part that is printed in pieces is as far as the least of
+    /// them, and waits for that one.
+    #[test]
+    fn a_split_part_is_as_far_as_its_last_piece() {
+        let checks = passing(V1, PLA);
+        let checked = Facts {
+            checks: &checks,
+            ..modeled()
+        };
+        let printed = Facts {
+            prepared: &[V1],
+            prints: &[print(V1)],
+            ..checked
+        };
+        let (own, one, two) = (derive(&modeled()), derive(&checked), derive(&printed));
+        let whole = of_pieces(own.clone(), &[("deck_1", &two), ("deck_2", &one)]);
+        assert_eq!(whole.status, Status::Checked);
+        assert_eq!(whole.next.step, Some(Status::PrintReady));
+        let waits = Blocker::Piece {
+            part: "deck_2".into(),
+        };
+        assert_eq!(whole.next.blockers, [waits]);
+        // While a check of the last one runs, there is nothing to do.
+        let whole = of_pieces(own.clone(), &[("deck_1", &two), ("deck_2", &own)]);
+        assert_eq!(whole.status, Status::Modeled);
+        assert!(whole.is_busy(), "{:?}", whole.next);
+        // One that does not rebuild says so itself.
+        let broken = derive(&Facts {
+            geometry: Geometry::Failed,
+            ..modeled()
+        });
+        assert_eq!(of_pieces(broken.clone(), &[("deck_1", &two)]), broken);
+        assert_eq!(of_pieces(own.clone(), &[]), own);
     }
 
     #[test]

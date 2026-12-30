@@ -42,6 +42,7 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
                 match spec.name {
                     EDIT_SKETCH => entities_as_added(&mut input_schema),
                     SET_MOVING_JOINT => both_spots_alike(&mut input_schema),
+                    SPLIT_PART => without_the_joints_own(&mut input_schema),
                     SUGGEST_MATERIAL => without_the_pickers_own(&mut input_schema),
                     _ => {}
                 }
@@ -108,6 +109,7 @@ const EDIT_SKETCH: &str = "edit_sketch";
 const SET_MOVING_JOINT: &str = "set_moving_joint";
 pub(crate) const SUGGEST_MATERIAL: &str = "suggest_material";
 const SUGGEST_JOINTS: &str = "suggest_joints";
+const SPLIT_PART: &str = "split_part";
 
 /// The tool that reaches the tools a build's list leaves out. It is the
 /// assistant's own: the registry does not know it, and [`unwrapped`] puts
@@ -216,6 +218,27 @@ fn say_once_of_fields(schema: &mut Value) {
         }
         Value::Array(items) => items.iter_mut().for_each(say_once_of_fields),
         _ => {}
+    }
+}
+
+/// `split_part` lists the kinds of joint that `add_joint` lists, and the
+/// screw, the count and the side of one as the window asks for them: a model
+/// leaves those to the app. So it does the cuts through a part of the part
+/// alone, which the window draws.
+fn without_the_joints_own(schema: &mut Value) {
+    let fields = schema.pointer_mut("/properties/cuts/items/properties");
+    let Some(fields) = fields.and_then(Value::as_object_mut) else {
+        return;
+    };
+    for own in ["within", "screw", "count", "flip"] {
+        fields.remove(own);
+    }
+    if let Some(joint) = fields.get_mut("joint").and_then(Value::as_object_mut) {
+        joint.remove("enum");
+        joint.insert(
+            "description".into(),
+            json!("A kind of add_joint. Default: one that fits."),
+        );
     }
 }
 

@@ -1,0 +1,37 @@
+[
+  {"tool": "set_parameter", "input": {"name": "tray_length", "value": "486 mm"}},
+  {"tool": "create_part", "input": {"part": "tray"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "tray",
+      "id": "outline",
+      "intent": "The outline of the tray",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "base", "rect": {"centre_mm": [0, 0], "length_mm": {"expr": "tray_length"}, "width_mm": 130}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "tray",
+      "id": "block",
+      "intent": "The tray before it is hollow",
+      "profile": "outline",
+      "distance_mm": 32,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_shell",
+    "input": {
+      "part": "tray",
+      "id": "hollow",
+      "intent": "Open at the top, for the electronics",
+      "open": [{"face": "block.end"}],
+      "thickness_mm": 6
+    }
+  }
+]

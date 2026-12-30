@@ -34,6 +34,7 @@
   import SettingsDialog from './components/SettingsDialog.svelte';
   import SessionCost from './components/SessionCost.svelte';
   import SidePanel from './components/SidePanel.svelte';
+  import SplitCard from './components/SplitCard.svelte';
   import StartPage from './components/StartPage.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import TargetPicker from './components/TargetPicker.svelte';
@@ -57,6 +58,7 @@
   import { registerPlateActions, registerPlateRows } from './lib/plate-actions';
   import { pickedPlate, piecesKey, plateNumbered } from './lib/plates';
   import { registerOptimizeActions, registerOptimizeRows } from './lib/optimize-actions';
+  import { changesSplit, followPieces } from './lib/pieces';
   import { isLaidOut } from './lib/preview';
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
@@ -69,6 +71,7 @@
   import { registerReferenceActions } from './lib/reference-actions';
   import { registerRename } from './lib/rename';
   import { registerShellActions } from './lib/shell-actions';
+  import { registerSplitActions, registerSplitCard, splitByItself, splitCard } from './lib/split-actions';
   import { registerShoppingActions, registerShoppingRows } from './lib/shopping';
   import { registerTestPieceActions } from './lib/test-piece';
   import { registerVersionActions, registerVersionRows } from './lib/version-actions';
@@ -92,6 +95,7 @@
   registerDesignActions(actions, coreState, view, menu);
   registerLayoutActions(actions, coreState, view);
   registerPrintActions(actions, coreState, view);
+  registerSplitCard(actions, coreState, view);
   registerOptimizeActions(actions, coreState, view);
   registerPlateActions(actions, coreState, view);
   registerAnalyzeActions(actions, coreState, view);
@@ -149,6 +153,9 @@
 
   // And the components that another one can take the place of (F-405).
   $effect.pre(() => registerSwapActions(actions, coreState, view, menu));
+
+  // And the split parts, with their pieces, and those that are too big (F-803).
+  $effect.pre(() => registerSplitActions(actions, coreState, view, menu));
 
   // And the rows of the shopping list (F-706).
   $effect.pre(() => registerShoppingRows(actions, coreState, view));
@@ -316,6 +323,17 @@
     const ids = coreState.parts.map((part) => part.id);
     untrack(() => view.keepHidden(ids));
   });
+  // A part that was split just now shows as its pieces, and so does one whose
+  // piece the user picks (F-803).
+  let pieces: ReturnType<typeof followPieces> | null = null;
+  $effect.pre(() => {
+    void [coreState.project?.folder, coreState.parts, coreState.partInView?.id];
+    untrack(() => (pieces = followPieces(coreState, view, pieces)));
+  });
+
+  // The app splits a part that is too big, or asks, as the user has it set (F-804).
+  $effect(() => splitByItself(coreState, view, menu));
+  const tooBig = $derived(splitCard(coreState, view, menu));
 
   // A change that waits for the user shows in the viewport, and so do the
   // fixes of a finding, so the project plan gives way when one arrives.
@@ -352,6 +370,13 @@
   const showsPlaced = $derived(coreState.pendingChange !== null && isLaidOut(coreState.pendingChange));
   $effect.pre(() => {
     if (showsPlaced) untrack(() => (view.mode = 'assemble'));
+  });
+
+  // The pieces of a part stand nowhere by themselves, so a change that cuts
+  // one, or puts it together again, shows in Design mode (F-803, F-205).
+  const showsSplit = $derived(coreState.pendingChange !== null && changesSplit(coreState.pendingChange));
+  $effect.pre(() => {
+    if (showsSplit) untrack(() => (view.mode = 'design'));
   });
 
   // Print prep shows one part, so a change that alters or takes away another
@@ -530,6 +555,8 @@
         <div class="fixes"><FixCard view={coreState.fixes} /></div>
       {:else if coreState.optimize?.previewing && !view.showsOptimize}
         <div class="fixes"><OptimizeWaits part={coreState.optimize.part} /></div>
+      {:else if tooBig}
+        <div class="fixes asks"><SplitCard part={tooBig.part} done={tooBig.done} /></div>
       {/if}
     </main>
     <SidePanel
@@ -567,7 +594,9 @@
   {:else if view.dialog === 'tool' && menu.form}
     <ToolForm form={menu.form} />
   {:else if view.dialog === 'joint' && menu.joint?.a && menu.joint.b}
-    <JointPicker a={menu.joint.a} b={menu.joint.b} />
+    <JointPicker pieces={{ a: menu.joint.a, b: menu.joint.b }} />
+  {:else if view.dialog === 'cutJoint' && menu.cutJoint}
+    <JointPicker at={menu.cutJoint} />
   {:else if view.dialog === 'testPiece' && view.tryFirst}
     <TestPiece {...view.tryFirst} />
   {:else if view.dialog === 'newProject'}
@@ -688,6 +717,11 @@
     display: flex;
     flex-direction: column;
     z-index: 9;
+  }
+  /* It may stand there while the user goes on, so it leaves the tool bar free. */
+  .fixes.asks {
+    top: 72px;
+    max-height: calc(100% - 84px);
   }
   /* It leaves the list of the versions free, so that another one can be compared. */
   .fixes.version {
