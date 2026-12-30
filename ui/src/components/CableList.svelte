@@ -224,9 +224,12 @@
     width: 32px;
     color: var(--muted);
   }
+  /* A long name ends in dots: the panel does not get wider for it. */
   select {
     flex: 1;
     min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     box-sizing: border-box;
     font: inherit;
     padding: 4px 8px;
