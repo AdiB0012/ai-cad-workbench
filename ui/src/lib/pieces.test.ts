@@ -5,7 +5,7 @@ import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
 import { t } from './i18n/index.svelte';
 import { canMirror } from './menu/mirror';
-import { changesSplit, followPieces, inPieces, leftOut, listedParts, printedFor, wholeOf, wholeParts, whyNotSplit, withPieces } from './pieces';
+import { allPieces, changesSplit, followPieces, inPieces, leftOut, listedParts, printedFor, wholeOf, wholeParts, whyNotSplit, withPieces } from './pieces';
 import { registerPrintActions, registerPrintRows } from './print-actions';
 import { partOnPlate, printGroups } from './print-prep';
 import { registerExportActions } from './project-actions';
@@ -108,12 +108,13 @@ describe('what the view draws of a split part', () => {
   });
 
   it('follows a change that waits and cuts the part', () => {
-    const cut = change({ floor: { 'split.c1': 'X 243 mm' }, floor_3: { 'piece.of': 'floor' } });
+    const cut = change({ floor: { 'split.c1': 'X 243 mm' }, floor_3: { 'piece.of': 'floor', 'piece.number': 3 }, pin: { 'piece.of': 'floor' } });
     expect(changesSplit(cut)).toBe(true);
-    expect(out('design', floor, none, null, cut)).toEqual(['floor', 'floor_joint_1_2_pin']);
+    expect(out('design', floor, none, null, cut)).toEqual(['floor', 'floor_joint_1_2_pin', 'pin']);
     // A first split has no pieces yet: the change draws them over the part.
-    expect(out('design', [part('floor')], none, null, cut)).toEqual([]);
-    expect(out('assemble', [part('floor')], none, null, cut)).toEqual(['floor_3']);
+    expect(out('design', [part('floor')], none, null, cut)).toEqual(['pin']);
+    expect(out('assemble', [part('floor')], none, null, cut)).toEqual(['floor_3', 'pin']);
+    expect([...allPieces(floor, cut)].sort()).toEqual(['floor_1', 'floor_2', 'floor_3', 'floor_joint_1_2_pin', 'pin']);
     // One that puts it together again shows it whole.
     expect(out('design', floor, shown, null, change({ floor: { 'split.c1': null } }))).toEqual(['floor_1', 'floor_2', 'floor_joint_1_2_pin']);
     expect(changesSplit(change({ floor: { name: 'Floor' } }))).toBe(false);
@@ -247,6 +248,8 @@ describe('what a split did, in words', () => {
       'To buy: 2 × M3x10 socket head screw.',
       'To print as well: 4 × Floor joint 1 2 pin.',
     ]);
+    // The project tree lists the pins below.
+    expect(splitLines(measure, true)).toEqual(splitLines(measure).slice(0, -1));
     expect(splitLines({ part: 'floor', pieces: [], joints: [] })).toEqual([t('split.doneWhole')]);
     expect(splitLines({ ...measure, joints: [{ between: ['floor_1', 'floor_2'], kind: 'lap', count: 1 }], buy: [], print: [] })[1]).toBe('Floor 1 and Floor 2: Lap joint');
   });

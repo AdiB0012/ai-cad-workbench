@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::names::is_device;
+use crate::pieces::{PIECE, joint_of, whole_in};
 use crate::state::ProjectState;
 
 /// The most characters a name has.
@@ -87,17 +88,25 @@ pub fn of_feature(feature: &Value) -> String {
 /// name apart.
 fn own(model: &ProjectState, id: &str) -> Option<String> {
     let graph = model.part(id)?;
+    let called = |id: &str| Some(given(model.part(id)?).unwrap_or_else(|| from_id(id)));
     // A piece of a split part without a name is called after the part, with
     // the number that is engraved on it (F-803).
-    let piece = || {
-        let whole = crate::pieces::whole_in(graph)?;
-        let whole = given(model.part(whole)?).unwrap_or_else(|| from_id(whole));
-        Some(format!(
-            "{whole} {}",
-            graph[crate::pieces::PIECE]["number"].as_u64()?
-        ))
+    let piece = || Some(format!("{} {}", called(whole_in(graph)?)?, number(graph)?));
+    // So is a pin or key that joins two pieces, with both their numbers. Its
+    // id says which of the two it is.
+    let loose = || {
+        let (_, kind) = id.rsplit_once('_')?;
+        let (whole, joint) = joint_of(model, id)?;
+        let [a, b] = joint.between.map(|id| number(model.part(&id)?));
+        Some(format!("{} {kind} {}-{}", called(whole)?, a?, b?))
     };
-    Some(given(graph).or_else(piece).unwrap_or_else(|| from_id(id)))
+    let name = given(graph).or_else(piece).or_else(loose);
+    Some(name.unwrap_or_else(|| from_id(id)))
+}
+
+/// The number of the piece that `graph` is.
+fn number(graph: &Value) -> Option<u64> {
+    graph.get(PIECE)?.get("number")?.as_u64()
 }
 
 /// What each part of `model` is called, by its id. Two parts never share a

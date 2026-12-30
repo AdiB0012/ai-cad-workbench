@@ -13,6 +13,8 @@ const canvas = (page: Page) => page.getByRole('main').locator('canvas');
 const row = (page: Page, id: string) => panel(page).locator(`li[data-part="${id}"]`);
 const checks = (page: Page, id: string) => page.locator(`section.part[data-part="${id}"]`);
 const extent = (page: Page) => page.evaluate(() => window.__acwScene?.extent('x')?.map(Math.round));
+/** Where the camera stands, as far as two points on the screen tell. */
+const camera = (page: Page) => page.evaluate(() => ([[0, 0, 0], [50, 50, 50]] as const).map((at) => window.__acwScene?.screenPoint([...at]).map(Math.round)));
 const sent = (page: Page) => page.evaluate(() => window.__acwMockCore?.calls.filter((c) => c.command === 'edit_call').map((c) => c.args as { tool: string; input: unknown; label: string }).at(-1));
 
 async function lengthen(page: Page, length_mm: number) {
@@ -47,14 +49,16 @@ test('a part that is too big is split with one click on the finding, and back in
   expect(await sent(page)).toMatchObject({ tool: 'split_part', input: { part: 'motor_mount' }, label: 'Split Motor mount into pieces' });
 
   // The pieces and the pin stand below the part, and the count stays that of the parts.
-  await expect(panel(page).locator('li.piece .part')).toHaveText([/^Motor mount 1/, /^Motor mount 2/, /^Motor mount joint 1 2 pin/]);
+  await expect(panel(page).locator('li.piece .part')).toHaveText([/^Motor mount 1/, /^Motor mount 2/, /^Motor mount pin 1-2/]);
   await expect(panel(page).locator('li[data-part]')).toHaveCount(5);
   await expect(panel(page).getByRole('button', { name: /^Parts/ })).toContainText('2');
   const details = row(page, 'motor_mount').getByRole('group');
   const said = details.getByRole('status').first();
   await expect(said).toContainText('It prints in 2 pieces now.');
   await expect(said).toContainText('Motor mount 1 and Motor mount 2: Alignment pins (×2)');
-  await expect(said).toContainText('To print as well: 2 × Motor mount joint 1 2 pin.');
+  // The pin stands in the list below, so only the other places name it.
+  await expect(said).not.toContainText('To print as well');
+  await expect(checks(page, 'motor_mount')).toContainText('To print as well: 2 × Motor mount pin 1-2.');
 
   // Each piece has checks of its own, and the part says so.
   await expect(checks(page, 'motor_mount')).toContainText('It prints in pieces, and each piece is checked by itself.');
@@ -70,6 +74,11 @@ test('a part that is too big is split with one click on the finding, and back in
   await show.click();
   await expect(canvas(page)).toHaveAttribute('data-bodies', String(before));
   await expect(page.getByRole('main')).not.toContainText('hidden');
+  // Splitting it anew shows the pieces, also where the cuts stay the same.
+  await details.getByRole('button', { name: 'Split anew' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', String(before + 1));
+  await show.click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', String(before));
 
   // A piece leads to the part it is cut from, and a change there reaches it.
   await row(page, 'motor_mount_2').getByRole('button', { name: 'Motor mount 2', exact: true }).click();
@@ -79,7 +88,10 @@ test('a part that is too big is split with one click on the finding, and back in
   await row(page, 'motor_mount_2').getByRole('button', { name: 'Piece 2 of Motor mount' }).click();
   await expect(row(page, 'motor_mount')).toHaveClass(/opened/);
 
-  await page.getByRole('banner').getByRole('button', { name: 'Undo' }).click();
+  const undo = page.getByRole('banner').getByRole('button', { name: 'Undo' });
+  await undo.click();
+  await expect(panel(page).locator('li.piece')).toHaveCount(3);
+  await undo.click();
   await expect(panel(page).locator('li.piece')).toHaveCount(0);
   await expect(checks(page, 'motor_mount')).toContainText('Too big for the printer');
   expect(errors).toEqual([]);
@@ -112,9 +124,13 @@ test('the pieces are cut anew once one is too big, and a refusal says why (F-803
   await expect(checks(page, 'motor_mount_1')).toBeVisible();
   await lengthen(page, 600);
   await expect(checks(page, 'motor_mount_1')).toContainText('Too big for the printer');
+  const before = await camera(page);
   await checks(page, 'motor_mount_1').getByRole('button', { name: 'Split anew' }).click();
   await expect(panel(page).locator('li.piece')).toHaveCount(5);
   await expect(checks(page, 'motor_mount_3').locator('[data-check="build_volume"]')).toHaveAttribute('data-status', 'pass');
+  // The third piece is new and fills the room of the part, so the view stays.
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '4');
+  expect(await camera(page)).toEqual(before);
 
   // Shortened again, the part fits whole, and the app says so where it was asked.
   await lengthen(page, 60);

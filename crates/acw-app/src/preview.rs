@@ -377,6 +377,20 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
                 ),
             ),
         };
+        // The window draws a loose pin or key as it draws a piece: not at its
+        // own origin, among the parts that stand somewhere.
+        let joins = |state: &ProjectState| {
+            let (whole, _) = pieces::joint_of(state, id)?;
+            Some(Value::from(whole))
+        };
+        let (joins_before, joins_after) = (joins(committed), joins(staged));
+        if kind != Change::Removed && joins_before != joins_after {
+            fields.push(FieldChange {
+                field: "piece.of".into(),
+                before: joins_before,
+                after: joins_after,
+            });
+        }
         let (name_before, name_after) = (called(&called_before, id), called(&called_after, id));
         if kind == Change::Changed && name_before != name_after {
             fields.push(FieldChange {
@@ -507,7 +521,8 @@ fn valued(state: &ProjectState, evaluation: &Evaluation, name: &str) -> Option<V
 /// (`mirrored.texts.<id>`): the bodies and the aliases are its original's,
 /// and stay its own when it goes its own way. Of a part that is printed in
 /// pieces they are the cuts, each as `split.<id>`, and of a piece whose piece
-/// it is (`piece.of`) and which one (`piece.number`).
+/// it is (`piece.of`) and which one (`piece.number`). A loose pin or key that
+/// joins two pieces has the first of the two alone, from [`view`].
 fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
     let image = [was, now].into_iter().flatten();
     let image = image.filter_map(mirrored::original_in).next().is_some();
@@ -1159,6 +1174,58 @@ mod tests {
             field.starts_with("mirrored") && after.is_none()
         };
         assert!(!fields.is_empty() && fields.iter().all(gone), "{fields:?}");
+    }
+
+    /// F-803, F-205: a split lists the cut at the part, and what comes of it
+    /// says whose piece it is, the pin that joins the two included.
+    #[test]
+    fn a_split_lists_the_cut_and_whose_piece_each_part_is() {
+        let named = |id: &str| {
+            let mut graph = plate("4 mm", None);
+            graph["part"] = json!(id);
+            graph
+        };
+        let mut cut = named("floor");
+        cut["split"] = json!({
+            "cuts": [{ "id": "c1", "across": "X", "at": "2 mm" }],
+            "joints": [{ "id": "j", "cut": "c1", "between": ["floor_1", "floor_2"],
+                         "kind": "pins", "loose": "j_pin" }],
+        });
+        let piece = |id: &str, number: u32, side: &str| {
+            json!({ "schema_version": 1, "part": id, "bodies": [], "features": [],
+                    "piece": { "of": "floor", "number": number, "sides": { "c1": side }, "intent": "i-2" } })
+        };
+        let whole = state(ChangeSet::default().set_part("floor", named("floor")));
+        let mut split = whole.clone();
+        let change = ChangeSet::default()
+            .set_part("floor", cut)
+            .set_part("floor_1", piece("floor_1", 1, "before"))
+            .set_part("floor_2", piece("floor_2", 2, "after"))
+            .set_part("j_pin", named("j_pin"));
+        split.apply(&change).unwrap();
+        let none = BTreeMap::new();
+        let fields = |was: &ProjectState, now: &ProjectState, part: &str| {
+            let preview = view(was, now, Vec::new(), &none, &none);
+            let part = preview.parts.iter().find(|p| p.part == part);
+            let fields = part.unwrap().fields.clone().into_iter();
+            let fields = fields.filter(|f| f.field.starts_with("split") || f.field.starts_with("piece"));
+            fields.map(|f| (f.field, f.before, f.after)).collect::<Vec<_>>()
+        };
+        let new = |field: &str, value: Value| (field.to_string(), None, Some(value));
+        assert_eq!(
+            fields(&whole, &split, "floor"),
+            [new("split.c1", json!("X 2 mm"))]
+        );
+        assert_eq!(
+            fields(&whole, &split, "floor_2"),
+            [new("piece.number", json!(2)), new("piece.of", json!("floor"))]
+        );
+        assert_eq!(
+            fields(&whole, &split, "j_pin"),
+            [new("piece.of", json!("floor"))]
+        );
+        // The way back takes the pin out with the pieces.
+        assert_eq!(fields(&split, &whole, "j_pin"), []);
     }
 
     /// A part the change adds lists its features as added; a part it

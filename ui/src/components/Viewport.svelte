@@ -64,7 +64,7 @@
   import { selectionLabel } from '../lib/selection-label';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
-  import { leftOut } from '../lib/pieces';
+  import { allPieces, leftOut } from '../lib/pieces';
   import { movePiece } from '../lib/plate-actions';
   import { pickedPiece, pieceKey, samePiece } from '../lib/plates';
   import { boughtPlaced } from '../lib/preview';
@@ -734,6 +734,12 @@
   /** Where the view was before it first moved for the change that waits, and at which revision of the model. Any other move of the camera ends it. */
   let before: { at: Viewpoint; users: boolean; revision: number | null } | null = null;
 
+  /** The parts of `bodies` that the view may move for: a piece of a part fills the room of that one (F-803). */
+  function framedAlone(bodies: { part: string }[]): string[] {
+    const pieces = allPieces(core.parts, drafted);
+    return bodies.map(({ part }) => part).filter((part) => !pieces.has(part));
+  }
+
   /** Frames the parts `which` picks, given whether the picture holds some parts. In Print prep the plate is what shows, not the parts. */
   function frame(current: ViewportScene, which: (whole: (parts: string[]) => boolean) => string[]): void {
     const plated = sceneMode === 'print';
@@ -1211,7 +1217,7 @@
         framing.fitted();
       } else if (appears) current.fitPlate();
       fitCompared(current);
-      frame(current, (whole) => framing.showModel(loaded.bodies.map((body) => body.part), building, whole, held, placed));
+      frame(current, (whole) => framing.showModel(framedAlone(loaded.bodies), building, whole, held, placed));
       stepAside(current);
     });
   });
@@ -1291,7 +1297,7 @@
       followShown(current);
       fitCompared(current);
       // The view must not move below a face that is being dragged.
-      if (onModel.drag === null) frame(current, (whole) => framing.showGhost(loaded.bodies.map((body) => body.part), whole, held, coming));
+      if (onModel.drag === null) frame(current, (whole) => framing.showGhost(framedAlone(loaded.bodies), whole, held, coming));
       stepAside(current);
     });
   });

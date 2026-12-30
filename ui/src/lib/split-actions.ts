@@ -13,12 +13,13 @@ import { inPieces, isTooBig, wholeOf, whyNotSplit } from './pieces';
 import { partShown } from './print-prep';
 import type { View } from './view.svelte';
 
-/** Splits the part `id`, or the one it is a piece of, with the cuts the core finds. */
+/** Splits the part `id`, or the one it is a piece of, with the cuts the core finds, and shows its pieces. */
 export async function split(core: CoreState, view: View, id: string): Promise<void> {
   const part = wholeOf(core.parts, id);
   view.splitting = part;
   try {
-    await core.edit('split_part', { part }, t('edit.split', { part: partName(part) }));
+    const result = await core.edit('split_part', { part }, t('edit.split', { part: partName(part) }));
+    if (result?.ok) view.inPieces.add(part);
   } finally {
     view.splitting = null;
   }

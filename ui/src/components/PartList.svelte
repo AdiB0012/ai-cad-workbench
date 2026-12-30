@@ -26,7 +26,7 @@
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
   import { canMirror, imagesOf } from '../lib/menu/mirror';
   import { partName } from '../lib/names.svelte';
-  import { inPieces, listedParts, wholeParts } from '../lib/pieces';
+  import { inPieces, listedParts, printedFor, wholeParts } from '../lib/pieces';
   import { openedPart } from '../lib/project-tree';
   import { instead, keptFiles, notMadeTitle } from '../lib/references';
   import { openRename } from '../lib/rename';
@@ -95,6 +95,18 @@
   $effect(() => {
     const part = core.exported?.part ?? core.exporting;
     if (part) void show(part, '[role="status"]');
+  });
+  // So do the pieces of a part that was split, as far as there is room below
+  // it. They may come a moment after the answer, and an answer counts once.
+  let answered: unknown = null;
+  $effect(() => {
+    const { answer } = core;
+    if (answer?.tool !== 'split_part' || !answer.result?.ok || answer === answered) return;
+    const whole = (answer.input as { part: string }).part;
+    const last = printedFor(core.parts, whole).at(-1);
+    if (!last) return;
+    answered = answer;
+    void show(last.id).then(() => show(whole));
   });
 
   /** Scrolls the list to a part's line and what stands below it. Where that is too much, it scrolls to `most`. */
@@ -198,7 +210,7 @@
                   <ActionButton id={`split.whole.${part.id}`} variant="text" />
                 </div>
               {/if}
-              {#if !part.piece}<SplitAnswer part={part.id} />{/if}
+              {#if !part.piece}<SplitAnswer part={part.id} listed />{/if}
               <div class="facts">
                 {#if part.weight}
                   <p class="mass" data-mass={part.id} title={`${massLine(part.weight, t)}\n${massTitle(part.weight, t)}`}>{massLine(part.weight, t)}</p>
@@ -216,7 +228,7 @@
                 <!-- F-709: said before an export, not after it. -->
                 <p class="kept" role="note">{t('reference.exportNote', { file: name })}</p>
               {/each}
-              <SliceFacts part={part.id} place="tree" />
+              {#if !inPieces(part)}<SliceFacts part={part.id} place="tree" />{/if}
             </div>
           {:else}
             <!-- An export the palette started says how it went, whichever part is open. -->

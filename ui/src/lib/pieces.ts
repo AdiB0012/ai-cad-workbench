@@ -40,9 +40,29 @@ export function listedParts(parts: Parts): PartView[] {
 /** `part` with all that prints for it: its eye hides them together. */
 export const withPieces = (parts: Parts, part: string): string[] => [part, ...printedFor(parts, part).map(({ id }) => id)];
 
-/** The fields of a part's file that say where it is cut, and of a piece whose piece it is (`acw-app/src/preview.rs`). */
+/**
+ * The fields of a part's file that say where it is cut, and of a piece whose
+ * piece it is and which one (`acw-app/src/preview.rs`). What joins two pieces
+ * has no number.
+ */
 const CUT = 'split.';
 const PIECE_OF = 'piece.of';
+const PIECE_NUMBER = 'piece.number';
+
+/** What a waiting change adds as pieces of a part, and as the loose pins and keys between them. */
+function comingPieces(change: Pick<PreviewView, 'parts'> | null): { part: string; loose: boolean }[] {
+  const says = (fields: PreviewView['parts'][number]['fields'], name: string) => fields.some(({ field, after }) => field === name && after !== null);
+  return (change?.parts ?? []).filter(({ fields }) => says(fields, PIECE_OF)).map(({ part, fields }) => ({ part, loose: !says(fields, PIECE_NUMBER) }));
+}
+
+/**
+ * The pieces of all parts and what joins them, those of a waiting change
+ * included. They fill the room of their part, so the view never moves for
+ * them by itself.
+ */
+export function allPieces(parts: Parts, change: Pick<PreviewView, 'parts'> | null): Set<string> {
+  return new Set([...parts.filter(({ piece }) => piece !== undefined).map(({ id }) => id), ...comingPieces(change).map(({ part }) => part)]);
+}
 
 /** What a waiting change does to the cuts of each part: `true` where it cuts it, `false` where it makes it whole again. */
 function cutBy(change: Pick<PreviewView, 'parts'> | null): Map<string, boolean> {
@@ -77,8 +97,8 @@ export function leftOut(
     if (part.piece === undefined) return inPieces(part) && asPieces(part.id);
     return !asPieces(part.piece.of) || (part.piece.number === undefined && part.id !== picked);
   });
-  // The pieces that a waiting change makes stand at no place.
-  const coming = mode === 'design' ? [] : (change?.parts ?? []).filter(({ fields }) => fields.some(({ field, after }) => field === PIECE_OF && after !== null));
+  // The pieces that a waiting change makes stand at no place, and its pins nowhere.
+  const coming = comingPieces(change).filter(({ loose }) => loose || mode !== 'design');
   return new Set([...out.map(({ id }) => id), ...coming.map(({ part }) => part)]);
 }
 

@@ -11,7 +11,7 @@ use acw_core::mirrored::{self, Mirrored};
 use acw_core::pieces::{self, PieceOf, Side};
 use acw_core::rebuild::{part_request, part_version};
 use acw_core::transaction::{NoJournal, Source, Transactions};
-use acw_core::{ChangeSet, Error, Intent, ProjectState};
+use acw_core::{ChangeSet, Error, Intent, ProjectState, display};
 use acw_rules::fit::default_table;
 use serde_json::{Value, json};
 
@@ -274,6 +274,37 @@ fn undo_takes_the_pieces_back_with_the_whole() {
         .undo(Source::Hand, revision, &mut NoJournal)
         .unwrap();
     assert_eq!(project.state(), &before);
+}
+
+/// The pieces, and the pin that joins them, go by the name of the part, which
+/// may say something else than its id. A name the user gave stays.
+#[test]
+fn the_pieces_and_their_pin_are_called_after_the_whole() {
+    let mut whole = deck(&["cut_x"], &[]);
+    whole["name"] = json!("Floor");
+    whole["split"]["joints"] = json!([{ "id": "deck_joint_1_2", "cut": "c1",
+        "between": ["deck_1", "deck_2"], "kind": "pins", "loose": "deck_joint_1_2_pin" }]);
+    let mut unnamed = piece(1, &[("c1", Side::Before)]);
+    unnamed["name"].take();
+    let pin = |id: &str| {
+        let mut pin = deck(&[], &[]);
+        (pin["part"], pin["name"]) = (json!(id), Value::Null);
+        pin
+    };
+    let change = ChangeSet::default()
+        .set_part("deck", whole)
+        .set_part("deck_1", unnamed)
+        .set_part("deck_joint_1_2_pin", pin("deck_joint_1_2_pin"))
+        .set_part("safety_pin", pin("safety_pin"));
+    let names = display::of_parts(&changed(&in_two(&[]), change));
+    for (id, name) in [
+        ("deck_1", "Floor 1"),
+        ("deck_2", "Deck 2"),
+        ("deck_joint_1_2_pin", "Floor pin 1-2"),
+        ("safety_pin", "Safety pin"),
+    ] {
+        assert_eq!(names[id], name);
+    }
 }
 
 #[test]

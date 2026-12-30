@@ -76,19 +76,19 @@ export function mockSplit(args: Record<string, unknown>, parts: PartView[], box:
     worked: [],
     intent,
   });
-  const fresh = (part: string, piece: PartView['piece'], features: FeatureView[]): PartView => {
+  const fresh = (part: string, name: string, piece: PartView['piece'], features: FeatureView[]): PartView => {
     const was = parts.find((one) => one.id === part);
-    return { id: part, name: readable(part), bought: false, made_for: whole.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features, prints: was?.prints ?? [], fits_off: [], piece: piece! };
+    return { id: part, name: was?.name ?? `${whole.name} ${name}`, bought: false, made_for: whole.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features, prints: was?.prints ?? [], fits_off: [], piece: piece! };
   };
   const numbers = Array.from({ length: count }, (_, i) => i + 1);
   const pieces = numbers.map((number) => {
     const text = own('piece_number', 'text', { text: String(number), style: 'engraved', height_mm: 8, depth_mm: 0.6 });
     const holes = [number - 1, number].filter((n) => n >= 1 && n < count).map((n) => own(`${id}_joint_${n}_${n + 1}_holes_${n === number ? 'a' : 'b'}`, 'alignment_hole', { diameter_mm: 4, depth_mm: 6 }));
-    return fresh(`${id}_${number}`, { of: id, number }, [...holes, text]);
+    return fresh(`${id}_${number}`, String(number), { of: id, number }, [...holes, text]);
   });
   const pins = numbers.slice(1).map((n) => {
     const outline = { rect: { length_mm: 4, width_mm: 4 } };
-    return fresh(`${id}_joint_${n - 1}_${n}_pin`, { of: id }, [own('outline', 'sketch', { on: { plane: 'XY' }, entities: [outline] }), own('body', 'extrude', { profile: 'outline', distance_mm: 12, operation: 'new' })]);
+    return fresh(`${id}_joint_${n - 1}_${n}_pin`, `pin ${n - 1}-${n}`, { of: id }, [own('outline', 'sketch', { on: { plane: 'XY' }, entities: [outline] }), own('body', 'extrude', { profile: 'outline', distance_mm: 12, operation: 'new' })]);
   });
   const length = Math.round((long / count) * 1e3) / 1e3;
   const laid = size.map((v, i) => (i === along ? length : v));

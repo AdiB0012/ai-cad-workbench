@@ -5152,12 +5152,6 @@ impl Workbench {
         let mut weigher = crate::preview::Weigher::new(state);
         let mut names = display::of_parts(state);
         let on_prepared = crate::build_plates::prepared(&self.laid_out, exports);
-        let mut between: BTreeMap<String, &str> = BTreeMap::new();
-        for whole in state.part_ids() {
-            let split = state.part(whole).and_then(pieces::Split::read);
-            let joints = split.into_iter().flat_map(|split| split.joints);
-            between.extend(joints.filter_map(|joint| Some((joint.loose?, whole))));
-        }
         let mut parts: Vec<PartView> = state
             .part_ids()
             .zip(crate::target::of_parts(state))
@@ -5189,8 +5183,8 @@ impl Workbench {
                             of: link.of,
                             number: Some(link.number),
                         }),
-                        None => between.get(id).map(|of| PieceOfPart {
-                            of: (*of).to_string(),
+                        None => pieces::joint_of(state, id).map(|(whole, _)| PieceOfPart {
+                            of: whole.to_string(),
                             number: None,
                         }),
                     },

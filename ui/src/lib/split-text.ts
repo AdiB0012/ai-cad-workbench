@@ -15,7 +15,8 @@ export interface SplitMeasure {
   print?: { part: string; count: number }[];
 }
 
-export function splitLines({ pieces, joints, buy = [], print = [] }: SplitMeasure): string[] {
+/** Its lines. Where the pins and keys are `listed` below, no line names them. */
+export function splitLines({ pieces, joints, buy = [], print = [] }: SplitMeasure, listed = false): string[] {
   if (pieces.length === 0) return [t('split.doneWhole')];
   const joined = joints.map(({ between: [a, b], kind, count }) => {
     const name = jointName(kind);
@@ -26,6 +27,6 @@ export function splitLines({ pieces, joints, buy = [], print = [] }: SplitMeasur
     t('split.done', { count: pieces.length }),
     ...joined,
     ...(list === '' ? [] : [t('joint.buy', { list })]),
-    ...print.map(({ part, count }) => t('joint.print', { part: partName(part), count: String(count) })),
+    ...(listed ? [] : print).map(({ part, count }) => t('joint.print', { part: partName(part), count: String(count) })),
   ];
 }

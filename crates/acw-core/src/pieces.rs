@@ -181,6 +181,17 @@ pub fn of<'s>(state: &'s ProjectState, part: &str) -> Vec<&'s str> {
     pieces.into_iter().map(|(_, id)| id).collect()
 }
 
+/// The joint that `part` is a loose pin or key of, with the whole part whose
+/// pieces it joins.
+pub fn joint_of<'s>(state: &'s ProjectState, part: &str) -> Option<(&'s str, Joined)> {
+    state.part_ids().find_map(|whole| {
+        let split = Split::read(state.part(whole)?)?;
+        let mut joints = split.joints.into_iter();
+        let joint = joints.find(|joint| joint.loose.as_deref() == Some(part))?;
+        Some((whole, joint))
+    })
+}
+
 /// Whether `part` is printed as its pieces and not as itself.
 pub fn is_split(state: &ProjectState, part: &str) -> bool {
     state
