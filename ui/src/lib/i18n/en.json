@@ -3556,7 +3556,7 @@
   "costs.notKept": "The settings file did not keep the change. The app uses it until it closes.",
   "costs.library": "The library cannot keep the cost ledger, so the totals may miss earlier replies.",
   "benchmark.open": "Test a model",
-  "benchmark.openTitle": "See how good a model is at designing parts, in the settings",
+  "benchmark.openTitle": "Test how good a model is at designing parts",
   "benchmark.this": "Test this model",
   "benchmark.thisTitle": "See what a test of {model} costs and how long it takes. Nothing starts yet.",
   "benchmark.title": "How good is your model?",

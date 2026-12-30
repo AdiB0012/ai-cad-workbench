@@ -624,7 +624,7 @@ impl Benchmark {
                 let most = about * STOP_AT;
                 facts.left_usd(kind).map_or(most, |left| most.min(left))
             });
-        let measured = self.seconds_a_reply(kind, facts.models.model(kind));
+        let measured = self.pace(installed, kind, facts.models.model(kind));
         let guess = if facts.here(kind) {
             SECONDS_A_REPLY_HERE
         } else {
@@ -635,16 +635,21 @@ impl Benchmark {
             tasks: tasks.len(),
             about_usd,
             stop_at_usd,
-            seconds: need.seconds(measured.unwrap_or(guess)),
+            seconds: measured
+                .map_or_else(|| need.seconds(guess), |pace| pace * need.replies as f64),
             guess: measured.is_none(),
         }
     }
 
-    /// How long the model took for a reply in its last test.
-    fn seconds_a_reply(&self, kind: ProviderKind, model: &str) -> Option<f64> {
+    /// How long the model took in its last test for each reply of the
+    /// reference solutions to its tasks: a model that takes more steps than
+    /// they do, or fewer, will do so again.
+    fn pace(&self, installed: &Installed, kind: ProviderKind, model: &str) -> Option<f64> {
         let of_model = |kept: &&Kept| kept.provider == kind.name() && kept.model == model;
-        let usage = &self.runs.iter().find(of_model)?.gave.usage;
-        (usage.requests > 0).then(|| usage.seconds / usage.requests as f64)
+        let gave = &self.runs.iter().find(of_model)?.gave;
+        let known = |task: &TaskLine| Some(installed.needs.0.get(&task.id)?.replies);
+        let replies: u64 = gave.tasks.iter().filter_map(known).sum();
+        (replies > 0).then(|| gave.usage.seconds / replies as f64)
     }
 
     /// Starts the test that the user's click asks for, once it is what the
@@ -996,6 +1001,7 @@ fn why(result: &TaskResult) -> Option<Why> {
 
 #[cfg(test)]
 mod tests {
+    use crate::evaluation::task::SHORT;
     use acw_gateway::claude_code::Status;
 
     use super::*;
@@ -1349,15 +1355,17 @@ mod tests {
         );
 
         // The library gives the same after a restart, and the next offer
-        // goes by the model's own pace: 10 s for a reply.
+        // goes by the model's own pace: it took 200 s for two of the tasks.
         let mut again = self::benchmark();
         again.load(Ok(&library));
         let view = again.view(known.facts());
         assert_eq!(view.runs, std::slice::from_ref(run));
         let offer = offer(&again, &known, "anthropic");
-        let guessed = 2.0 * self::offer(&self::benchmark(), &known, "anthropic").sets[0].seconds;
+        let needs = Needs::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval")).unwrap();
+        let replies = |ids: &[&str]| ids.iter().map(|id| needs.0[*id].replies).sum::<u64>() as f64;
+        let pace = 200.0 / replies(&["plate-two-holes", "insert-block"]);
         assert!(!offer.sets[0].guess);
-        assert!((offer.sets[0].seconds - guessed).abs() < 1e-6);
+        assert!((offer.sets[0].seconds - pace * replies(&SHORT)).abs() < 1e-6);
         again.remove(run.id, Ok(&library)).unwrap();
         assert_eq!(again.view(known.facts()).runs, []);
         assert_eq!(library.benchmark_runs().unwrap(), []);

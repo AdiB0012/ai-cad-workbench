@@ -28,9 +28,10 @@ export function took(seconds: number): string {
   return seconds < LONG ? time(seconds / MINUTE, 'minute', 'short') : time(seconds / 3600, 'hour', 'short');
 }
 
-/** When a test started: its day and time where the user is. */
-export function startedAt(at: string, lang: string = locale(), timeZone?: string): string {
-  return new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(at));
+/** When a test started where the user is: its day, and its time. */
+export function startedAt(at: string, lang: string = locale(), timeZone?: string): { day: string; time: string } {
+  const write = (style: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(lang, { ...style, timeZone }).format(new Date(at));
+  return { day: write({ dateStyle: 'medium' }), time: write({ timeStyle: 'short' }) };
 }
 
 /** What the test costs, in a sentence, or `null` while the core knows no price. */

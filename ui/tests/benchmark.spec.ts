@@ -141,6 +141,17 @@ test('the card says why a model cannot be tested', async ({ page }) => {
   await expect(card(page).getByRole('button', { name: /^Start/ })).toBeDisabled();
 });
 
+test('the search finds the test of a model', async ({ page }) => {
+  await start(page);
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('test a model');
+  await expect(page.getByRole('option').first()).toContainText('Test how good a model is at designing parts');
+  await page.keyboard.press('Enter');
+  await expect(card(page)).toBeInViewport();
+  // The model of the assistant is the one it starts with.
+  await expect(card(page).getByRole('button', { name: 'Claude API' })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('a budget holds a test, and one that is used up lets none start', async ({ page }) => {
   await start(page);
   await page.evaluate(() => window.__acwMockCore?.invoke('budget_set', { provider: 'anthropic', usd: 1 }));

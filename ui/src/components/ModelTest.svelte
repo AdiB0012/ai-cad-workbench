@@ -235,10 +235,11 @@
       </thead>
       {#each runs as run (run.id)}
         {@const why = notWhole(run)}
+        {@const at = startedAt(run.started)}
         <tbody>
           <tr>
             <th scope="row">{nameOf(run.model)} <span class="muted of">{t(sourceName(core.models, run.provider))}</span></th>
-            <td>{startedAt(run.started)}</td>
+            <td><span class="of">{at.day}</span> <span class="muted of">{at.time}</span></td>
             <td class="num"><strong>{t('benchmark.of', { count: String(run.passed), all: String(run.tasks.length) })}</strong></td>
             <td class="num">{t('benchmark.of', { count: String(run.usage.failed_calls), all: String(run.usage.tool_calls) })}</td>
             <td class="num">{usd(run.spent_usd)}</td>

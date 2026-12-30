@@ -3556,7 +3556,7 @@
   "costs.notKept": "Die Einstellungsdatei hat die Änderung nicht behalten. Die App verwendet sie, bis sie geschlossen wird.",
   "costs.library": "Die Bibliothek kann die Kostenliste nicht führen, darum können den Summen frühere Antworten fehlen.",
   "benchmark.open": "Modell testen",
-  "benchmark.openTitle": "In den Einstellungen sehen, wie gut ein Modell Teile konstruiert",
+  "benchmark.openTitle": "Testen, wie gut ein Modell Teile konstruiert",
   "benchmark.this": "Dieses Modell testen",
   "benchmark.thisTitle": "Zeigt, was ein Test von {model} kostet und wie lange er dauert. Noch startet nichts.",
   "benchmark.title": "Wie gut ist Ihr Modell?",

@@ -47,8 +47,9 @@ describe('the test of a model', () => {
   });
 
   it('dates a test where the user is', () => {
-    expect(startedAt('2026-12-30T23:30:00Z', 'en', 'Europe/Berlin')).toMatch(/^Dec 31, 2026, 12:30\sAM$/);
-    expect(startedAt('2026-12-30T23:30:00Z', 'de', 'Europe/Berlin')).toBe('31.12.2026, 00:30');
+    const at = '2026-12-30T23:30:00Z';
+    expect(startedAt(at, 'en', 'Europe/Berlin')).toEqual({ day: 'Dec 31, 2026', time: expect.stringMatching(/^12:30\sAM$/) });
+    expect(startedAt(at, 'de', 'Europe/Berlin')).toEqual({ day: '31.12.2026', time: '00:30' });
   });
 
   it('says why a test is not whole, and how far it came', () => {
