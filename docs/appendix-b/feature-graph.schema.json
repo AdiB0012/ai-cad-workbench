@@ -1220,7 +1220,17 @@
         "drawn_over": {
           "description": "The file in references/ and references.lock it was drawn over (F-704, F-709).",
           "type": "string",
-          "pattern": "^[0-9a-f]{64}\\.(step|stl)$"
+          "pattern": "^[0-9a-f]{64}\\.(step|stl|png|jpg|webp)$"
+        },
+        "traced": {
+          "description": "The edge of a body that its line is, traced on a blueprint (F-700).",
+          "enum": [
+            "top",
+            "bottom",
+            "side",
+            "other_side",
+            "front"
+          ]
         }
       },
       "unevaluatedProperties": false
@@ -1329,6 +1339,38 @@
         },
         "ruled": {
           "type": "boolean"
+        },
+        "guides": {
+          "description": "The lines it keeps to between its profiles (F-101).",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "line",
+              "side"
+            ],
+            "properties": {
+              "line": {
+                "$ref": "#/$defs/id"
+              },
+              "side": {
+                "enum": [
+                  "+X",
+                  "-X",
+                  "+Y",
+                  "-Y",
+                  "+Z",
+                  "-Z"
+                ]
+              },
+              "mirrored": {
+                "type": "boolean"
+              }
+            }
+          }
         },
         "operation": {
           "$ref": "#/$defs/operation"

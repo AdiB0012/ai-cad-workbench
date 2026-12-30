@@ -27,7 +27,7 @@ pub enum Roundness {
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct Station {
-    /// What is there, such as front_of_cockpit.
+    /// Such as front_of_cockpit.
     pub id: Id,
     pub at_mm: f64,
     /// Default: the body's.
