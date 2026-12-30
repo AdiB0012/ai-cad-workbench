@@ -13,7 +13,9 @@
   // open part, at a hidden one, and under the pointer. "New part" adds an
   // empty one, which offers its first shape (F-107). The button beside it
   // opens the ready-made parts to start from (ACW-150). A mirrored part says
-  // whose image it is, and its original which part follows it (F-101).
+  // whose image it is, and its original which part follows it (F-101). The
+  // pieces of a split part stand below it, each with a line of its own, and
+  // so do the pins and keys that join them (F-803).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -24,6 +26,7 @@
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
   import { canMirror, imagesOf } from '../lib/menu/mirror';
   import { partName } from '../lib/names.svelte';
+  import { inPieces, listedParts, wholeParts } from '../lib/pieces';
   import { openedPart } from '../lib/project-tree';
   import { instead, keptFiles, notMadeTitle } from '../lib/references';
   import { openRename } from '../lib/rename';
@@ -36,6 +39,7 @@
   import NewPart from './NewPart.svelte';
   import RenameField from './RenameField.svelte';
   import SliceFacts from './SliceFacts.svelte';
+  import SplitAnswer from './SplitAnswer.svelte';
   import TargetLine from './TargetLine.svelte';
   import TreeSection from './TreeSection.svelte';
 
@@ -138,7 +142,7 @@
   }
 </script>
 
-<TreeSection section="parts" count={core.parts.length}>
+<TreeSection section="parts" count={wholeParts(core.parts).length}>
   {#snippet extra()}
     <ActionButton id="part.ready"><Icon name="ready" size={14} /></ActionButton>
     <ActionButton id="part.new"><Icon name="plus" size={14} /></ActionButton>
@@ -151,10 +155,10 @@
     {/if}
   {:else}
     <ul class="parts" bind:this={list}>
-      {#each core.parts as part (part.id)}
+      {#each listedParts(core.parts) as part (part.id)}
         {@const hidden = view.hidden.has(part.id)}
         {@const said = instead(part)}
-        <li class:hidden class:opened={part.id === opened} data-part={part.id}>
+        <li class:hidden class:opened={part.id === opened} class:piece={part.piece !== undefined} data-part={part.id}>
           <div class="row">
             <span class="eye"><ActionButton id={`part.eye.${part.id}`}><Icon name={hidden ? 'eyeOff' : 'eye'} size={14} /></ActionButton></span>
             {#if view.renaming?.part === part.id && view.renaming.feature === null}
@@ -186,6 +190,15 @@
               {#each imagesOf(core.parts, part.id) as image (image.id)}
                 <div class="pair"><ActionButton id={`mirror.image.${image.id}`} variant="text" /></div>
               {/each}
+              {#if part.piece}<div class="pair"><ActionButton id={`split.of.${part.id}`} variant="text" /></div>{/if}
+              {#if inPieces(part)}
+                <div class="pair split">
+                  <ActionButton id={`split.show.${part.id}`} variant="text" />
+                  <ActionButton id={`split.run.${part.id}`} variant="text" />
+                  <ActionButton id={`split.whole.${part.id}`} variant="text" />
+                </div>
+              {/if}
+              {#if !part.piece}<SplitAnswer part={part.id} />{/if}
               <div class="facts">
                 {#if part.weight}
                   <p class="mass" data-mass={part.id} title={`${massLine(part.weight, t)}\n${massTitle(part.weight, t)}`}>{massLine(part.weight, t)}</p>
@@ -317,6 +330,24 @@
     white-space: nowrap;
     font-size: 12px;
     color: var(--accent);
+  }
+  /* The pieces of a part stand a step in from it. */
+  .piece .part {
+    padding-left: 36px;
+  }
+  .piece .renaming {
+    padding-left: 36px;
+  }
+  .piece .details {
+    padding-left: 36px;
+  }
+  .split {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+  }
+  .split :global(.tb[aria-pressed='true']) {
+    font-weight: 600;
   }
   .own {
     display: inline-block;

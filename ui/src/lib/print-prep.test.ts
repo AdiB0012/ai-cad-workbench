@@ -203,11 +203,11 @@ describe('the fit table on the printer card (F-501)', () => {
 });
 
 describe('the actions of Print prep (NF-20)', () => {
-  it('greys what is to come or cannot run, and says why', async () => {
+  it('greys what cannot run, and says why', async () => {
     const { actions, state, view } = await open('workshop');
     view.mode = 'print';
     const why = (id: string) => (actions.isEnabled(id) ? null : actions.get(id).why?.());
-    expect(why('prep.split')).toBe('prep.splitLater');
+    expect(why('prep.split')).toBe('split.whyFits');
     // The only part with its checks passed is printed already.
     expect(why('prep.plate')).toBe('plates.whyNothing');
     expect(why('prep.orient')).toBeNull();

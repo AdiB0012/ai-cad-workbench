@@ -57,6 +57,7 @@
   import { registerPlateActions, registerPlateRows } from './lib/plate-actions';
   import { pickedPlate, piecesKey, plateNumbered } from './lib/plates';
   import { registerOptimizeActions, registerOptimizeRows } from './lib/optimize-actions';
+  import { changesSplit, followPieces } from './lib/pieces';
   import { isLaidOut } from './lib/preview';
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
@@ -68,6 +69,7 @@
   import { registerReferenceActions } from './lib/reference-actions';
   import { registerRename } from './lib/rename';
   import { registerShellActions } from './lib/shell-actions';
+  import { registerSplitActions } from './lib/split-actions';
   import { registerShoppingActions, registerShoppingRows } from './lib/shopping';
   import { registerTestPieceActions } from './lib/test-piece';
   import { registerVersionActions, registerVersionRows } from './lib/version-actions';
@@ -145,6 +147,9 @@
 
   // And the mirrored parts, with their originals (F-101).
   $effect.pre(() => registerMirrorActions(actions, coreState, view, menu));
+
+  // And the split parts, with their pieces, and those that are too big (F-803).
+  $effect.pre(() => registerSplitActions(actions, coreState, view));
 
   // And the rows of the shopping list (F-706).
   $effect.pre(() => registerShoppingRows(actions, coreState, view));
@@ -312,6 +317,13 @@
     const ids = coreState.parts.map((part) => part.id);
     untrack(() => view.keepHidden(ids));
   });
+  // A part that was split just now shows as its pieces, and so does one whose
+  // piece the user picks (F-803).
+  let pieces: ReturnType<typeof followPieces> | null = null;
+  $effect.pre(() => {
+    void [coreState.project?.folder, coreState.parts, coreState.partInView?.id];
+    untrack(() => (pieces = followPieces(coreState, view, pieces)));
+  });
 
   // A change that waits for the user shows in the viewport, and so do the
   // fixes of a finding, so the project plan gives way when one arrives.
@@ -347,6 +359,13 @@
   const showsPlaced = $derived(coreState.pendingChange !== null && isLaidOut(coreState.pendingChange));
   $effect.pre(() => {
     if (showsPlaced) untrack(() => (view.mode = 'assemble'));
+  });
+
+  // The pieces of a part stand nowhere by themselves, so a change that cuts
+  // one, or puts it together again, shows in Design mode (F-803, F-205).
+  const showsSplit = $derived(coreState.pendingChange !== null && changesSplit(coreState.pendingChange));
+  $effect.pre(() => {
+    if (showsSplit) untrack(() => (view.mode = 'design'));
   });
 
   // Print prep shows one part, so a change that alters or takes away another

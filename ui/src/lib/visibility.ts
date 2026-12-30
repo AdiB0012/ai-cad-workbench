@@ -8,6 +8,7 @@ import type { Actions } from './actions';
 import type { CoreState } from './core-state.svelte';
 import type { View } from './view.svelte';
 import { partName } from './names.svelte';
+import { withPieces } from './pieces';
 
 /** What the right-click menu offers for the parts of the selection, by the ids of their actions. */
 export const PART_VIEW_ENTRIES = ['parts.only', 'parts.hide'];
@@ -17,6 +18,9 @@ export function pickedParts(core: CoreState): string[] {
   const selected = [...new Set(core.selectedRefs.map((s) => s.part))];
   return selected.length > 0 ? selected : core.selection ? [core.selection.part] : [];
 }
+
+/** Those parts, each with the pieces it prints in: they are hidden and shown together (F-803). */
+const pickedWhole = (core: CoreState): string[] => [...new Set(pickedParts(core).flatMap((part) => withPieces(core.parts, part)))];
 
 /** Why no part can be hidden now: Print prep shows the one on the plate alone. */
 const onPlate = (view: View) => (view.mode === 'print' ? ('parts.onePlate' as const) : null);
@@ -39,7 +43,7 @@ export function registerVisibilityActions(actions: Actions, core: CoreState, vie
   const all = () => core.parts.map((part) => part.id);
   const several = () => pickedParts(core).length > 1;
   /** Whether each picked part is hidden, so the key shows them again. */
-  const away = () => pickedParts(core).every((id) => view.hidden.has(id));
+  const away = () => pickedWhole(core).every((id) => view.hidden.has(id));
   actions.register({
     id: 'parts.only',
     label: () => (several() ? 'parts.onlyThese' : 'parts.only'),
@@ -48,8 +52,8 @@ export function registerVisibilityActions(actions: Actions, core: CoreState, vie
     onPicked: true,
     enabled: () => !onPlate(view) && pickedParts(core).length > 0 && core.parts.length > 1,
     why: () => onPlate(view),
-    pressed: () => view.showsOnly(pickedParts(core), all()),
-    run: () => toggleOnly(actions, core, view, pickedParts(core)),
+    pressed: () => view.showsOnly(pickedWhole(core), all()),
+    run: () => toggleOnly(actions, core, view, pickedWhole(core)),
   });
   actions.register({
     id: 'parts.hide',
@@ -62,7 +66,7 @@ export function registerVisibilityActions(actions: Actions, core: CoreState, vie
     onPicked: true,
     enabled: () => !onPlate(view) && pickedParts(core).length > 0,
     why: () => onPlate(view),
-    run: () => view.setHidden(pickedParts(core), !away()),
+    run: () => view.setHidden(pickedWhole(core), !away()),
   });
   actions.register({
     id: 'parts.showAll',
@@ -80,6 +84,7 @@ export function registerVisibilityActions(actions: Actions, core: CoreState, vie
 
 /** Registers the eye of `part` and its "Show only", and returns what takes them out again. */
 export function registerPartVisibility(actions: Actions, core: CoreState, view: View, part: string): () => void {
+  const whole = () => withPieces(core.parts, part);
   const removes = [
     actions.register({
       id: `part.eye.${part}`,
@@ -87,7 +92,7 @@ export function registerPartVisibility(actions: Actions, core: CoreState, view: 
       params: () => ({ part: partName(part) }),
       enabled: () => !onPlate(view),
       why: () => onPlate(view),
-      run: () => view.setHidden([part], !view.hidden.has(part)),
+      run: () => view.setHidden(whole(), !view.hidden.has(part)),
     }),
     actions.register({
       id: `part.only.${part}`,
@@ -96,8 +101,12 @@ export function registerPartVisibility(actions: Actions, core: CoreState, view: 
       params: () => ({ part: partName(part) }),
       enabled: () => !onPlate(view) && core.parts.length > 1,
       why: () => onPlate(view),
-      pressed: () => view.showsOnly([part], core.parts.map((p) => p.id)),
-      run: () => toggleOnly(actions, core, view, [part]),
+      pressed: () => view.showsOnly(whole(), core.parts.map((p) => p.id)),
+      run: () => {
+        const of = core.parts.find((p) => p.id === part)?.piece?.of;
+        if (of !== undefined) view.inPieces.add(of);
+        toggleOnly(actions, core, view, whole());
+      },
     }),
   ];
   return () => removes.forEach((remove) => remove());

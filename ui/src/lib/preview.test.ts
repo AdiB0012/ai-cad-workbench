@@ -284,6 +284,18 @@ describe('the preview list (F-205)', () => {
     expect(rowsOf(freed)).toEqual([{ label: of, before: 'Pod left', after: null, note: 'preview.ownWay' }]);
   });
 
+  it('says where a part is cut and whose piece one is (F-803)', () => {
+    const rowsOf = (part: string, fields: { field: string; before: string | number | null; after: string | number | null }[]) =>
+      previewRows({ ...EMPTY, parts: [{ part, name: part, change: 'changed', fields, features: [], before: null, after: null }] }, t);
+    expect(rowsOf('floor', [{ field: 'split.c1', before: 'X 200 mm', after: 'X 243 mm' }, { field: 'split.c2', before: 'Y 90 mm', after: null }])).toEqual([
+      { label: 'preview.cut(Floor,c1)', before: 'X 200 mm', after: 'X 243 mm', note: null },
+      { label: 'preview.cut(Floor,c2)', before: 'Y 90 mm', after: null, note: null },
+    ]);
+    expect(rowsOf('floor_1', [{ field: 'piece.number', before: null, after: 1 }, { field: 'piece.of', before: null, after: 'floor' }])).toEqual([
+      { label: 'preview.pieceOf(Floor 1)', before: null, after: 'Floor', note: null },
+    ]);
+  });
+
   it('names a new part with its whole size, and a removed part alone', () => {
     const rows = previewRows(
       {

@@ -15,6 +15,7 @@
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { selectionLabel } from '../lib/selection-label';
   import { shortcutText } from '../lib/shortcuts';
+  import { splitEntries } from '../lib/split-actions';
   import type { View } from '../lib/view.svelte';
   import { PART_VIEW_ENTRIES } from '../lib/visibility';
   import Icon from './Icon.svelte';
@@ -46,6 +47,8 @@
     };
     // The other side of a part, or the way from a mirrored part to its original (F-101).
     if (listed.length > 0) beforeDelete(mirrorEntries(actions, core).map((id) => ({ action: actions.get(id), group: 'mirror' })));
+    // A split part whole again, cut anew or in pieces, or the split of one that is too big (F-803).
+    if (listed.length > 0) beforeDelete(splitEntries(actions, core).map((id) => ({ action: actions.get(id), group: 'split' })));
     if (listed.length > 0 && core.parts.length > 1) {
       beforeDelete(PART_VIEW_ENTRIES.map((id) => ({ action: actions.get(id), group: 'view' })));
     }

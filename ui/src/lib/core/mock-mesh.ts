@@ -5,6 +5,7 @@ import { madeBy } from '../fits';
 import type { KeptComponents } from './mock-components';
 import { importBoxes } from './mock-imports';
 import { mockMirrored } from './mock-mirror';
+import { mockSlice } from './mock-split';
 import { overBox } from './mock-over';
 import { brokenInput, outlineOf, resolve } from './mock-model';
 import type { BodyMesh, EditResult, Failure, InputValue, ParameterView, PartMesh, PartView, PlaceView, Pose, SelectTarget, Selected } from './types';
@@ -140,6 +141,7 @@ const GAP_MM = 10;
  * sketched, as in the core, so parts can overlap; two of one shape there
  * share a mesh. With `asSketched` every part does, also one sketched around
  * the origin, so a part's place in the project starts from there (F-111).
+ * A piece of a split part is a slice of that part's box, where it stands (F-803).
  * Each mesh's bytes go into `files` under its handle, for {@link Core.mesh}.
  */
 export function partMeshes(
@@ -169,7 +171,16 @@ export function partMeshes(
       edges,
     };
   };
-  return parts.map(mockMirrored).map((part) => {
+  /** The piece of a split part, once its whole box is known. */
+  const pieceOf = ({ id, piece }: PartView): PartMesh => {
+    const box = boxes.get(piece!.of);
+    const count = parts.find((part) => part.id === piece!.of)?.printed_as?.length;
+    if (!box || !count) return { part: id, state: 'ready', bodies: [], error: null };
+    const { min, max } = mockSlice(box, piece!.number!, count);
+    boxes.set(id, { feature: box.feature, min, max, holes: new Map(), bought: [] });
+    return { part: id, state: 'ready', bodies: [meshOf('main', min, max, boxFaceNames(box.feature), false, id)], error: null };
+  };
+  const meshes = parts.filter(({ piece }) => piece?.number === undefined).map(mockMirrored).map((part): PartMesh => {
     const broken = brokenInput(part, parameters);
     if (broken) {
       return { part: part.id, state: 'failed', bodies: [], error: `${broken[0]}: ${broken[2]}` };
@@ -228,6 +239,7 @@ export function partMeshes(
     }
     return { part: part.id, state: 'ready', bodies, error: null };
   });
+  return parts.map((part) => meshes.find((mesh) => mesh.part === part.id) ?? pieceOf(part));
 }
 
 /** The faces of the box that stands for a component, by the core's names. */

@@ -64,6 +64,7 @@
   import { selectionLabel } from '../lib/selection-label';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
+  import { leftOut } from '../lib/pieces';
   import { movePiece } from '../lib/plate-actions';
   import { pickedPiece, pieceKey, samePiece } from '../lib/plates';
   import { boughtPlaced } from '../lib/preview';
@@ -218,9 +219,15 @@
   }
 
   const NONE: ReadonlySet<string> = new Set();
-  /** The parts the user hid. The one on the plate shows all the same: it is what Print prep is open for. So do those Analyze mode speaks of by name. */
+  /**
+   * The parts the user hid, and those that others show in place of: a split
+   * part or its pieces (F-803). The one on the plate shows all the same: it is
+   * what Print prep is open for. So do those Analyze mode speaks of by name.
+   */
   function hiddenParts(): ReadonlySet<string> {
-    return hides ? view.hidden : NONE;
+    if (!hides) return NONE;
+    const drawn = new Set([...inScene, ...inGhost].map(({ part }) => part));
+    return new Set([...view.hidden, ...leftOut(sceneMode, core.parts, view.inPieces, core.partInView?.id ?? null, drafted, drawn)]);
   }
 
   /** `shown` without the other pieces of a part of which one is picked: four wheels have one name, and only one is meant (F-511). */
@@ -860,7 +867,9 @@
     ...spokenOf.filter((m) => m.error !== null).map((m): [string, string] => [m.part, m.error ?? '']),
     ...unloaded.filter(([part]) => spokenOf.some((m) => m.part === part)),
   ]);
-  const hiddenCount = $derived(view.mode === 'print' ? 0 : view.hidden.size);
+  /** The parts that others show in place of now. */
+  const standIns = $derived(leftOut(view.mode, core.parts, view.inPieces, core.partInView?.id ?? null, drafted));
+  const hiddenCount = $derived(view.mode === 'print' ? 0 : [...view.hidden].filter((part) => !standIns.has(part)).length);
   /** Parts that do not rebuild, as after opening a project: the core looks for their fixes on request (F-214). */
   const broken = $derived(new Set(core.meshes.filter((m) => m.state === 'failed').map((m) => m.part)));
   $effect.pre(() => {
@@ -1216,7 +1225,8 @@
   $effect(() => {
     const current = scene;
     const folder = core.project?.folder;
-    const bodies = pictureStands(core.meshes, core.places);
+    const pieces = new Set(core.parts.flatMap(({ id, piece }) => (piece ? [id] : [])));
+    const bodies = pictureStands(core.meshes.filter(({ part }) => !pieces.has(part)), core.places);
     // The meshes load after the core named them, some later than that moment.
     void drawn;
     if (!current || folder === undefined || bodies === null || bodies.length === 0 || replying) {
@@ -1242,7 +1252,7 @@
   // The user hid a part or shows it again. New meshes are followed above,
   // once the scene has them.
   $effect(() => {
-    void [...view.hidden];
+    void [[...view.hidden], standIns];
     const current = scene;
     if (!current) return;
     untrack(() => {

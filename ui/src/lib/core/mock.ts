@@ -135,6 +135,7 @@ import { mockExplain, mockWorked } from './mock-explain';
 import { mockSizes } from './mock-sizes';
 import { mockGearMesh } from './mock-gears';
 import { mockFollowed, mockLeavesAlone, mockMirror, type MockLinks } from './mock-mirror';
+import { mockAsFar, mockChecksInPieces, mockOfThePieces, mockSplit } from './mock-split';
 import { mockSetSteering, mockSteerings } from './mock-steering';
 import { mockOver, type OverRefusal } from './mock-over';
 import { mockBought, mockGist } from './mock-gist';
@@ -456,6 +457,7 @@ const EDITS = [
   'add_ready_part',
   'add_body_over',
   'mirror_part',
+  'split_part',
   'set_name',
   'set_project_plan',
   'set_decisions',
@@ -507,11 +509,16 @@ function proposeEdit(tool: string, input: unknown, model: Model, context: EditCo
   // A mirrored part takes no change of its features, and what changes its original changes it too (F-101).
   const left = mockLeavesAlone(tool, (input ?? {}) as Record<string, unknown>, model.parts);
   if (left) return outRefusal(tool, left);
+  // Neither does a piece of what it takes from its part, and a split part does not go to the plate (F-803).
+  const aside = mockOfThePieces(tool, (input ?? {}) as Record<string, unknown>, model.parts);
+  if (aside) return outRefusal(tool, aside);
   const made = withComponents(tool, input, runEdit(tool, input, model, context), model, context);
   if (!made.model) return made;
   const proposed = { ...made, model: { ...made.model, parts: mockFollowed(made.model.parts, made.model.links) } };
   const images = proposed.model.parts.filter(({ follows }) => follows !== undefined && made.result.affected.includes(follows)).map(({ id }) => id);
-  const result = { ...made.result, affected: [...new Set([...made.result.affected, ...images])] };
+  // So do the pieces of a split part.
+  const pieces = proposed.model.parts.filter(({ piece }) => piece !== undefined && made.result.affected.includes(piece.of)).map(({ id }) => id);
+  const result = { ...made.result, affected: [...new Set([...made.result.affected, ...images, ...pieces])] };
   // A part follows its interface wherever a parameter or the skeleton takes it (F-118).
   const [was, now] = [seated(model), seated(proposed.model)];
   const follows = now === proposed.model.parts ? [] : now.filter((part) => JSON.stringify(part) !== JSON.stringify(was.find((p) => p.id === part.id)));
@@ -688,6 +695,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return addBodyOver(args, model);
     case 'mirror_part':
       return mirrorPart(args, model);
+    case 'split_part':
+      return splitPart(args, model, context);
     case 'set_name':
       return setName(args, model);
     case 'set_project_plan':
@@ -959,6 +968,20 @@ function mirrorPart(args: Record<string, unknown>, model: Model): Proposed {
   const { parts, links, layout, measure, warnings } = done;
   const part = String(args.part);
   return { model: { ...model, parts, links, layout }, result: { ok: true, measure, warnings, affected: [part], rebuilt: [part], moves: [], error: null } };
+}
+
+/** `split_part`: a part that is too big for its printer in pieces, or whole again (F-803). */
+function splitPart(args: Record<string, unknown>, model: Model, { boxes, laying }: EditContext): Proposed {
+  const tool = 'split_part';
+  const plate = laying.alone.find(({ part }) => part === args.part)?.plate;
+  const most = plate ? Math.min(...plate.size_mm) - 2 * plate.edge_margin_mm : null;
+  const done = mockSplit(args, model.parts, boxes.get(String(args.part)), most);
+  if ('code' in done) return outRefusal(tool, done);
+  const { parts, measure, warnings } = done;
+  const affected = [String(args.part), ...parts.filter(({ piece }) => piece?.of === args.part).map(({ id }) => id)];
+  // The pieces that go leave their build plates.
+  const plates = model.plates?.map((plate) => ({ ...plate, pieces: plate.pieces.filter(({ part }) => parts.some(({ id }) => id === part)) })).filter((plate) => plate.pieces.length > 0);
+  return { model: { ...model, parts, ...(plates && { plates }) }, result: { ok: true, measure, warnings, affected, rebuilt: affected.slice(1), moves: [], error: null } };
 }
 
 /** A refusal that says why as data. */
@@ -1363,7 +1386,7 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
   return dropped({
     model: {
       ...model,
-      parts: model.parts.filter((p) => p !== part),
+      parts: model.parts.filter((p) => p !== part && p.piece?.of !== part.id),
       ...(model.links && { links: Object.fromEntries(Object.entries(model.links).filter(([id]) => id !== part.id)) }),
       ...(model.plates && { plates: plates.filter((p) => p.pieces.length > 0) }),
       ...(model.plan && { plan: mockWithoutPart(model.plan, part) }),
@@ -3997,7 +4020,7 @@ export function createMockCore(
     state.plates = mockPlates(state.parts, state.meshes, boxes, laid, usableOf);
     // F-504: the core checks each part after its rebuild; here at once.
     const [committed, fits] = [modelNow(), fitLibrary()];
-    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges, accepted, state.parameters).map((checks) => {
+    state.checks = mockChecksInPieces(mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges, accepted, state.parameters), state.parts).map((checks) => {
       const part = state.parts.find((p) => p.id === checks.part);
       return {
         ...checks,
@@ -4017,7 +4040,7 @@ export function createMockCore(
         .filter((plate) => lifecycleFacts.plates.has(mockPlateKey(plate, versionOf)))
         .flatMap((plate) => plate.pieces.map((piece) => piece.part)),
     );
-    state.parts = state.parts.map((part) => ({
+    state.parts = mockAsFar(state.parts.map((part) => ({
       ...part,
       weight: mockWeight(part, volume(part, state.parameters), boxes.get(part.id), library),
       lifecycle: mockLifecycle(
@@ -4030,7 +4053,7 @@ export function createMockCore(
         liesKey(laid[part.id]),
         written.has(part.id),
       ),
-    }));
+    })));
     // F-511: the build plates, and what is to be laid out on them.
     state.build_plates = mockBuildPlates(plates, { ...laying, parts: state.parts }, {
       stands: state.places.map((place) => place.part),

@@ -54,6 +54,12 @@ describe('the next step of the part in view (F-906)', () => {
     ]);
   });
 
+  it('names the pieces that a split part waits for (F-803)', () => {
+    const entries = blockerEntries([{ kind: 'piece', part: 'floor_1' }, { kind: 'piece', part: 'floor_2' }]);
+    expect(entries).toEqual([{ kind: 'piece', part: 'floor_1' }, { kind: 'piece', part: 'floor_2' }]);
+    expect(entries.map((entry) => entryText(entry, [], t))).toEqual(['Floor 1', 'Floor 2']);
+  });
+
   it('words a finding as its row in the issues panel does, and each other cause', () => {
     expect(entryText({ kind: 'finding', check: 'overhang' }, [overhang], t)).toBe('Overhang 62°');
     // Without the part's result, by the check's name.

@@ -10,6 +10,7 @@ import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { featureName } from './names.svelte';
 import { lifecycleLabel } from './lifecycle';
 import { showsOrientation } from './orientation';
+import { inPieces } from './pieces';
 import { allOnPlates, holds, piecesOf, pickedPlate, plateHolding } from './plates';
 import { isMade } from './references';
 import type { View } from './view.svelte';
@@ -54,11 +55,14 @@ export interface PrintGroup {
   parts: PartView[];
 }
 
-/** Every part once, by what it needs; a need without a part has no group. A file to design around needs nothing (F-704). */
+/**
+ * Every part that prints once, by what it needs; a need without a part has no
+ * group. A file to design around needs nothing (F-704), and a part that
+ * prints in pieces has them listed in its place (F-803).
+ */
 export function printGroups(parts: readonly PartView[]): PrintGroup[] {
-  return NEEDS.map((group) => ({ ...group, parts: parts.filter((part) => isMade(part) && needOf(part) === group.need) })).filter(
-    (group) => group.parts.length > 0,
-  );
+  const prints = parts.filter((part) => isMade(part) && !inPieces(part));
+  return NEEDS.map((group) => ({ ...group, parts: prints.filter((part) => needOf(part) === group.need) })).filter((group) => group.parts.length > 0);
 }
 
 /**
@@ -73,12 +77,14 @@ export function groupsBesidePlates(core: CoreState): PrintGroup[] {
 
 /**
  * The part on the plate: the one in view, else the last one that was, else
- * the first of the list. On a plate the user opened that has none of them,
+ * the first of the list. A split part never lies there itself: its first
+ * piece does (F-803). On a plate the user opened that has none of them,
  * it is the first one there. The window never selects it by itself, since
  * the assistant reads the selection (F-110).
  */
 export function partOnPlate(core: CoreState, view: View): PartView | null {
-  const wanted = core.partInView ?? core.parts.find((part) => part.id === view.lastPart) ?? null;
+  const last = core.partInView ?? core.parts.find((part) => part.id === view.lastPart) ?? null;
+  const wanted = inPieces(last) ? (core.parts.find((part) => part.id === last?.printed_as?.[0]) ?? last) : last;
   const plate = pickedPlate(core, view);
   if (plate && !(wanted && holds(plate, wanted.id))) return core.parts.find((part) => part.id === plate.pieces[0]?.part) ?? wanted;
   return wanted ?? printGroups(core.parts)[0]?.parts[0] ?? null;

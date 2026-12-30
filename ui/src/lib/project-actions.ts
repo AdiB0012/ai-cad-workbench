@@ -7,6 +7,7 @@ import type { ExportKind, ModelProvider, ModelsView } from './core';
 import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
 import { fullName, partName } from './names.svelte';
+import { printsInPieces } from './pieces';
 import type { View } from './view.svelte';
 
 /** The providers that take an API key, as the core's keys slice lists them (F-300, F-306). */
@@ -84,6 +85,8 @@ export function registerExportActions(actions: Actions, state: CoreState, view: 
     view.expand('project');
     view.fold('parts', false);
   };
+  // A slicer file holds what goes onto the plate: the pieces of a split part, not the part (F-803).
+  const notOnPlate = (): MessageKey | null => (printsInPieces(state, part) ? 'split.whyPieces' : null);
   const open = () => {
     showRow();
     void state.openInSlicer(part, t(openLabel(), openParams()));
@@ -95,6 +98,8 @@ export function registerExportActions(actions: Actions, state: CoreState, view: 
       id: `export.${kind.id}.${part}`,
       label: () => label,
       params,
+      enabled: () => kind.id !== 'slicer' || notOnPlate() === null,
+      why: () => (kind.id === 'slicer' ? notOnPlate() : null),
       run: () => {
         showRow();
         void state.exportPart(part, kind.id, t(label, params()));
@@ -107,8 +112,8 @@ export function registerExportActions(actions: Actions, state: CoreState, view: 
       label: openLabel,
       params: openParams,
       // A second click while the first writes the file would open it twice.
-      enabled: () => state.exporting === null,
-      why: () => (state.exporting === null ? null : 'bar.exporting'),
+      enabled: () => state.exporting === null && notOnPlate() === null,
+      why: () => (state.exporting === null ? notOnPlate() : 'bar.exporting'),
       run: open,
     }),
     // The row offers it when no slicer opened the file: the pick, then the part in it.

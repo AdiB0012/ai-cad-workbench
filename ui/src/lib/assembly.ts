@@ -46,7 +46,8 @@ export function layoutParameters({ parameters, skeleton, interfaces, places, joi
 
 /** The parts that stand nowhere, in the model's order. */
 export function unplaced(parts: PartView[], places: PlaceView[]): PartView[] {
-  return parts.filter((part) => !places.some((p) => p.part === part.id));
+  // The whole part stands for its pieces (F-803).
+  return parts.filter((part) => part.piece === undefined && !places.some((p) => p.part === part.id));
 }
 
 /** What an element is, such as `axis Y`. */
