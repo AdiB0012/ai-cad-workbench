@@ -2,7 +2,7 @@
 //! source and its license (F-700, F-709; Appendix A, 2.37).
 //!
 //! The app has read the file by then, and puts it in the project's
-//! `references/` folder as it runs the call. `add_import` and
+//! `references/` folder as it runs the call. `add_import`, `add_drawing` and
 //! `set_blueprint` name the file by its hash.
 
 use schemars::JsonSchema;
@@ -27,7 +27,7 @@ pub(crate) const EXAMPLE_IMAGE: &str =
 #[serde(deny_unknown_fields)]
 pub struct KeepReferenceInput {
     /// The file in references/: the SHA-256 of its bytes, and what it is.
-    #[schemars(extend("pattern" = r"^[0-9a-f]{64}\.(step|stl|png|jpg|webp)$"))]
+    #[schemars(extend("pattern" = r"^[0-9a-f]{64}\.(step|stl|3mf|obj|svg|dxf|png|jpg|webp)$"))]
     pub file: String,
     /// What it was called when the user picked it.
     pub name: Text<1, TEXT>,

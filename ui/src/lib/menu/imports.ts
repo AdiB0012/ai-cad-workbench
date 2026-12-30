@@ -13,9 +13,9 @@ import type { Reference } from './forms';
 import { partId } from './shapes';
 
 /** The endings the file picker offers, as `EXTENSIONS` of the core has them, for people. */
-export const KINDS = 'STEP, STL, PNG, JPEG, WebP';
+export const KINDS = 'STEP, STL, 3MF, OBJ, SVG, DXF, PNG, JPEG, WebP';
 
-/** What one unit of an STL file, or of a typed distance, is in millimetres. */
+/** What one unit of an STL or OBJ file, or of a typed distance, is in millimetres. */
 export const UNITS = { mm: 1, cm: 10, m: 1000, inch: 25.4 } as const;
 export type Unit = keyof typeof UNITS;
 export const UNIT_NAMES = Object.keys(UNITS) as Unit[];
@@ -97,7 +97,7 @@ export type Up = (typeof UPS)[number];
 
 /** What the import form holds, as the user typed it. */
 export interface ImportValues extends Origin {
-  /** What one unit of an STL file is. */
+  /** What one unit of an STL or OBJ file is. */
   unit: Unit;
   /** Whether the file is as large as the real thing, so the project's scale makes it smaller. */
   full_size: boolean;
@@ -173,7 +173,7 @@ export function importCalls(values: ImportValues, picked: PickedFile, target: Im
         file: picked.file,
         on: (values.on === 'face' ? target.face : { plane: values.on, ...(offset !== null && { offset_mm: offset }) }) as InputValue,
         // What each leaves out is what the tool takes by itself.
-        ...(isStl(picked.file) && values.unit !== 'mm' && { unit: values.unit }),
+        ...(hasNoUnit(picked.file) && values.unit !== 'mm' && { unit: values.unit }),
         ...(values.full_size && { full_size: true }),
         ...(values.up !== '+Z' && { up: values.up }),
         ...(values.origin !== 'file' && { origin: values.origin }),
@@ -184,8 +184,11 @@ export function importCalls(values: ImportValues, picked: PickedFile, target: Im
   ];
 }
 
-/** Whether the file has no unit of its own. */
-export const isStl = (file: string): boolean => file.endsWith('.stl');
+/** Whether the file does not say what its numbers are. */
+export const hasNoUnit = (file: string): boolean => /\.(stl|obj)$/.test(file);
+
+/** Whether its outlines go into a sketch (F-701). */
+export const isDrawing = (file: string): boolean => /\.(svg|dxf)$/.test(file);
 
 // -------------------------------------------------------------- blueprints
 

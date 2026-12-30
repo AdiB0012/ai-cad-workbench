@@ -1100,6 +1100,45 @@
               "$ref": "#/$defs/quantity"
             }
           }
+        },
+        "drawing": {
+          "description": "The outlines of an SVG or DXF file, in the file's own units (F-701).",
+          "type": "object",
+          "required": [
+            "centre",
+            "width",
+            "size",
+            "loops"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "centre": {
+              "$ref": "#/$defs/point"
+            },
+            "width": {
+              "$ref": "#/$defs/quantity"
+            },
+            "angle": {
+              "$ref": "#/$defs/quantity"
+            },
+            "size": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "loops": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^(M( [^ MLAO]+){2}( L( [^ MLAO]+){2}| A( [^ MLAO]+){4})+|O( [^ MLAO]+){3})$"
+              }
+            }
+          }
         }
       },
       "additionalProperties": false
@@ -1458,7 +1497,7 @@
         "drawn_over": {
           "description": "The file in references/ and references.lock it was drawn over (F-704, F-709).",
           "type": "string",
-          "pattern": "^[0-9a-f]{64}\\.(step|stl|png|jpg|webp)$"
+          "pattern": "^[0-9a-f]{64}\\.(step|stl|3mf|obj|svg|dxf|png|jpg|webp)$"
         },
         "traced": {
           "description": "The edge of a body that its line is, traced on a blueprint (F-700).",
@@ -2318,10 +2357,10 @@
         "file": {
           "description": "The file in references/ and references.lock: the SHA-256 of its bytes, and what it is.",
           "type": "string",
-          "pattern": "^[0-9a-f]{64}\\.(step|stl)$"
+          "pattern": "^[0-9a-f]{64}\\.(step|stl|3mf|obj)$"
         },
         "unit": {
-          "description": "What one unit of an STL file is; mm when absent.",
+          "description": "What one unit of an STL or OBJ file is; mm when absent.",
           "enum": [
             "mm",
             "cm",

@@ -197,6 +197,12 @@ function shape(kind: string, of: Record<string, InputValue>, part: string): stri
       const ends = { from: describeOne('at_mm', points[0] ?? null, part), to: describeOne('at_mm', points.at(-1) ?? null, part) };
       return text(t('property.shape.spline', count), t('property.shape.ends', ends), ...(of.smooth === undefined ? [] : [t(`property.shape.smooth.${of.smooth as 'start' | 'end' | 'both'}`)]));
     }
+    case 'drawing':
+      return text(
+        t('property.shape.drawing', { width: size('width_mm') }),
+        t('property.shape.centre', { at: at('centre_mm') }),
+        ...more('angle_deg', 'property.shape.turned'),
+      );
     case 'wing':
       return text(
         t('property.shape.wing', { naca: String(of.naca), chord: size('chord_mm') }),

@@ -1,0 +1,182 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        -0.031167,
+        0.011081,
+        1.500457
+      ],
+      "area_inertia_mm4": [
+        1580670.18862,
+        2221487.040561,
+        3774797.276531,
+        13.172495,
+        2.769638,
+        -94.134699
+      ],
+      "area_mm2": 6888.774946,
+      "bbox_mm": {
+        "max": [
+          30.0,
+          25.0,
+          3.0
+        ],
+        "min": [
+          -30.0,
+          -25.0,
+          0.0
+        ],
+        "size": [
+          60.0,
+          50.0,
+          3.0
+        ]
+      },
+      "centre_mm": [
+        0.029188,
+        0.000294,
+        1.46269
+      ],
+      "edges": 129,
+      "faces": 51,
+      "inertia_mm5": [
+        1851275.300987,
+        2677203.743528,
+        4515801.213748,
+        669.902073,
+        -315.232731,
+        -3.178324
+      ],
+      "names": {
+        "engraving.end": 5,
+        "engraving.side[outline.c10]": 1,
+        "engraving.side[outline.c11]": 1,
+        "engraving.side[outline.c12]": 1,
+        "engraving.side[outline.c13]": 1,
+        "engraving.side[outline.c14]": 1,
+        "engraving.side[outline.c15]": 1,
+        "engraving.side[outline.c16]": 1,
+        "engraving.side[outline.c17]": 1,
+        "engraving.side[outline.c18]": 1,
+        "engraving.side[outline.c19]": 1,
+        "engraving.side[outline.c1]": 1,
+        "engraving.side[outline.c20]": 1,
+        "engraving.side[outline.c21]": 1,
+        "engraving.side[outline.c22]": 1,
+        "engraving.side[outline.c23]": 1,
+        "engraving.side[outline.c24]": 1,
+        "engraving.side[outline.c25]": 1,
+        "engraving.side[outline.c26]": 1,
+        "engraving.side[outline.c27]": 1,
+        "engraving.side[outline.c28]": 1,
+        "engraving.side[outline.c29]": 1,
+        "engraving.side[outline.c2]": 1,
+        "engraving.side[outline.c30]": 1,
+        "engraving.side[outline.c31]": 1,
+        "engraving.side[outline.c32]": 1,
+        "engraving.side[outline.c33]": 1,
+        "engraving.side[outline.c34]": 1,
+        "engraving.side[outline.c35]": 1,
+        "engraving.side[outline.c36]": 1,
+        "engraving.side[outline.c37]": 1,
+        "engraving.side[outline.c38]": 1,
+        "engraving.side[outline.c39]": 1,
+        "engraving.side[outline.c3]": 1,
+        "engraving.side[outline.c4]": 1,
+        "engraving.side[outline.c5]": 1,
+        "engraving.side[outline.c6]": 1,
+        "engraving.side[outline.c7]": 1,
+        "engraving.side[outline.c8]": 1,
+        "engraving.side[outline.c9]": 1,
+        "plate.end": 2,
+        "plate.side[r.east]": 1,
+        "plate.side[r.north]": 1,
+        "plate.side[r.south]": 1,
+        "plate.side[r.west]": 1,
+        "plate.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 8728.616079
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "lid_outline"
+    },
+    {
+      "faces_made": [
+        "plate.end",
+        "plate.side[r.east]",
+        "plate.side[r.north]",
+        "plate.side[r.south]",
+        "plate.side[r.west]",
+        "plate.start"
+      ],
+      "id": "plate"
+    },
+    {
+      "faces_made": [],
+      "id": "badge"
+    },
+    {
+      "faces_made": [
+        "engraving.end",
+        "engraving.side[outline.c10]",
+        "engraving.side[outline.c11]",
+        "engraving.side[outline.c12]",
+        "engraving.side[outline.c13]",
+        "engraving.side[outline.c14]",
+        "engraving.side[outline.c15]",
+        "engraving.side[outline.c16]",
+        "engraving.side[outline.c17]",
+        "engraving.side[outline.c18]",
+        "engraving.side[outline.c19]",
+        "engraving.side[outline.c1]",
+        "engraving.side[outline.c20]",
+        "engraving.side[outline.c21]",
+        "engraving.side[outline.c22]",
+        "engraving.side[outline.c23]",
+        "engraving.side[outline.c24]",
+        "engraving.side[outline.c25]",
+        "engraving.side[outline.c26]",
+        "engraving.side[outline.c27]",
+        "engraving.side[outline.c28]",
+        "engraving.side[outline.c29]",
+        "engraving.side[outline.c2]",
+        "engraving.side[outline.c30]",
+        "engraving.side[outline.c31]",
+        "engraving.side[outline.c32]",
+        "engraving.side[outline.c33]",
+        "engraving.side[outline.c34]",
+        "engraving.side[outline.c35]",
+        "engraving.side[outline.c36]",
+        "engraving.side[outline.c37]",
+        "engraving.side[outline.c38]",
+        "engraving.side[outline.c39]",
+        "engraving.side[outline.c3]",
+        "engraving.side[outline.c4]",
+        "engraving.side[outline.c5]",
+        "engraving.side[outline.c6]",
+        "engraving.side[outline.c7]",
+        "engraving.side[outline.c8]",
+        "engraving.side[outline.c9]"
+      ],
+      "id": "engraving"
+    }
+  ],
+  "part": "lid",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "badge",
+      "kind": "plane",
+      "reference": "plate.end"
+    }
+  ]
+}

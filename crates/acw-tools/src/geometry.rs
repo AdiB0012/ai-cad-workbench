@@ -54,6 +54,7 @@ use acw_core::{ProjectState, Resolution, display};
 use serde_json::{Map, Value, json};
 
 use crate::core_executor::from_core;
+use crate::drawing;
 use crate::envelope::{FeatureAt, Outcome as Envelope, Warning};
 use crate::error::{ErrorCode, ToolError};
 use crate::fit_feedback;
@@ -171,6 +172,16 @@ pub trait Geometry {
         Err(ToolError::new(
             ErrorCode::WorkerCrashed,
             "this session has no geometry worker, so nothing can be measured",
+        ))
+    }
+
+    /// The worker's `read_drawing`: the closed outlines of the SVG or DXF file
+    /// that `request` names, for a sketch (`add_drawing@1`, F-701). A geometry
+    /// that cannot read files refuses.
+    fn outlines(&mut self, _request: &Value) -> Result<Value, ToolError> {
+        Err(ToolError::new(
+            ErrorCode::WorkerCrashed,
+            "this session has no geometry worker, so no drawing can be read",
         ))
     }
 
@@ -321,7 +332,8 @@ impl Geometry for Unchecked {
 /// than half as many parts keeps two for each part.
 pub const KEPT: usize = 64;
 
-/// How many faces of a file the user brought in one answer lists (F-700).
+/// How many faces one answer lists of a part that holds a file the user
+/// brought in: a model, or a drawing with a face for each curve (F-700, F-701).
 const FILE_FACES: usize = 60;
 
 /// For how long one look at the model begins with another part that waits for
@@ -724,10 +736,8 @@ impl Gate {
             }
         };
         let had = was.as_deref().map(names).unwrap_or_default();
-        let faces_made: Vec<String> = names(&result)
-            .into_iter()
-            .filter(|name| !had.contains(name))
-            .collect();
+        let faces_made = names(&result).into_iter();
+        let faces_made = drawing::runs(faces_made.filter(|name| !had.contains(name)).collect());
         // A part that has held standard parts only is no body to measure
         // (F-401); one that lost its last body has no measurements.
         let no_body = was.iter().chain([&result]).all(|r| part_size(r).is_none())
@@ -1128,6 +1138,11 @@ impl Gate {
         self.geometry.query(&request)
     }
 
+    /// The outlines of a file of the user's ([`Geometry::outlines`]).
+    pub(crate) fn outlines(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.geometry.outlines(request)
+    }
+
     /// `find_faces@1` on the worker, on `input`'s part of `state` (F-106).
     /// The worker lists every face name of the part with what its faces
     /// are; the core keeps the names that match every filter the call
@@ -1233,7 +1248,7 @@ impl Gate {
             if !face.matches(input) {
                 continue;
             }
-            of_a_file |= face.imported;
+            of_a_file |= face.imported || drawing::is_curve(face.name);
             let mut names: Vec<String> = aliases
                 .iter()
                 .filter(|(_, name)| *name == face.name)
@@ -1256,7 +1271,8 @@ impl Gate {
             found.retain(|(d, _)| *d <= nearest + NEAR_TIE_MM);
         }
         let mut faces: Vec<FoundFace> = found.into_iter().map(|(_, f)| f).collect();
-        // A scanned body has thousands of faces: the largest say where it is.
+        // A scanned body or a logo has thousands of faces: the largest say
+        // where it is.
         let left_out = if of_a_file {
             faces.len().saturating_sub(FILE_FACES)
         } else {

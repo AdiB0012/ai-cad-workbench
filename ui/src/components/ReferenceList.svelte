@@ -108,7 +108,7 @@
                   close();
                 }}
               >
-                <OriginFields id="reference" origin={form.origin} onchange={(change) => form && (form = { ...form, origin: { ...form.origin, ...change } })} />
+                <OriginFields id="reference" file={known.file} origin={form.origin} onchange={(change) => form && (form = { ...form, origin: { ...form.origin, ...change } })} />
                 {@render refusal('keep_reference')}
                 <div class="buttons">
                   <button type="submit" class="tb btn primary" disabled={why() !== null}>{t('form.apply')}</button>

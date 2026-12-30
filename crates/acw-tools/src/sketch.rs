@@ -11,7 +11,7 @@
 //! - Two points closer than [`JOIN_MM`] are one point.
 //! - A circle is a closed loop by itself.
 //! - A shape, such as a rectangle, is a closed loop by itself, also where
-//!   it touches another one.
+//!   it touches another one. A drawing is a shape with several loops.
 //! - Lines, arcs and smooth curves that meet form chains. A closed smooth
 //!   curve is a loop by itself. A chain whose every point joins
 //!   exactly two curves is a closed loop; any other chain is open.
@@ -281,7 +281,8 @@ pub(crate) fn loops_around(feature: &Value, id: &str) -> Option<usize> {
     let drawn = Drawn::of(entities(feature).iter().find(|e| id_of(e) == id)?)??;
     let loops = Loops::of(feature).measured()?;
     let own = |one: &Loop| match &one.shape {
-        Some(shape) => shape == shape_of(id),
+        // A drawing has several loops, and each circle in it goes by its name.
+        Some(shape) => shape == id || (shape == shape_of(id) && one.boundary.has(&drawn)),
         None => one.boundary.has(&drawn),
     };
     Some(depth(&loops, loops.iter().position(own)?))
@@ -531,15 +532,17 @@ fn closed_loop(shape: Option<&str>, curves: &[Curve]) -> Option<Loop> {
         }
     }
     let first = curves.first()?.middle();
+    let boundary = Boundary::Curves(curves.to_vec());
     let at = match shape {
         // A shape without a smooth side is convex, so the mean of its corners
-        // lies inside it.
+        // lies inside it. Only an outline of a drawing may bend round it.
         Some(_) if !curves.iter().any(|c| matches!(c, Curve::Smooth(_))) => {
             let sum = curves.iter().fold([0.0, 0.0], |[x, y], curve| {
                 let ([a, b], _) = curve.ends();
                 [x + a, y + b]
             });
-            sum.map(|c| c / curves.len() as f64)
+            let mean = sum.map(|c| c / curves.len() as f64);
+            if boundary.holds(mean) { mean } else { first }
         }
         _ => first,
     };
@@ -547,7 +550,7 @@ fn closed_loop(shape: Option<&str>, curves: &[Curve]) -> Option<Loop> {
         shape: shape.map(str::to_string),
         area,
         at,
-        boundary: Boundary::Curves(curves.to_vec()),
+        boundary,
     })
 }
 

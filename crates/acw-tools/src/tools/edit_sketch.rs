@@ -65,7 +65,7 @@ impl Tool for EditSketch {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id.",
+        summary: "Add, change or delete entities of a sketch.",
         requirements: &["F-101", "F-106", "F-107"],
         errors: &[
             ErrorCode::InvalidInput,

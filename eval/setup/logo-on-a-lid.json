@@ -1,0 +1,47 @@
+[
+  {"tool": "create_part", "input": {"part": "lid"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "lid",
+      "id": "outline",
+      "intent": "The outline of the lid",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "lid", "rect": {"centre_mm": [0, 0], "length_mm": 90, "width_mm": 60}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "lid",
+      "id": "lid",
+      "intent": "The lid",
+      "profile": "outline",
+      "distance_mm": 4,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "keep_reference",
+    "input": {
+      "file": "7597f400f97a75c5341f6aa6888d99b825518c1fab063e3ff4f68bd8b895d9c8.svg",
+      "name": "logo.svg",
+      "bytes": 436,
+      "source": "Drawn for this repository",
+      "license": "Apache-2.0",
+      "may_share": true
+    }
+  },
+  {
+    "tool": "add_drawing",
+    "input": {
+      "part": "lid",
+      "id": "logo_sketch",
+      "intent": "The club's logo",
+      "file": "7597f400f97a75c5341f6aa6888d99b825518c1fab063e3ff4f68bd8b895d9c8.svg",
+      "on": {"face": "lid.end"},
+      "width_mm": 30,
+      "centre_mm": [-20, 10]
+    }
+  }
+]
