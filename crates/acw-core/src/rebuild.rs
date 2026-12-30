@@ -4291,40 +4291,20 @@ impl<'g> Resolver<'g> {
 
     /// The points of a component's mounting interface that hole `f` is
     /// drilled at, in the component's own frame (Appendix B, 5.3): the
-    /// spec's mounting holes, one of them, or its shaft. The spec decides them, so
-    /// nobody copies a hole pattern (F-404).
+    /// spec's mounting holes, one of them, its shaft or its middle. The spec
+    /// decides them, so nobody copies a hole pattern (F-404).
     fn component_points(
         &self,
         f: &Hole,
         spec: &component::Spec,
         item: &str,
     ) -> Result<Value, Error> {
-        let refused = |message: String| self.error(&f.id, "at.item", message);
-        match item {
-            component::HOLES => {
-                let holes =
-                    component::holes_for(spec, f.kind, f.size.as_deref()).map_err(refused)?;
-                Ok(holes
-                    .iter()
-                    .map(|hole| json!({ "id": hole.id, "at_mm": [hole.x_mm, hole.y_mm] }))
-                    .collect())
-            }
-            component::SHAFT => {
-                let x = component::shaft_for(spec).map_err(refused)?;
-                Ok(json!([{ "id": "shaft", "at_mm": [x, 0.0] }]))
-            }
-            one if component::is_hole_id(one) => {
-                let hole = component::hole_for(spec, one, f.kind, f.size.as_deref());
-                let hole = hole.map_err(refused)?;
-                Ok(json!([{ "id": hole.id, "at_mm": [hole.x_mm, hole.y_mm] }]))
-            }
-            other => Err(refused(format!(
-                "{other:?} is not something a component is mounted by; it is {:?}, {:?} or one \
-                 mounting hole, such as \"m1\"",
-                component::HOLES,
-                component::SHAFT
-            ))),
-        }
+        let points = component::points(spec, item, f.kind, f.size.as_deref())
+            .map_err(|message| self.error(&f.id, "at.item", message))?;
+        Ok(points
+            .into_iter()
+            .map(|(id, at)| json!({ "id": id, "at_mm": at }))
+            .collect())
     }
 
     /// The features a pattern or a mirror copies: earlier, listed once,

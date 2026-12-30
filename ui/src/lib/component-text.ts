@@ -174,6 +174,15 @@ function valuesOf(spec: ComponentDraft, group: (typeof SIZES)[number]): SizeLine
   }
 }
 
+/** One group of sizes in one line, such as "Ø36 × 52 mm", with `detail` also what belongs to it. A size nobody knows, and a thing the component has none of, say so. */
+export function groupText(spec: ComponentDraft, group: SizeLine['group'] & (typeof SIZES)[number], detail = false): string {
+  if (spec.unknown?.includes(group as ComponentFeature)) return t('components.notKnown');
+  const values = valuesOf(spec, group);
+  // Everything weighs something.
+  if (values.length === 0) return t(group === 'mass' ? 'components.notKnown' : 'components.noHoles');
+  return values.map((one) => (detail && one.detail !== '' ? `${one.value}, ${one.detail}` : one.value)).join('; ');
+}
+
 /**
  * The sizes of `spec`, one line each. What the component does not have is
  * left out, except the mounting holes: a mount needs to know that there are

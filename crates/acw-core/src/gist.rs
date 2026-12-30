@@ -455,7 +455,9 @@ impl<'a> Graph<'a> {
             HoleAt::CrossPart(CrossPartRef::Placed(on)) => &on.item,
             _ => return self.at(&f.at),
         };
-        if item == component::SHAFT || component::is_hole_id(item) {
+        if [component::SHAFT, component::MIDDLE].contains(&item.as_str())
+            || component::is_hole_id(item)
+        {
             return Some(1);
         }
         let spec = self.drilled_for(f)?;

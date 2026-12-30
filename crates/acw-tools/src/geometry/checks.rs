@@ -168,6 +168,12 @@ impl Gate {
         })
     }
 
+    /// The thinnest wall of `part` that prints on what it is made for, where
+    /// that is known (F-504).
+    pub(crate) fn least_wall_mm(state: &ProjectState, part: &str) -> Option<f64> {
+        Self::limits_of(state, part).ok()?.limits.min_wall_mm.ok()
+    }
+
     /// The request of `part` in `state`, or why the part cannot be checked.
     pub(super) fn wanted(&self, state: &ProjectState, part: &str) -> Result<Arc<Build>, ToolError> {
         match Self::request(state, part, &state.params().evaluate()) {

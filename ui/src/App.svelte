@@ -67,6 +67,7 @@
   import { registerExportActions, registerLastRunAction, registerProjectActions } from './lib/project-actions';
   import { registerRecentActions, showsStart } from './lib/recent';
   import { registerMirrorActions } from './lib/mirror-actions';
+  import { registerSwapActions } from './lib/swap-actions';
   import { registerReferenceActions } from './lib/reference-actions';
   import { registerRename } from './lib/rename';
   import { registerShellActions } from './lib/shell-actions';
@@ -149,6 +150,9 @@
 
   // And the mirrored parts, with their originals (F-101).
   $effect.pre(() => registerMirrorActions(actions, coreState, view, menu));
+
+  // And the components that another one can take the place of (F-405).
+  $effect.pre(() => registerSwapActions(actions, coreState, view, menu));
 
   // And the split parts, with their pieces, and those that are too big (F-803).
   $effect.pre(() => registerSplitActions(actions, coreState, view, menu));
@@ -340,10 +344,11 @@
   });
 
   // The tool bar and its form are Design's (spec section 7, "Modes"). That of
-  // a mirrored part is Assemble's too, where both parts stand (F-111), until
-  // a form of the layout takes its place.
+  // a mirrored part is Assemble's too, where both parts stand (F-111), and so
+  // is the one that swaps a component (F-405), until a form of the layout
+  // takes its place.
   $effect.pre(() => {
-    const beside = menu.bar === 'mirrored' && view.mode === 'assemble' && view.layoutForm === null;
+    const beside = (menu.bar === 'mirrored' || menu.bar === 'swap') && view.mode === 'assemble' && view.layoutForm === null;
     if (view.mode !== 'design' && !beside) menu.bar = null;
   });
 
