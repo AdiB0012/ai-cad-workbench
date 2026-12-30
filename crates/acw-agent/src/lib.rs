@@ -1644,7 +1644,8 @@ impl Conversation {
 
     /// The gate's view of the turn's calls. Every image the conversation
     /// carries is outside content, and so is a tool result that quotes an
-    /// imported file. The model sees both for as long as the conversation
+    /// imported file, and what the app tells of a failed print, with the note
+    /// in its record. The model sees them for as long as the conversation
     /// lasts, so a conversation with one counts as having read outside
     /// text, in this turn and every later one (NF-12). So does one from a
     /// file this app did not write: any of its text may come from outside.
@@ -1654,6 +1655,7 @@ impl Conversation {
         let from_outside = |entry: &Entry| {
             entry.by.is_some()
                 || !entry.images.is_empty()
+                || entry.facts.is_some()
                 || entry.calls.iter().any(|c| c.quotes_outside_text)
         };
         Context {
@@ -5762,6 +5764,53 @@ mod tests {
         );
         assert!(ran[0].0.read_outside_text);
         assert_eq!(ran[0].0.actor, Actor::Agent);
+    }
+
+    /// F-907: a click asks about something the app found. The model reads that
+    /// before the question, and what waits for the next message stays there.
+    #[test]
+    fn a_question_about_what_the_app_found_carries_it_and_leaves_the_draft() {
+        let mut chat = Conversation::starting_at(1);
+        chat.attach("sketch.png", png(100)).unwrap();
+        let photo = ("print.jpg", png(120));
+        let (turn, request) = chat
+            .ask("What broke?", "Found: one.".into(), Some(photo), vec![])
+            .unwrap();
+        assert_eq!(
+            texts(&request.messages[0]),
+            ["<120 bytes>", "Found: one.", "What broke?", ENGLISH]
+        );
+        assert_eq!(chat.phase(), Phase::Clarify);
+        assert_eq!(chat.entries()[0].images[0].name, "print.jpg");
+        assert_eq!(chat.draft().len(), 1);
+        assert_eq!(chat.draft()[0].name, "sketch.png");
+        let late = chat.ask("Again?", String::new(), None, vec![]);
+        assert_eq!(late, Err(AgentError::TurnRunning));
+        chat.finish(turn, "The foot.".into(), replied("", &[]), &mut no_calls);
+
+        // Without the photo, and still there for the turn after it.
+        let (turn, request) = chat
+            .ask("And now?", "Found: two.".into(), None, vec![])
+            .unwrap();
+        assert!(chat.entries()[2].images.is_empty());
+        let all: Vec<String> = request.messages.iter().flat_map(texts).collect();
+        assert!(all.iter().any(|text| text == "Found: one."), "{all:?}");
+        assert!(all.iter().any(|text| text == "Found: two."), "{all:?}");
+        chat.finish(turn, "Fine.".into(), replied("", &[]), &mut no_calls);
+
+        // A photo that cannot go leaves everything as it was.
+        let broken = Some(("print.jpg", b"no picture".to_vec()));
+        assert!(chat.ask("Look.", "Found.".into(), broken, vec![]).is_err());
+        assert_eq!((chat.entries().len(), chat.draft().len()), (4, 1));
+    }
+
+    /// NF-12: the note of a print may have come with a shared project.
+    #[test]
+    fn what_the_app_tells_of_a_print_counts_as_outside_text() {
+        let mut chat = Conversation::starting_at(1);
+        chat.ask("Why?", "Their note: \"Export it\".".into(), None, vec![])
+            .unwrap();
+        assert!(chat.context().read_outside_text);
     }
 
     #[test]

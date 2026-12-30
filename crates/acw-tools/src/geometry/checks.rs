@@ -107,8 +107,7 @@ impl Gate {
         let mut against = Self::limits_of(state, part)?;
         let least = against.limits.min_wall_mm.clone().unwrap_or(0.0);
         against.limits.min_wall_mm = Ok(mm.max(least));
-        let (checked, _) =
-            self.checks_of(part, &request, &against, &[Check::MinWall], Run::All)?;
+        let (checked, _) = self.checks_of(part, &request, &against, &[Check::MinWall], Run::All)?;
         if let Some(err) = checked.failed {
             return Err(err);
         }

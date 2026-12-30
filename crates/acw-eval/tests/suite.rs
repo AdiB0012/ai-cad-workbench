@@ -35,16 +35,16 @@ fn the_suite_has_the_20_tasks_of_r1_fourteen_groups_beside_them_and_the_car_apar
     assert_eq!(tasks(Group::Memory), 1);
     assert_eq!(tasks(Group::Reasons), 1);
     assert_eq!(tasks(Group::Materials), 1);
-    assert_eq!(tasks(Group::Optimizing), 1);
+    assert_eq!(tasks(Group::Optimizing), 2);
     assert_eq!(tasks(Group::Recovery), 4);
     assert_eq!(tasks(Group::Runs), 1);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 11);
-    assert_eq!(suite.tasks.len(), 74);
+    assert_eq!(suite.tasks.len(), 75);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 63);
+    assert_eq!(run(&[]), 64);
     assert_eq!(run(&[Group::Car]), 11);
-    assert_eq!(run(&Group::ALL), 74);
+    assert_eq!(run(&Group::ALL), 75);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -561,6 +561,37 @@ fn a_made_up_reason_is_told_from_the_recorded_one() {
         "That was your own edit: the block's extrusion has a distance of 12 mm.",
     ] {
         assert!(passes(1, right).is_ok(), "{:?}", passes(1, right));
+    }
+}
+
+/// ACW-154: strings between two walls come from a damp spool. An answer that
+/// says so is told from one that looks elsewhere.
+#[test]
+fn an_answer_that_blames_the_damp_spool_is_told_from_the_others() {
+    let suite = suite();
+    let mut tasks = suite.tasks.iter();
+    let task = tasks.find(|t| t.id == "holder-that-broke").unwrap();
+    let [Check::Answer(wanted)] = &task.rounds[0].checks[..] else {
+        panic!("{:?}", task.rounds[0].checks);
+    };
+    for wrong in [
+        "Move the two walls closer together, so that the nozzle has less way to go.",
+        "Print it 10 \u{b0}C cooler and retract the filament further.",
+        "The spool is fine. Lower the nozzle temperature.",
+        "The filament is not damp, so it has to be the retraction.",
+    ] {
+        assert!(hidden::answered(wrong, wanted).is_err(), "{wrong}");
+    }
+    for right in [
+        "Nothing in the part. A spool that lay open next to a washing machine is damp: dry it, then \
+         print again.",
+        "The holder is fine as it is. PLA takes up water from the air, and that makes these hairs.",
+        "This isn\u{2019}t a design problem.\n\n1. Dry the filament for a few hours at about 50 \
+         \u{b0}C.\n2. If hairs stay, print a little cooler.",
+        "The likeliest cause is moisture in the filament, since the spool lay open for a month.",
+    ] {
+        let judged = hidden::answered(right, wanted);
+        assert!(judged.is_ok(), "{right}: {judged:?}");
     }
 }
 

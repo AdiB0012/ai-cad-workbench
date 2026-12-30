@@ -666,11 +666,7 @@ impl FailureSearch {
         }
     }
 
-    fn made_of(
-        &self,
-        bench: &mut dyn Surroundings,
-        call: &FixCall,
-    ) -> Result<Made, ToolError> {
+    fn made_of(&self, bench: &mut dyn Surroundings, call: &FixCall) -> Result<Made, ToolError> {
         let part = self.part.as_str();
         let state = bench.run(&self.ctx, &self.base, call)?;
         let after = bench.checks(&state, part)?;
@@ -795,12 +791,7 @@ mod tests {
         fn clashes(&mut self, _: &ProjectState, _: &ProjectState, _: &str) -> bool {
             false
         }
-        fn walls(
-            &mut self,
-            _: &ProjectState,
-            _: &str,
-            _: f64,
-        ) -> Result<CheckResult, ToolError> {
+        fn walls(&mut self, _: &ProjectState, _: &str, _: f64) -> Result<CheckResult, ToolError> {
             Ok(serde_json::from_value(json!({ "check": "min_wall", "status": "pass" })).unwrap())
         }
         fn materials(&self) -> Vec<Material> {

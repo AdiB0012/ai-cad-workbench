@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use acw_core::prints::Cause;
 use acw_rules::component::edit::Draft;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -196,6 +197,11 @@ pub struct Round {
     /// project says any more what was decided (F-212).
     #[serde(default)]
     pub forgets: bool,
+    /// The user printed a part since, and it went wrong (F-907): they say so
+    /// in the window, the app looks for changes that answer it, and `say` is
+    /// what they ask the assistant about it.
+    #[serde(default)]
+    pub went_wrong: Option<WentWrong>,
     /// What the user selects in the viewport before sending it (F-110).
     #[serde(default)]
     pub select: Option<Selection>,
@@ -255,6 +261,17 @@ pub struct Round {
     /// The hidden checks of the saved project after the round.
     #[serde(default, rename = "check")]
     pub checks: Vec<Check>,
+}
+
+/// A print that went wrong, as the user records it (F-907).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WentWrong {
+    pub part: String,
+    /// What they pick from the pictures.
+    pub cause: Cause,
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// What the user does in a run of several stages (F-215): they start it from
@@ -1109,6 +1126,14 @@ impl Suite {
                 return Err(bad(format!(
                     "round {}: a run builds something, and what the user knows is named in a \
                      word or more",
+                    n + 1
+                )));
+            }
+            // The question about a print goes with what the app found on the
+            // whole part, never with a face picked before it.
+            if round.went_wrong.is_some() && (round.select.is_some() || round.plans_project) {
+                return Err(bad(format!(
+                    "round {}: a question about a print selects nothing and plans no project",
                     n + 1
                 )));
             }

@@ -402,7 +402,13 @@ mod tests {
                     ),
             )
             .unwrap();
-        let views = of_part(&state, "plate", &state.params().evaluate(), &BTreeSet::new()).prints;
+        let views = of_part(
+            &state,
+            "plate",
+            &state.params().evaluate(),
+            &BTreeSet::new(),
+        )
+        .prints;
         assert_eq!(views.iter().map(|v| v.id).collect::<Vec<_>>(), [2, 1]);
         assert_eq!(views[0].version, now[..8]);
         assert!(!views[0].outdated);
@@ -442,7 +448,13 @@ mod tests {
                     .add_print(4, record(&now, PrintResult::Failed, pinned())),
             )
             .unwrap();
-        let views = of_part(&state, "plate", &state.params().evaluate(), &BTreeSet::new()).prints;
+        let views = of_part(
+            &state,
+            "plate",
+            &state.params().evaluate(),
+            &BTreeSet::new(),
+        )
+        .prints;
         let asks: Vec<u64> = views.iter().filter(|v| v.asks).map(|v| v.id).collect();
         assert_eq!(asks, [1]);
         let other: Vec<u64> = views
@@ -462,7 +474,14 @@ mod tests {
         state
             .apply(&ChangeSet::default().add_print(1, record(&old, PrintResult::Ok, pinned())))
             .unwrap();
-        let view = of_part(&state, "plate", &state.params().evaluate(), &BTreeSet::new()).prints[0].clone();
+        let view = of_part(
+            &state,
+            "plate",
+            &state.params().evaluate(),
+            &BTreeSet::new(),
+        )
+        .prints[0]
+            .clone();
         let shows = |id: u64, test_piece: bool, features: &[&str]| PrintView {
             id,
             test_piece: test_piece.then(Vec::new),
@@ -511,7 +530,13 @@ mod tests {
         state
             .apply(&ChangeSet::default().set_parameter("t", "4 deg"))
             .unwrap();
-        let views = of_part(&state, "plate", &state.params().evaluate(), &BTreeSet::new()).prints;
+        let views = of_part(
+            &state,
+            "plate",
+            &state.params().evaluate(),
+            &BTreeSet::new(),
+        )
+        .prints;
         assert!(views[0].outdated);
     }
 }

@@ -7,7 +7,7 @@
 // reach the helpers below, which are not themselves #[test] functions.
 #![allow(clippy::unwrap_used)]
 
-use acw_core::prints::{self, PrintResult};
+use acw_core::prints::{self, Cause, PrintResult};
 use acw_core::rebuild::part_version;
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
@@ -277,6 +277,130 @@ fn a_failed_print_is_kept_but_counts_for_nothing() {
     assert_eq!(envelope.measure["result"], "failed");
     assert_eq!(state(&path).print(1).unwrap().result, PrintResult::Failed);
     assert!(prints::printed(state(&path), "plate", &now).is_none());
+}
+
+/// F-907: what the user sees and the photo go into the record, and the core
+/// names the failed print that the next one answers.
+#[test]
+fn the_next_print_names_the_failed_one_it_answers() {
+    let mut path = made_for_pla();
+    let photo = format!("{}.jpg", "a".repeat(64));
+    let failure = json!({ "cause": "corner_lifted", "photo": photo });
+    let first = record(
+        &mut path,
+        json!({ "part": "plate", "result": "failed", "failure": failure }),
+    );
+    assert!(first.ok, "{first:?}");
+    assert_eq!(first.measure.get("answers"), None);
+    let kept = state(&path).print(1).unwrap().failure.clone().unwrap();
+    assert_eq!((kept.cause, kept.photo), (Cause::CornerLifted, Some(photo)));
+
+    let second = record(&mut path, json!({ "part": "plate", "result": "ok" }));
+    assert_eq!(second.measure["answers"], 1);
+    assert_eq!(state(&path).print(2).unwrap().answers, Some(1));
+    let third = record(&mut path, json!({ "part": "plate", "result": "ok" }));
+    assert_eq!(third.measure.get("answers"), None);
+}
+
+fn report(path: &mut CommandPath, input: Value) -> Envelope {
+    let envelope = hand(path, "report_failure", &input, LATER);
+    if envelope.ok {
+        path.registry()
+            .conforms("report_failure", &envelope)
+            .unwrap();
+    }
+    envelope
+}
+
+/// F-907: a part can break a week after it came out, and what does not fit
+/// did come out.
+#[test]
+fn what_went_wrong_can_be_said_later_and_said_again() {
+    let mut path = made_for_pla();
+    let now = version(&path);
+    let input = json!({ "part": "plate", "result": "ok", "note": "Looks good" });
+    record(&mut path, input);
+    assert!(prints::printed(state(&path), "plate", &now).is_some());
+
+    let photo = format!("{}.jpg", "b".repeat(64));
+    let broke = report(
+        &mut path,
+        json!({ "record": 1, "cause": "broke_along_layer", "photo": photo }),
+    );
+    assert_eq!(
+        Value::Object(broke.measure),
+        json!({ "record": 1, "part": "plate", "cause": "broke_along_layer", "result": "failed" })
+    );
+    let print = state(&path).print(1).unwrap();
+    assert_eq!(print.result, PrintResult::Failed);
+    assert_eq!(print.note.as_deref(), Some("Looks good"));
+    assert_eq!(print.at, LATER, "the print is not another one");
+    assert!(prints::printed(state(&path), "plate", &now).is_none());
+
+    // Said again without a photo, the record keeps none.
+    let input = json!({ "record": 1, "cause": "broke_elsewhere", "note": "At the hole" });
+    assert!(report(&mut path, input).ok);
+    let print = state(&path).print(1).unwrap();
+    let failure = print.failure.clone().unwrap();
+    assert_eq!(
+        (failure.cause, failure.photo),
+        (Cause::BrokeElsewhere, None)
+    );
+    assert_eq!(print.note.as_deref(), Some("At the hole"));
+
+    let fits = report(&mut path, json!({ "record": 1, "cause": "does_not_fit" }));
+    assert_eq!(fits.measure["result"], "ok");
+    let print = state(&path).print(1).unwrap();
+    assert_eq!((print.result, &print.failure), (PrintResult::Ok, &None));
+    assert!(prints::printed(state(&path), "plate", &now).is_some());
+
+    // Each word is one undo step.
+    undo(&mut path);
+    let print = state(&path).print(1).unwrap();
+    assert_eq!(print.failure.as_ref().unwrap().cause, Cause::BrokeElsewhere);
+}
+
+#[test]
+fn what_went_wrong_needs_a_print_that_failed_and_a_photo_of_the_project() {
+    let mut path = made_for_pla();
+    let mut said = |input: Value| {
+        let envelope = hand(&mut path, "record_print", &input, LATER);
+        refused(&envelope)
+    };
+    let sagged = json!({ "cause": "sagged" });
+    let (code, field, _) = said(json!({ "part": "plate", "result": "ok", "failure": sagged }));
+    assert_eq!(
+        (code, field.as_deref()),
+        (ErrorCode::InvalidInput, Some("failure"))
+    );
+    for photo in [
+        "C:/photos/print.jpg",
+        "../print.jpg",
+        "print.jpg",
+        "part.step",
+    ] {
+        let failure = json!({ "cause": "sagged", "photo": photo });
+        let (code, field, _) =
+            said(json!({ "part": "plate", "result": "failed", "failure": failure }));
+        assert_eq!(
+            (code, field.as_deref()),
+            (ErrorCode::InvalidInput, Some("failure.photo"))
+        );
+    }
+
+    record(&mut path, json!({ "part": "plate", "result": "ok" }));
+    let mut said = |input: Value| {
+        let envelope = hand(&mut path, "report_failure", &input, LATER);
+        let (code, field, _) = refused(&envelope);
+        assert_eq!(code, ErrorCode::InvalidInput);
+        field.unwrap()
+    };
+    assert_eq!(said(json!({ "record": 2, "cause": "sagged" })), "record");
+    let photo = format!("{}.jpg", "a".repeat(64));
+    let input = json!({ "record": 1, "cause": "does_not_fit", "photo": photo });
+    assert_eq!(said(input), "photo");
+    let input = json!({ "record": 1, "cause": "sagged", "photo": "print.jpg" });
+    assert_eq!(said(input), "photo");
 }
 
 #[test]

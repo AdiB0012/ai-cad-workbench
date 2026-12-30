@@ -32,7 +32,7 @@ interface Model {
 
 /** A photo as the picker answers it, already in the project's folder. */
 export const MOCK_PHOTO: TakenPhoto = {
-  file: 'references/5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592/print.jpg',
+  file: '5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592.jpg',
   size_px: [1200, 900],
 };
 

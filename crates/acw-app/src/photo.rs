@@ -60,12 +60,7 @@ pub fn take(root: &Path, path: &Path) -> Result<Taken, Failure> {
 /// The picture in `bytes` upright, no longer than [`LONGEST`], as a JPEG that
 /// says nothing of where it is from, with its size.
 fn clean(bytes: &[u8]) -> Result<(Vec<u8>, [u32; 2]), Failure> {
-    let kind = || {
-        Failure::new(
-            "photo_kind",
-            "the file is no JPEG, PNG or WebP photo",
-        )
-    };
+    let kind = || Failure::new("photo_kind", "the file is no JPEG, PNG or WebP photo");
     // By its first bytes, whatever it is called.
     let format = imports::format_of("", bytes).map_err(|_| kind())?;
     if !format.is_image() {
@@ -107,7 +102,11 @@ mod tests {
     /// A photo `wide` by `high`, red on its left half and blue on its right.
     fn picture(wide: u32, high: u32, format: ImageFormat) -> Vec<u8> {
         let photo = RgbImage::from_fn(wide, high, |x, _| {
-            Rgb(if x < wide / 2 { [220, 20, 20] } else { [20, 20, 220] })
+            Rgb(if x < wide / 2 {
+                [220, 20, 20]
+            } else {
+                [20, 20, 220]
+            })
         });
         let mut bytes = Vec::new();
         photo

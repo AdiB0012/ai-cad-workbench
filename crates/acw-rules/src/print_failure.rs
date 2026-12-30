@@ -473,17 +473,17 @@ mod tests {
             ("nozzles = 5.0", "nozzles = 0.0", "above zero"),
             ("\"pa-cf\", \"pa\"", "\"pc\", \"pa\"", "no built-in"),
             ("\"pa-cf\", \"pa\"", "\"pa\", \"pa\"", "twice"),
-            (
-                "advised = [\"petg\"",
-                "advised = [\"tpu\"",
-                "ranks it not",
-            ),
+            ("advised = [\"petg\"", "advised = [\"tpu\"", "ranks it not"),
             (
                 "{ what = \"less_warp\"",
                 "{ what = \"wider_foot\"",
                 "names an answer twice",
             ),
-            ("cite = [\"prusa-bridging\"]", "cite = []", "cites no source"),
+            (
+                "cite = [\"prusa-bridging\"]",
+                "cite = []",
+                "cites no source",
+            ),
         ];
         for (from, to, says) in cases {
             let err = refused(from, to);

@@ -1,0 +1,4 @@
+{"replies": [
+ {"text": "Nothing about the holder: its design is not the cause. A spool that lay open beside a washing machine for a month is damp, and damp filament leaves hairs. Dry it, then print the holder again as it is.", "calls": []},
+ {"text": "The walls are thinner than what carries a load should be. I take the thickness the app worked out.", "calls": [{"tool": "submit_plan", "input": {"summary": "x", "steps": ["a"], "tools": ["edit_feature"], "assertions": [{"id":"high","kind":"size","part":"holder","axis":"Z","min_mm":22.95,"max_mm":23.05}]}}]}
+]}

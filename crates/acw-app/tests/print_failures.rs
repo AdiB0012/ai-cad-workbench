@@ -270,7 +270,9 @@ fn a_failed_print_leads_to_a_changed_part_and_the_next_print_names_it() {
     let record = print["id"].as_u64().unwrap();
 
     // The changes that answer it. None shows by itself.
-    let none = run.invoke("fix_print", json!({ "record": 77 })).unwrap_err();
+    let none = run
+        .invoke("fix_print", json!({ "record": 77 }))
+        .unwrap_err();
     assert_eq!(none["code"], "no_print_failure");
     run.invoke("fix_print", json!({ "record": record }))
         .unwrap();
@@ -287,7 +289,12 @@ fn a_failed_print_leads_to_a_changed_part_and_the_next_print_names_it() {
     assert_eq!(about["note"], "Snapped at the foot");
     assert_eq!(about["changed"], false);
     assert_eq!(about["load"], json!({ "axis": "Z", "named": false }));
-    assert_eq!(about["outside"][0]["sources"][0]["url"].as_str().map(|u| u.starts_with("https://")), Some(true));
+    assert_eq!(
+        about["outside"][0]["sources"][0]["url"]
+            .as_str()
+            .map(|u| u.starts_with("https://")),
+        Some(true)
+    );
     let listed = fixes["fixes"].as_array().unwrap();
     let remedies: Vec<&Value> = listed.iter().map(|fix| &fix["remedy"]).collect();
     assert_eq!(remedies, ["along_layers", "stronger"], "{listed:#?}");
@@ -295,8 +302,11 @@ fn a_failed_print_leads_to_a_changed_part_and_the_next_print_names_it() {
     // The assistant hears what the app found, and sees no photo.
     let ask = |photo: bool| {
         let before = model.requests().len();
-        run.invoke("chat_ask_print", json!({ "text": "Why did it break?", "photo": photo }))
-            .unwrap();
+        run.invoke(
+            "chat_ask_print",
+            json!({ "text": "Why did it break?", "photo": photo }),
+        )
+        .unwrap();
         run.wait_for(|slices| slices["chat"]["turn"] == Value::Null);
         assert_eq!(model.requests().len(), before + 1);
         sent(model.requests().last().unwrap())
@@ -329,7 +339,12 @@ fn a_failed_print_leads_to_a_changed_part_and_the_next_print_names_it() {
     let message = &slices["chat"]["messages"][2];
     assert_eq!(message["text"], "Why did it break?");
     assert_eq!(message["images"][0]["name"], "print.jpg");
-    assert!(message["facts"].as_str().unwrap().starts_with("[From the app"));
+    assert!(
+        message["facts"]
+            .as_str()
+            .unwrap()
+            .starts_with("[From the app")
+    );
 
     // The user takes the other material, which its own click confirms.
     run.invoke("fix_print", json!({ "record": record }))
@@ -340,7 +355,10 @@ fn a_failed_print_leads_to_a_changed_part_and_the_next_print_names_it() {
     run.invoke("fix_accept", json!({ "label": "Print the arm in PETG" }))
         .unwrap();
     assert_eq!(run.undo().as_array().unwrap().len(), steps + 1);
-    assert_eq!(run.part(part)["made_for"]["target"]["material"]["id"], "petg");
+    assert_eq!(
+        run.part(part)["made_for"]["target"]["material"]["id"],
+        "petg"
+    );
     run.wait_for(|_| run.status(part) == "checked" || run.status(part) == "print_ready");
 
     // The next print names the one it answers, also after the project opens
@@ -361,12 +379,24 @@ fn a_failed_print_leads_to_a_changed_part_and_the_next_print_names_it() {
     // It broke later: the record says so, and what does not fit is no
     // failure of the print.
     let second = run.part(part)["prints"][0]["id"].clone();
-    run.edit("report_failure", json!({ "record": second, "cause": "broke_elsewhere" }));
+    run.edit(
+        "report_failure",
+        json!({ "record": second, "cause": "broke_elsewhere" }),
+    );
     let print = run.part(part)["prints"][0].clone();
-    assert_eq!((&print["result"], &print["failure"]["photo"]), (&json!("failed"), &Value::Null));
-    run.edit("report_failure", json!({ "record": second, "cause": "does_not_fit" }));
+    assert_eq!(
+        (&print["result"], &print["failure"]["photo"]),
+        (&json!("failed"), &Value::Null)
+    );
+    run.edit(
+        "report_failure",
+        json!({ "record": second, "cause": "does_not_fit" }),
+    );
     let print = run.part(part)["prints"][0].clone();
-    assert_eq!((&print["result"], &print["failure"]), (&json!("ok"), &Value::Null));
+    assert_eq!(
+        (&print["result"], &print["failure"]),
+        (&json!("ok"), &Value::Null)
+    );
     run.stop();
 }
 

@@ -603,6 +603,30 @@ fn an_image_is_kept_by_name_and_still_counts_as_outside_text() {
     );
 }
 
+/// F-907: what the app told the model with a question is there after a
+/// restart, for the user to read and for the model.
+#[test]
+fn what_the_app_found_stays_with_the_question() {
+    let mut s = Saving::new();
+    let (reply, _) = s
+        .chat
+        .ask(
+            "Why did it break?",
+            "Found: a thin wall.".into(),
+            None,
+            vec![],
+        )
+        .unwrap();
+    s.finish(reply, "The wall.", &[]);
+    let back = s.reopened();
+    assert_eq!(
+        back.entries()[0].facts.as_deref(),
+        Some("Found: a thin wall.")
+    );
+    assert!(back.context().read_outside_text);
+    assert!(said(&next_request(&back)).contains("Found: a thin wall."));
+}
+
 #[test]
 fn no_secret_and_no_hidden_thought_reaches_the_file() {
     // NF-13. The key is made up.

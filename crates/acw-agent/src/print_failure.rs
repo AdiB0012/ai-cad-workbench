@@ -5,7 +5,9 @@
 //! ([`acw_tools::print_failure`]). The model gets that list with the exact
 //! calls, the causes outside the design, the user's note and, when the user
 //! said so, the photo. It weighs them and proposes a plan from the list; it
-//! makes up no change and no number (AD-04).
+//! makes up no change and no number (AD-04). A project that is shared brings
+//! its notes along, so a conversation with such a text counts as one that read
+//! text from outside (NF-12; [`crate::Conversation::context`]).
 //!
 //! The text goes with the user's message ([`crate::Conversation::ask`]), so
 //! no other turn pays for it (F-307).
@@ -16,9 +18,9 @@ use acw_tools::FailureSearch;
 use acw_tools::print_failure::not_the_design;
 use serde_json::json;
 
-/// The most of the user's note that goes to the model, in characters. A
-/// record holds up to 500.
-const NOTE: usize = 500;
+/// The most of the note that goes to the model, in characters: as much as
+/// `record_print` takes. A project from elsewhere may hold more.
+const NOTE: usize = 300;
 
 /// What is known of the print itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
