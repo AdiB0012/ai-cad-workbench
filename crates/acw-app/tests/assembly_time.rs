@@ -40,6 +40,13 @@ const CHANGE: Duration = Duration::from_secs(10);
 /// looked at each part anew, it would take over ten times as long.
 const CLICK: Duration = Duration::from_secs(1);
 
+/// How long the work of `common/machine.py` takes on a computer that the two
+/// limits above are for, in seconds: a quick one of GitHub's Linux machines.
+/// A computer that takes longer for it gets as much more time, and one that is
+/// quicker gets no less. That work asks the kernel alone, so an app that got
+/// slower does not pass for a slow computer.
+const WORK_S: f64 = 3.0;
+
 /// One of the two tests runs at a time.
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -102,11 +109,30 @@ impl Car {
     }
 }
 
-fn make(folder: &Path, parts: usize) {
+/// The worker's Python with `script`, from this crate's folder.
+fn python(script: &str) -> Command {
     let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/make_big_car.py");
-    let made = Command::new(python)
-        .arg(script)
+    let mut command = Command::new(python);
+    command.arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(script));
+    command
+}
+
+/// How long this computer takes now for the work of `common/machine.py`, in
+/// seconds, on as many cores as the app rebuilds with.
+fn work_s() -> f64 {
+    let done = python("tests/common/machine.py")
+        .arg(pool::size().to_string())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&done.stdout);
+    let why = String::from_utf8_lossy(&done.stderr);
+    said.trim()
+        .parse()
+        .unwrap_or_else(|_| panic!("{said}{why}"))
+}
+
+fn make(folder: &Path, parts: usize) {
+    let made = python("../../tools/make_big_car.py")
         .arg(folder)
         .args(["--parts", &parts.to_string()])
         .status();
@@ -132,6 +158,7 @@ fn pin(folder: &Path) {
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_car_of_150_parts_is_rebuilt_within_the_budget() {
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = work_s();
     let (car, opened) = Car::open(150, pool::size());
     let meshes = car.run.slices()["meshes"].clone();
     let meshes = meshes.as_array().unwrap();
@@ -149,17 +176,22 @@ fn a_car_of_150_parts_is_rebuilt_within_the_budget() {
     let began = Instant::now();
     car.run.invoke("selection_clear", json!({})).unwrap();
     let click = began.elapsed();
+    car.close();
+    // Nothing of the app runs beside the work, before and after.
+    let work = [before, work_s()];
+    let slower = ((work[0] + work[1]) / 2.0 / WORK_S).max(1.0);
+    let (change_limit, click_limit) = (CHANGE.mul_f64(slower), CLICK.mul_f64(slower));
     eprintln!(
         "NF-03 with {} workers: the car opened in {:.1} s; the wheelbase changed in {:.1} s \
-         (median of {times:?}; budget {} s); a click took {click:?}",
+         (median of {times:?}; budget {} s); a click took {click:?}; this computer took {work:.2?} s \
+         for a work of {WORK_S} s, so the limits here are {change_limit:.1?} and {click_limit:.1?}",
         pool::size(),
         opened.as_secs_f64(),
         median.as_secs_f64(),
         CHANGE.as_secs(),
     );
-    assert!(median < CHANGE);
-    assert!(click < CLICK);
-    car.close();
+    assert!(median < change_limit);
+    assert!(click < click_limit);
 }
 
 /// NF-09: it does not matter how many workers rebuild a car, nor which.
