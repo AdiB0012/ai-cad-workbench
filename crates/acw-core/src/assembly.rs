@@ -721,7 +721,7 @@ impl Pose {
     /// that part. Two parts that move together stand as before to each
     /// other.
     pub fn seen_from(&self, other: &Self) -> Self {
-        let back: Matrix = std::array::from_fn(|i| std::array::from_fn(|j| other.rotation[j][i]));
+        let back = transposed(&other.rotation);
         let between = std::array::from_fn(|i| self.move_mm[i] - other.move_mm[i]);
         Self {
             rotation: product(&back, &self.rotation).map(|row| row.map(|c| c + 0.0)),
@@ -802,42 +802,57 @@ impl Mount {
     }
 
     /// Whether a part held here stands as it does at `other`, on the same
-    /// element and by the same anchor, but for what that element leaves free:
-    /// on an axis, how far along and how far round. In a space it may stand
-    /// higher, never lower, and the other way round, with its front where its
-    /// back was. If it does, the answer is how far along the axis it stands
-    /// from there, in mm.
+    /// element and by the same anchor, but for what that element leaves free
+    /// ([`Mount::free`]). If it does, the answer is how far along the axis it
+    /// stands from there, in mm.
     pub fn stands_as(&self, other: &Self) -> Option<f64> {
-        let turned = |mount: &Self| {
-            let turns = mount.turn_deg.iter().enumerate();
-            turns.fold(Pose::AS_MODELED.rotation, |all, (axis, degrees)| {
-                product(&about(axis, *degrees), &all)
-            })
-        };
-        let (here, there) = (turned(self), turned(other));
-        let mut moved: [f64; 3] = std::array::from_fn(|i| self.offset_mm[i] - other.offset_mm[i]);
+        let (here, there) = (self.turned(), other.turned());
+        let moved = std::array::from_fn(|i| self.offset_mm[i] - other.offset_mm[i]);
+        let past = other.free(&product(&here, &transposed(&there)), moved)?;
+        (self.flip == other.flip).then_some(past)
+    }
+
+    /// The same for a thing that stands at `pose` and is no part held here,
+    /// such as what another part brings along. Held here by `anchor`, it
+    /// would stand as it does, but for what the element leaves free.
+    pub fn stands_at(&self, anchor: &Frame, pose: &Pose) -> Option<f64> {
+        let there = self.pose(anchor);
+        let moved = std::array::from_fn(|i| pose.move_mm[i] - there.move_mm[i]);
+        let between = product(&pose.rotation, &transposed(&there.rotation));
+        self.free(&between, moved)
+    }
+
+    /// The turns about the project's axes alone.
+    fn turned(&self) -> Matrix {
+        let turns = self.turn_deg.iter().enumerate();
+        turns.fold(Pose::AS_MODELED.rotation, |all, (axis, degrees)| {
+            product(&about(axis, *degrees), &all)
+        })
+    }
+
+    /// Whether the element leaves it free to stand `moved` from here and
+    /// turned by `between`: on an axis, how far along and how far round. In a
+    /// space it may stand higher, never lower, and the other way round, with
+    /// its front where its back was. If so, how far along the axis that is, in
+    /// mm.
+    fn free(&self, between: &Matrix, mut moved: [f64; 3]) -> Option<f64> {
+        let keeps = |way: [f64; 3]| near(times(between, way), way, ALIGNED);
         let mut past = 0.0;
         let alike = match (self.on.kind, self.on.direction) {
             (FrameKind::Axis, Some(way)) => {
                 past = dot(moved, way);
                 moved = std::array::from_fn(|i| moved[i] - past * way[i]);
-                near(times(&here, way), times(&there, way), ALIGNED)
+                keeps(times(&self.turned(), way))
             }
             (FrameKind::Space, _) => {
                 moved[2] = moved[2].min(0.0);
-                // From the one to the other: about Z alone, by nothing or by
-                // half a turn.
-                let back = std::array::from_fn(|i| std::array::from_fn(|j| there[j][i]));
-                let between = product(&here, &back);
-                let [x, z] = [along(BaseAxis::X), along(BaseAxis::Z)];
-                let front = times(&between, x);
-                near(times(&between, z), z, ALIGNED)
-                    && (near(front, x, ALIGNED) || near(front, x.map(|c| -c), ALIGNED))
+                let x = along(BaseAxis::X);
+                let front = times(between, x);
+                keeps(along(BaseAxis::Z)) && (keeps(x) || near(front, x.map(|c| -c), ALIGNED))
             }
-            _ => (0..3).all(|row| near(here[row], there[row], ALIGNED)),
+            _ => [BaseAxis::X, BaseAxis::Y].into_iter().map(along).all(keeps),
         };
-        let alike = alike && self.flip == other.flip && near(moved, [0.0; 3], ALIGNED);
-        alike.then_some(past.abs())
+        (alike && near(moved, [0.0; 3], ALIGNED)).then_some(past.abs())
     }
 }
 
@@ -856,6 +871,11 @@ pub(crate) fn product(a: &Matrix, b: &Matrix) -> Matrix {
     std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
 }
 
+/// A turn the other way round.
+fn transposed(m: &Matrix) -> Matrix {
+    std::array::from_fn(|i| std::array::from_fn(|j| m[j][i]))
+}
+
 /// The sine and the cosine of an angle, exact for quarter turns.
 pub(crate) fn sin_cos(degrees: f64) -> (f64, f64) {
     match degrees.rem_euclid(360.0) {
@@ -870,7 +890,7 @@ pub(crate) fn sin_cos(degrees: f64) -> (f64, f64) {
 /// The turn about the project's X (0), Y (1) or Z (2) by `degrees`. A
 /// quarter turn is exact, so a part turned by right angles keeps its flat
 /// sides level.
-fn about(axis: usize, degrees: f64) -> Matrix {
+pub(crate) fn about(axis: usize, degrees: f64) -> Matrix {
     let (sin, cos) = sin_cos(degrees);
     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
     let mut m = [[0.0; 3]; 3];

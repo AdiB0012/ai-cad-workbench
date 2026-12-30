@@ -12,17 +12,24 @@
 //! where the component lies in that part follows from where both stand
 //! ([`seat_in`]), as for an interface. The holes go along when either moves,
 //! and nobody copies a hole pattern (AD-04).
+//!
+//! **A part to make can bring its component along** ([`brought`]), as a
+//! housing does its differential. It then stands where it lies in the part
+//! that holds it, and has no place of its own.
 
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use crate::assembly::{Pose, unbuilt};
+use crate::assembly::{Pose, about, unbuilt};
 use crate::component;
-use crate::graph::{CrossPartRef, Feature, HoleAt, PartGraph, SCHEMA_VERSION};
+use crate::graph::{self, CrossPartRef, Feature, HoleAt, PartGraph, PlaneRef, SCHEMA_VERSION};
+use crate::mirrored;
 use crate::params::Evaluation;
 use crate::pieces;
+use crate::skeleton::facing;
 use crate::state::ProjectState;
+use crate::units::Dimension;
 
 /// A part that is a component and nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +103,11 @@ pub fn at<'s>(state: &'s ProjectState, place: &str) -> Result<Carried<'s>, Strin
 
 /// The spec of the component at `place`, as `components.lock` pins it.
 pub fn spec_at(state: &ProjectState, place: &str) -> Result<component::Spec, String> {
-    let id = at(state, place)?.component;
+    spec_of(state, at(state, place)?.component)
+}
+
+/// The spec of the component `id`, as `components.lock` pins it.
+pub fn spec_of(state: &ProjectState, id: &str) -> Result<component::Spec, String> {
     let spec = state
         .component(id)
         .ok_or_else(|| format!("components.lock has no component {id:?}"))?;
@@ -151,6 +162,97 @@ pub fn seat_in(
             all.len()
         )),
     }
+}
+
+/// A component that lies in a part to make, where that part stands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Brought<'s> {
+    /// The part it lies in, and the place of it.
+    pub part: &'s str,
+    pub place: &'s str,
+    /// The feature that holds it.
+    pub feature: String,
+    /// The component's id in `components.lock`.
+    pub component: String,
+    /// How far apart its two ends are, as its feature says.
+    pub length: Option<String>,
+    /// Where it stands in the project.
+    pub pose: Pose,
+}
+
+/// The components that the placed parts of `state` bring along, one for each
+/// place such a part has. Only those whose place needs no rebuild: they lie on
+/// a base plane of a part that no face of its own holds. In a part that was
+/// mirrored, what came before that is left out.
+pub fn brought<'s>(state: &'s ProjectState, values: &Evaluation) -> Vec<Brought<'s>> {
+    let mut found = Vec::new();
+    for (place, held) in state.placements() {
+        let part = held.part.as_str();
+        if carried(state, part).is_some() {
+            continue;
+        }
+        let own = pieces::own(state, part);
+        let image = own.iter().rposition(|f| f["type"] == mirrored::IMAGE);
+        let own = &own[image.map_or(0, |at| at + 1)..];
+        let mut lying = own
+            .iter()
+            .filter(|f| f["type"] == "component")
+            .filter_map(|f| match serde_json::from_value(f.clone()) {
+                Ok(Feature::Component(it)) if !it.suppressed => {
+                    let pose = lies(&it, values)?;
+                    Some((it, pose))
+                }
+                _ => None,
+            })
+            .peekable();
+        if lying.peek().is_none() {
+            continue;
+        }
+        let Ok((base, pose)) = unbuilt(state, values, place, "the component") else {
+            continue;
+        };
+        let stands = base.then(&pose);
+        found.extend(lying.map(|(it, lies)| Brought {
+            part,
+            place,
+            feature: it.id,
+            component: it.component,
+            length: it.length,
+            pose: stands.then(&lies),
+        }));
+    }
+    found
+}
+
+/// Where the component of the feature `it` lies in its part, when that is on a
+/// base plane, as the worker puts it there (Appendix B, 4.2).
+fn lies(it: &graph::Component, values: &Evaluation) -> Option<Pose> {
+    let PlaneRef::Base(on) = &it.on else {
+        return None;
+    };
+    let number = |source: &Option<String>, dimension| match source {
+        Some(source) => values.resolve(source, dimension).ok(),
+        None => Some(0.0),
+    };
+    let off = number(&on.offset, Dimension::LENGTH)?;
+    let plane = Pose::on_plane(on.plane, facing(on.plane).map(|c| c * off));
+    let [x, y] = match &it.at {
+        Some([x, y]) => [
+            values.resolve(x, Dimension::LENGTH).ok()?,
+            values.resolve(y, Dimension::LENGTH).ok()?,
+        ],
+        None => [0.0; 2],
+    };
+    let turned = Pose {
+        rotation: about(2, number(&it.turn, Dimension::ANGLE)?),
+        move_mm: [x, y, number(&it.offset, Dimension::LENGTH)?],
+    };
+    // Turned over, its first axis stays.
+    let over = Pose {
+        rotation: about(0, if it.reverse { 180.0 } else { 0.0 }),
+        move_mm: [0.0; 3],
+    };
+    Some(plane.then(&turned).then(&over))
 }
 
 /// The places of the components that the features of `graph` have holes for,

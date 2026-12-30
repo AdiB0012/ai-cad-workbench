@@ -228,7 +228,8 @@ fn laid(
             out
         })?;
     }
-    Ok(state)
+    // A layout's sizes follow what comes into its slots, as in the build.
+    crate::slots::sized(model, state, &Context::user())
 }
 
 /// How far apart the plan has a component's two ends, as the graph stores it.
@@ -355,7 +356,13 @@ fn as_planned(
     state: &ProjectState,
 ) -> Result<(), String> {
     let (part, id) = (one.part.as_str(), one.component.as_str());
+    let values = state.params().evaluate();
     let Ok(there) = carried::at(state, part) else {
+        // The part that was made for it may bring it along to its slot.
+        let brought = state.layout().brings(part, state, &values);
+        if brought.is_some_and(|(it, _)| it.component == id) {
+            return Ok(());
+        }
         return Err(format!(
             "{id} does not stand at a place {part} yet: put it there with place_part"
         ));
@@ -374,7 +381,6 @@ fn as_planned(
             space.as_str()
         ));
     }
-    let values = state.params().evaluate();
     // A plan that gives no length was tried with the one the component had
     // before the build, or the longest. Without a build nobody knows that.
     let length = length(one);

@@ -93,12 +93,12 @@ why = { en = "Room on each side of what is bought: the loose fit of the printer 
 [[parameters]]
 id = "motor_d"
 value = "{motor.diameter}"
-why = { en = "The motor's diameter: {motor.name}, the proposal", de = "Der Durchmesser des Motors: {motor.name}, der Vorschlag" }
+why = { en = "The motor's diameter: {motor.name}", de = "Der Durchmesser des Motors: {motor.name}" }
 
 [[parameters]]
 id = "motor_l"
 value = "{motor.length}"
-why = { en = "How long the motor is without its shaft: {motor.name}, the proposal", de = "Wie lang der Motor ohne Welle ist: {motor.name}, der Vorschlag" }
+why = { en = "How long the motor is without its shaft: {motor.name}", de = "Wie lang der Motor ohne Welle ist: {motor.name}" }
 
 [[parameters]]
 id = "drive_module"
@@ -149,47 +149,47 @@ why = { en = "How high the battery may be: the largest 2S pack that EFRA admits"
 [[parameters]]
 id = "servo_l"
 value = "{servo.length}"
-why = { en = "How long the steering servo is: {servo.name}, the proposal", de = "Wie lang das Lenkservo ist: {servo.name}, der Vorschlag" }
+why = { en = "How long the steering servo is: {servo.name}", de = "Wie lang das Lenkservo ist: {servo.name}" }
 
 [[parameters]]
 id = "servo_w"
 value = "{servo.width}"
-why = { en = "How wide the steering servo is: {servo.name}, the proposal", de = "Wie breit das Lenkservo ist: {servo.name}, der Vorschlag" }
+why = { en = "How wide the steering servo is: {servo.name}", de = "Wie breit das Lenkservo ist: {servo.name}" }
 
 [[parameters]]
 id = "servo_h"
 value = "{servo.height}"
-why = { en = "How high the steering servo is: {servo.name}, the proposal", de = "Wie hoch das Lenkservo ist: {servo.name}, der Vorschlag" }
+why = { en = "How high the steering servo is: {servo.name}", de = "Wie hoch das Lenkservo ist: {servo.name}" }
 
 [[parameters]]
 id = "esc_l"
 value = "{esc.length}"
-why = { en = "How long the speed controller is: {esc.name}, the proposal", de = "Wie lang der Regler ist: {esc.name}, der Vorschlag" }
+why = { en = "How long the speed controller is: {esc.name}", de = "Wie lang der Regler ist: {esc.name}" }
 
 [[parameters]]
 id = "esc_w"
 value = "{esc.width}"
-why = { en = "How wide the speed controller is: {esc.name}, the proposal", de = "Wie breit der Regler ist: {esc.name}, der Vorschlag" }
+why = { en = "How wide the speed controller is: {esc.name}", de = "Wie breit der Regler ist: {esc.name}" }
 
 [[parameters]]
 id = "esc_h"
 value = "{esc.height}"
-why = { en = "How high the speed controller is: {esc.name}, the proposal", de = "Wie hoch der Regler ist: {esc.name}, der Vorschlag" }
+why = { en = "How high the speed controller is: {esc.name}", de = "Wie hoch der Regler ist: {esc.name}" }
 
 [[parameters]]
 id = "receiver_l"
 value = "{receiver.length}"
-why = { en = "How long the receiver is: {receiver.name}, the proposal", de = "Wie lang der Empfänger ist: {receiver.name}, der Vorschlag" }
+why = { en = "How long the receiver is: {receiver.name}", de = "Wie lang der Empfänger ist: {receiver.name}" }
 
 [[parameters]]
 id = "receiver_w"
 value = "{receiver.width}"
-why = { en = "How wide the receiver is: {receiver.name}, the proposal", de = "Wie breit der Empfänger ist: {receiver.name}, der Vorschlag" }
+why = { en = "How wide the receiver is: {receiver.name}", de = "Wie breit der Empfänger ist: {receiver.name}" }
 
 [[parameters]]
 id = "receiver_h"
 value = "{receiver.height}"
-why = { en = "How high the receiver is: {receiver.name}, the proposal", de = "Wie hoch der Empfänger ist: {receiver.name}, der Vorschlag" }
+why = { en = "How high the receiver is: {receiver.name}", de = "Wie hoch der Empfänger ist: {receiver.name}" }
 
 # --- Skeleton ---------------------------------------------------------------
 

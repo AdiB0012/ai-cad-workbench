@@ -23,7 +23,7 @@ const SLACK_MM = 1e-6;
 /** The layout a project started from, as layout.json keeps it. */
 export interface MockStart {
   name: string;
-  slots: Omit<SlotView, 'component'>[];
+  slots: Omit<SlotView, 'component' | 'brought_by'>[];
   rules: { id: string; text: string; checks: Check[]; left?: string }[];
   sources: Published[];
 }
@@ -130,14 +130,20 @@ const missing = (rule: MockStart['rules'][number], start: MockStart, within: Wit
 /** The layout slice (F-413). */
 export function mockLayoutView(start: MockStart | null, within: Within): LayoutView | null {
   if (!start) return null;
-  const holds = ({ input }: Pick<SlotView, 'input'>) => {
+  const placed = Object.keys(within.layout?.places ?? {});
+  const parts = within.parts.filter((part) => placed.includes(part.id));
+  const component = (feature: PartView['features'][number] | undefined) => (feature?.inputs.component as string | undefined) ?? null;
+  const holds = ({ input }: Pick<SlotView, 'input'>): Pick<SlotView, 'component' | 'brought_by'> => {
     const id = String(input.part);
-    const part = within.layout?.places[id] && within.parts.find((p) => p.id === id);
-    return part ? ((part.features.find((f) => f.kind === 'component')?.inputs.component as string | undefined) ?? null) : null;
+    const alone = component(parts.find((part) => part.id === id)?.features.find((f) => f.kind === 'component'));
+    // Where a component lies in a part is the core's to tell: here one that is called as the slot is in it.
+    const brings = (part: PartView) => part.features.find((f) => f.kind === 'component' && f.id === id);
+    const part = alone === null ? parts.find((p) => p.id !== id && brings(p)) : undefined;
+    return part ? { component: component(brings(part)), brought_by: part.id } : { component: alone, brought_by: null };
   };
   return {
     name: start.name,
-    slots: start.slots.map((slot) => ({ ...slot, component: holds(slot) })),
+    slots: start.slots.map((slot) => ({ ...slot, ...holds(slot) })),
     rules: start.rules.map((rule) => ({ id: rule.id, text: rule.text, miss: missing(rule, start, within), left: rule.left ?? null })),
     sources: start.sources,
   };
