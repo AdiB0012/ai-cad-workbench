@@ -378,6 +378,7 @@
   }
   .num {
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   table {
     width: 100%;
