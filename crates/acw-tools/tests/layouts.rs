@@ -35,12 +35,19 @@ const WIDER_WHEEL: &str = "arrma-dboots-hoons-53-107";
 const SHORTER_SHOCK: &str = "rc4wd-bilstein-sz-100";
 const DIFFERENTIAL: &str = "hsp-02024-differential";
 
-/// No part has a feature here, so nothing is rebuilt.
+/// The parts here hold bought components alone, so no shape is built.
 struct NoWorker;
 
 impl Geometry for NoWorker {
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
-        Ok(json!({ "part": request["part"], "bodies": {}, "features": [], "references": [] }))
+        let ids = request["features"].as_array().into_iter().flatten();
+        let ids = ids.filter_map(|one| one["id"].as_str());
+        let bought = |id: &str| (id.to_string(), json!({ "volume_mm3": 9.0 }));
+        let held: serde_json::Map<String, Value> = ids.map(bought).collect();
+        Ok(
+            json!({ "part": request["part"], "bodies": {}, "standard_parts": held,
+                   "features": [], "references": [] }),
+        )
     }
 
     fn query(&mut self, _: &Value) -> Result<Value, ToolError> {
@@ -944,7 +951,7 @@ fn the_car_with_suspension_follows_what_the_user_has_measured() {
     let mut bench = Bench::started_from(SUSPENSION_CAR);
     bench.filled(&WHEELS);
     let mut bench = Bench::measured(bench.state().clone());
-    let now = json!({ "part": "wheel_rear_left", "feature": "wheel_rear_left",
+    let now = json!({ "part": "wheel_rear_left", "id": "wheel_rear_left",
                       "set": { "component": WHEEL } });
     let took = bench.done("set_feature", now);
     assert_eq!(slot_notes(&took), [("SLOT_SIZES", "wheel_front_left")]);
