@@ -205,7 +205,7 @@
         </ToolField>
       {/each}
     </div>
-    <div class="group"><OriginFields id="import" origin={values} onchange={set} /></div>
+    <div class="group"><OriginFields id="import" file={picked.file} origin={values} onchange={set} /></div>
   </div>
   <ToolAnswer {draft} bind:height={foot} />
 </ToolPanel>

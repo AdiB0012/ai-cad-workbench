@@ -4108,7 +4108,7 @@
   "failure.import_binary": "This is a binary DXF file. Save the drawing as a DXF in text form (ASCII) and choose that one.",
   "failure.import_size": "The model is too small or too large for the app.",
   "failure.export_sizes": "The file sizes are not known: the part has no body yet, does not rebuild or is too large.",
-  "failure.import_slow": "Reading the file took too long. Export it with fewer faces.",
+  "failure.import_slow": "Reading the file took too long. Export a model with fewer faces, and a drawing with fewer lines.",
   "failure.too_many_images": "A message takes 4 images at most.",
   "failure.no_image": "That image is no longer attached.",
   "failure.no_chat": "That conversation is no longer in the project.",

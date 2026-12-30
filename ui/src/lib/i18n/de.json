@@ -4108,7 +4108,7 @@
   "failure.import_binary": "Das ist eine binäre DXF-Datei. Speichern Sie die Zeichnung als DXF in Textform (ASCII), und wählen Sie diese.",
   "failure.import_size": "Das Modell ist zu klein oder zu groß für die App.",
   "failure.export_sizes": "Die Dateigrößen sind nicht bekannt: Das Bauteil hat noch keinen Körper, lässt sich nicht aufbauen oder ist zu groß.",
-  "failure.import_slow": "Das Lesen der Datei hat zu lange gedauert. Exportieren Sie sie mit weniger Flächen.",
+  "failure.import_slow": "Das Lesen der Datei hat zu lange gedauert. Exportieren Sie ein Modell mit weniger Flächen und eine Zeichnung mit weniger Linien.",
   "failure.too_many_images": "Eine Nachricht nimmt höchstens 4 Bilder.",
   "failure.no_image": "Dieses Bild ist nicht mehr angehängt.",
   "failure.no_chat": "Dieses Gespräch ist nicht mehr im Projekt.",

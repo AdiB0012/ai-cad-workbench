@@ -4,6 +4,7 @@ styles and sizes, what is left out, and what is refused."""
 from __future__ import annotations
 
 import math
+import time
 from typing import Any
 
 import pytest
@@ -244,11 +245,63 @@ def test_the_short_names_of_adobe_illustrator_are_read() -> None:
     '<g id="a"><use href="#a"/></g>',
     "<g>" * 500 + "</g>" * 500,
     f'<path d="{"M0 0L1 1" * (drawing.MAX_READ + 1)}"/>',
-])
+], ids=["copies of copies", "a copy of itself", "groups in groups", "a long path"])
 def test_a_small_file_cannot_grow_without_end(body: str) -> None:
     with pytest.raises(drawing.DrawingError) as stop:
         svg.read(file(body))
     assert stop.value.why == "large"
+
+
+@pytest.mark.parametrize("body", [
+    # Copies that draw nothing, and so many that nobody waits for them.
+    f'<path id="p" d="{"M0 0 " * 20_000}"/>' + '<use href="#p"/>' * 50_000,
+    f'<path id="p" transform="{"scale(1)" * 20_000}"/>' + '<use href="#p"/>' * 50_000,
+    # Rules that each shape has to be held against.
+    "<style>" + "".join(f".a.b{n}{{fill:red}}" for n in range(4_000)) + "</style>"
+    + '<path class="a"/>' * 50_000,
+], ids=["moves", "transforms", "rules"])
+def test_what_is_read_again_for_each_copy_has_an_end(body: str) -> None:
+    start = time.perf_counter()
+    with pytest.raises(drawing.DrawingError) as stop:
+        svg.read(file(body))
+    assert stop.value.why == "large"
+    assert time.perf_counter() - start < 40
+
+
+@pytest.mark.parametrize("body", [
+    # Each of these once took from half a minute to hours.
+    f'<rect width="{"1" * 500_000}!" height="1"/>',
+    f'<rect width="1{" " * 500_000}!" height="1"/>',
+    f'<g transform="{"a" * 500_000}"/>',
+    f'<g fill-opacity="{"1" * 500_000}">{"<path/>" * 20_000}</g>',
+    f"<style>{'a' * 500_000}</style>",
+    f"<style>{'/*' * 250_000}</style>",
+    f"<style>{'@a ' * 250_000}</style>",
+    f"<style>{'a{' * 250_000}</style>",
+    f'<clipPath id="c"><path d="M0 0{" L1 1 2 0" * 5_000}Z"/></clipPath>' + "".join(
+        f'<path transform="translate({n})" clip-path="url(#c)" d="{SQUARE}"/>'
+        for n in range(2_000)),
+], ids=["digits", "spaces", "a word", "one opacity for many", "no brace", "comments", "other rules",
+        "open braces", "a clip for many"])
+def test_a_long_text_takes_no_longer_than_it_is(body: str) -> None:
+    start = time.perf_counter()
+    svg.read(file(body))
+    assert time.perf_counter() - start < 10
+
+
+def test_a_short_name_for_a_long_text_is_not_used_without_end() -> None:
+    data = (f'<!DOCTYPE svg [<!ENTITY a "{"x" * 200}">]>'
+            f'<svg id="{"&a;" * 100_000}"/>').encode()
+    with pytest.raises(drawing.DrawingError) as stop:
+        svg.read(data)
+    assert stop.value.why == "large"
+
+
+def test_a_style_sheet_is_read_past_its_comments_and_other_rules() -> None:
+    sheet = ("<style>@import 'x.css'; /* .cut { fill: red } */ .cut { fill: none }"
+             "@font-face { fill: red } @media screen { .cut { stroke: red } } /* the end</style>")
+    found = outlines(f'{sheet}<path class="cut" d="{SQUARE}"/>')
+    assert (found["curves"], found["left_out"]) == (4, {"strokes": 1})
 
 
 def test_a_file_reads_nothing_beside_itself(tmp_path: Any) -> None:

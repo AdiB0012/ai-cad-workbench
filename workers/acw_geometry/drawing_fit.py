@@ -180,16 +180,16 @@ def _followed(run: list[Cubic], size: float, most: int) -> list[Simple]:
         if len(made) > most:
             raise TooManyError
         # As far as the direction does not turn too much.
-        most = int(np.searchsorted(turns, turns[at] + TURN, side="right")) - 1
-        most = min(max(most, at + 1), last)
+        furthest = int(np.searchsorted(turns, turns[at] + TURN, side="right")) - 1
+        furthest = min(max(furthest, at + 1), last)
         good = at + 1
         found = _biarc(points, ways, at, good, size) or [
             Line(complex(points[at]), complex(points[good]))]
         # Twice as far while it fits, then half way between what fits and
         # what does not.
-        bad = most + 1
-        while good < most:
-            trying = min(at + reach, most)
+        bad = furthest + 1
+        while good < furthest:
+            trying = min(at + reach, furthest)
             pair = _biarc(points, ways, at, trying, size) if trying > good else None
             if pair is None:
                 bad = max(trying, good + 1)

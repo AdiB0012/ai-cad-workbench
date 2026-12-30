@@ -16,7 +16,7 @@ import pytest
 from acw_geometry import cache, drawing, imported, server
 from acw_geometry.drawing import Raw, outlines
 from acw_geometry.drawing_curves import Arc, Cubic, Curve, Line, cubics, through, whole
-from acw_geometry.drawing_fit import FIT, fitted
+from acw_geometry.drawing_fit import FIT, TooManyError, fitted
 from acw_geometry.drawing_loops import Loop, Strand, around, crossing
 
 
@@ -96,6 +96,15 @@ def test_the_same_curve_gives_the_same_arcs_at_any_size() -> None:
     curve = Cubic(0j, 30 + 40j, 70 - 40j, 100 + 0j)
     large = Cubic(*(1000 * p for p in curve))
     assert len(fitted([curve], 100, closed=False)) == len(fitted([large], 100_000, closed=False))
+
+
+def test_curves_that_need_too_many_arcs_are_refused() -> None:
+    waves = [Cubic(complex(n, 0), complex(n + 0.5, 1), complex(n + 0.5, -1), complex(n + 1, 0))
+             for n in range(200)]
+    # They run on smoothly, so they are one piece of work.
+    assert len(fitted(waves, 100, closed=False)) > 200
+    with pytest.raises(TooManyError):
+        fitted(waves, 100, closed=False, most=10)
 
 
 @pytest.mark.parametrize("turn", [0.1, 2.0, 3.0, 4.0, 6.0, -0.1, -3.0, -5.0])

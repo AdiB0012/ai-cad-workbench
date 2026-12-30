@@ -187,6 +187,9 @@ export function importCalls(values: ImportValues, picked: PickedFile, target: Im
 /** Whether the file does not say what its numbers are. */
 export const hasNoUnit = (file: string): boolean => /\.(stl|obj)$/.test(file);
 
+/** Whether its outlines go into a sketch (F-701). */
+export const isDrawing = (file: string): boolean => /\.(svg|dxf)$/.test(file);
+
 // -------------------------------------------------------------- blueprints
 
 /** The views a drawing shows the model from, as the view menu names them. */

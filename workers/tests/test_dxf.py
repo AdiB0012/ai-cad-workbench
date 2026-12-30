@@ -4,6 +4,7 @@ and units, what is left out, and what is refused."""
 from __future__ import annotations
 
 import math
+import time
 from typing import Any
 
 import pytest
@@ -226,11 +227,17 @@ def test_a_spline_that_does_not_add_up_is_left_out() -> None:
         block(f"B{n + 1}", *[insert(f"B{n}", 0, 0)] * 10) for n in range(8)),
     block("B8", insert("B8", 0, 0)),
     block("B8", insert("B0", 0, 0, 70, 30000, 71, 30000)) + block("B0", circle(0, 0, 1)),
-])
+    # Rows of copies of a block that is empty, and of one that is long and
+    # draws nothing.
+    block("B8", *[insert("B0", 0, 0, 70, 50000)] * 200) + block("B0"),
+    block("B8", insert("B0", 0, 0, 70, 50000)) + block("B0", pairs(0, "SPLINE", *[40, 1] * 50_000)),
+], ids=["blocks in blocks", "a block in itself", "one large row", "rows of nothing", "a long entity"])
 def test_a_small_file_cannot_grow_without_end(blocks: str) -> None:
+    start = time.perf_counter()
     with pytest.raises(drawing.DrawingError) as stop:
         dxf.read(file(insert("B8", 0, 0), blocks=blocks))
     assert stop.value.why == "large"
+    assert time.perf_counter() - start < 40
 
 
 def test_lines_may_end_as_on_any_computer() -> None:

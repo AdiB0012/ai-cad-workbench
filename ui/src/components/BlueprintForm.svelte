@@ -214,7 +214,7 @@
           <span>{readable(laid.id)}</span>
         {/if}
       </ToolField>
-      <OriginFields id="blueprint" origin={values} onchange={set} />
+      <OriginFields id="blueprint" file={image.file} origin={values} onchange={set} />
     </div>
   </div>
   <ToolAnswer {draft} bind:height={foot} />

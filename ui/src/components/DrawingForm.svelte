@@ -242,7 +242,7 @@
           </ToolField>
         {/each}
       </div>
-      <div class="group"><OriginFields id="drawing" origin={values} onchange={set} kept="drawing.keptHint" /></div>
+      <div class="group"><OriginFields id="drawing" file={picked.file} origin={values} onchange={set} /></div>
     </div>
   {:else}
     <p class="none" role="status">{t('drawing.none')}</p>

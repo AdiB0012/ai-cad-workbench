@@ -31,6 +31,9 @@ MAX_BYTES = 16 * 1024 * 1024
 # a sketch: a part with an engraving of 2,000 takes about 10 s to rebuild.
 MAX_READ = 50_000
 MAX_CURVES = 2_000
+# The most bytes that are read again for the copies in a file, beside the file
+# itself. The most curves a drawing may have take less.
+MAX_AGAIN = 8 * 1024 * 1024
 # How deep the groups, copies and blocks of a file may lie in each other.
 MAX_DEPTH = 64
 # An outline smaller than this share of the drawing is a speck.
@@ -63,12 +66,21 @@ class Raw:
     # How long one unit of the file is in mm, when the file says so.
     unit_mm: float | None = None
     curves: int = 0
+    # How long the file is, and how many bytes were read, copies included.
+    bytes: int = 0
+    spent: int = 0
 
     def add(self, strand: Strand) -> None:
         self.curves += len(strand.curves)
         if self.curves > MAX_READ:
             raise too_much()
         self.strands.append(strand)
+
+    def spend(self, size: int) -> None:
+        """Counts `size` more bytes that are read, again for each copy."""
+        self.spent += size
+        if self.spent > self.bytes + MAX_AGAIN:
+            raise DrawingError("its groups, copies and blocks hold too much", "large")
 
 
 def read(data: bytes, file_format: str) -> Raw:

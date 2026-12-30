@@ -53,6 +53,11 @@ class Entity:
     # The points of a polyline that stand after it, as entities of their own.
     vertices: list[Entity] = field(default_factory=list)
 
+    @property
+    def size(self) -> int:
+        """How many bytes it has in the file at least."""
+        return 4 * (1 + len(self.pairs) + sum(1 + len(v.pairs) for v in self.vertices))
+
     def text(self, code: int, other: str = "") -> str:
         return next((value.decode("utf-8", "replace") for at, value in self.pairs if at == code),
                     other)
@@ -181,7 +186,7 @@ def _entities(data: bytes) -> Iterator[Entity]:
 class Reader:
     def __init__(self, data: bytes) -> None:
         self.file = File(data)
-        self.raw = Raw(unit_mm=UNITS_MM.get(self.file.unit))
+        self.raw = Raw(unit_mm=UNITS_MM.get(self.file.unit), bytes=len(data))
         self.seen = 0
 
     def read(self) -> Raw:
@@ -194,9 +199,8 @@ class Reader:
         if depth > MAX_DEPTH:
             raise DrawingError("its blocks lie too deep in each other", "large")
         for entity in entities:
-            self.seen += 1
-            if self.seen > MAX_ENTITIES:
-                raise DrawingError("its blocks hold too much", "large")
+            self._look()
+            self.raw.spend(entity.size)
             on = entity.text(8, "0").upper()
             on = layer if on == "0" else on
             # Paper space (67), and what is not seen (60).
@@ -210,6 +214,13 @@ class Reader:
                 self._insert(entity, matrix, on, depth)
             elif entity.kind not in SILENT:
                 self._curves(entity, matrix)
+
+    def _look(self) -> None:
+        """Counts an entity that is looked at, and a copy of a block, which
+        may be empty."""
+        self.seen += 1
+        if self.seen > MAX_ENTITIES:
+            raise DrawingError("its blocks hold too much", "large")
 
     def _insert(self, entity: Entity, matrix: Matrix, layer: str, depth: int) -> None:
         """The copies of a block."""
@@ -228,6 +239,7 @@ class Reader:
             raise too_much()
         for row in range(rows):
             for column in range(columns):
+                self._look()
                 step = at + way * complex(column * entity.number(44), row * entity.number(45))
                 place = matrix @ side @ Matrix(e=step.real, f=step.imag) @ inner
                 self._draw(block.entities, place, layer, depth + 1)

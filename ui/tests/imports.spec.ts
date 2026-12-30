@@ -221,6 +221,10 @@ test('a badge from an SVG file is engraved into the picked face, as wide as type
   expect(calls[2]!.input).toMatchObject({ profile: 'drawing_1_sketch', distance_mm: 0.6, operation: 'cut', direction: 'reverse' });
   // The file is listed with its part, and the sketch says what it holds.
   await expect(file(page, 'badge.svg')).toContainText('In Motor mount');
+  // The part keeps the outlines, which the list says as the form did.
+  await file(page, 'badge.svg').getByRole('button', { name: /^Change source and license/ }).click();
+  await expect(file(page, 'badge.svg')).toContainText('the part keeps its outlines');
+  await file(page, 'badge.svg').getByRole('button', { name: 'Cancel' }).click();
   await feature(page, 'motor_mount.drawing_1_sketch').click();
   await expect(page.getByText('outlines from a drawing, 20 mm wide')).toBeVisible();
   // One step brings it all, and one takes it back.

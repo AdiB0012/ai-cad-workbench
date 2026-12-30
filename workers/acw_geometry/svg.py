@@ -20,16 +20,20 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from xml.parsers import expat
 
-from acw_geometry.drawing import MAX_DEPTH, MAX_READ, DrawingError, Raw, too_much
-from acw_geometry.drawing_curves import Arc, Cubic, Curve, Line, Matrix, box_round, whole
+from acw_geometry.drawing import MAX_BYTES, MAX_DEPTH, MAX_READ, DrawingError, Raw, too_much
+from acw_geometry.drawing_curves import Arc, Box, Cubic, Curve, Line, Matrix, box_round, whole
 from acw_geometry.drawing_loops import Strand
 
-# The most elements a file may have, and the longest text that a name in it
-# may stand for.
+# The most elements a file may have, copies included, and the longest text that
+# a name in it may stand for.
 MAX_ELEMENTS = 200_000
-MAX_ENTITY = 1_000
+MAX_ENTITY = 200
 # The most rules a file's style sheets may have.
 MAX_RULES = 5_000
+# The longest text of a clip that may be an upright rectangle.
+MAX_CLIP = 1_000
+# What it takes to hold a rule against a shape, in bytes read (`Raw.spend`).
+RULE = 16
 
 # How many of a file's own units (CSS pixels) each unit is.
 UNITS = {"": 1.0, "px": 1.0, "mm": 96 / 25.4, "cm": 96 / 2.54, "q": 96 / 101.6, "in": 96.0,
@@ -40,12 +44,14 @@ MM_PER_PIXEL = 25.4 / 96
 # `em` and `ex` for a text of 16 pixels, as a browser has them.
 UNITS |= {"em": 16.0, "ex": 8.0, "rem": 16.0}
 
-NUMBER = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
-LENGTH = re.compile(rf"\s*({NUMBER.pattern})\s*([a-zA-Z]*|%)\s*")
-CALL = re.compile(r"([a-zA-Z]+)\s*\(([^()]*)\)")
+# None of these goes back over what it has read (`++`, `*+`), nor starts in the
+# middle of a word: a long text that fits nowhere takes no longer than another.
+NUMBER = re.compile(r"[+-]?(?:\d++(?:\.\d*+)?|\.\d++)(?:[eE][+-]?\d++)?")
+LENGTH = re.compile(rf"\s*+({NUMBER.pattern})\s*+([a-zA-Z]*+|%)\s*+")
+CALL = re.compile(r"(?<![a-zA-Z])([a-zA-Z]++)\s*+\(([^()]*+)\)")
 SELECTOR = re.compile(r"([a-zA-Z][\w-]*|\*)?((?:[.#][\w-]+)*)")
 GAP = re.compile(r"[\s,]*")
-REFERENCE = re.compile(r"url\(\s*['\"]?#([^'\")]+)['\"]?\s*\)")
+REFERENCE = re.compile(r"url\(\s*+['\"]?#([^'\")]++)['\"]?\s*+\)")
 
 # What is drawn only where something else uses it, or never.
 HIDDEN = {"defs", "symbol", "clipPath", "mask", "pattern", "marker", "linearGradient",
@@ -67,6 +73,13 @@ class Element:
     attributes: dict[str, str]
     children: list[Element] = field(default_factory=list)
     text: list[str] = field(default_factory=list)
+    # What the style sheets and its own style say of it, once that is known.
+    given: dict[str, str] | None = None
+    # How many bytes there are to read each time it is drawn.
+    size: int = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.size = sum(len(name) + len(value) for name, value in self.attributes.items())
 
 
 @dataclass(frozen=True)
@@ -128,6 +141,8 @@ def _tree(data: bytes) -> tuple[Element, dict[str, Element]]:
         # other name, so a file cannot grow by them.
         if is_parameter or value is None or len(value) > MAX_ENTITY or "&" in value:
             raise DrawingError("it defines names in a way this app does not read")
+        if data.count(b"&") * MAX_ENTITY > MAX_BYTES:
+            raise DrawingError("it uses the names it defines too often", "large")
 
     parser.StartElementHandler = start
     parser.EndElementHandler = end
@@ -161,11 +176,7 @@ class Sheet:
             waiting += reversed(element.children)
 
     def _add(self, text: str) -> None:
-        text = re.sub(r"/\*.*?\*/", " ", text, flags=re.DOTALL)
-        depth_free = re.sub(r"@[^{};]*;", " ", text)
-        for selectors, body in re.findall(r"([^{}]*)\{([^{}]*)\}", depth_free):
-            if "@" in selectors:
-                continue
+        for selectors, body in _rules(text):
             values = _declared(body)
             if not values:
                 continue
@@ -184,19 +195,43 @@ class Sheet:
                 key = min(marks) if marks else tag
                 self.rules.setdefault(key, []).append((weight, self.count, tag, marks, values))
 
-    def of(self, element: Element) -> dict[str, str]:
+    def of(self, element: Element, raw: Raw) -> dict[str, str]:
         """The values the rules give to `element`."""
         if not self.rules:
             return {}
         marks = {"." + name for name in element.attributes.get("class", "").split()}
         if "id" in element.attributes:
             marks.add("#" + element.attributes["id"])
-        fit = [rule for key in (*marks, element.tag, "") for rule in self.rules.get(key, ())
+        near = [self.rules.get(key, []) for key in (*marks, element.tag, "")]
+        raw.spend(RULE * sum(map(len, near)))
+        fit = [rule for rules in near for rule in rules
                if rule[2] in ("", element.tag) and rule[3] <= marks]
         values: dict[str, str] = {}
         for _, _, _, _, found in sorted(fit, key=lambda rule: rule[:2]):
             values |= found
         return values
+
+
+def _rules(text: str) -> Iterator[tuple[str, str]]:
+    """The selectors and the values of each rule in a style sheet. One within
+    another rule, such as `@media`, counts as the others do."""
+    parts = re.split(r"([{}])", _uncommented(text))
+    for n in range(0, len(parts) - 3, 2):
+        # What ends before the selectors is a rule without values, such as
+        # `@import`.
+        selectors = parts[n].rpartition(";")[2]
+        if parts[n + 1] == "{" and parts[n + 3] == "}" and "@" not in selectors:
+            yield selectors, parts[n + 2]
+
+
+def _uncommented(text: str) -> str:
+    kept = []
+    at = 0
+    while (start := text.find("/*", at)) >= 0:
+        kept.append(text[at:start])
+        end = text.find("*/", start + 2)
+        at = end + 2 if end >= 0 else len(text)
+    return " ".join([*kept, text[at:]])
 
 
 def _declared(text: str) -> dict[str, str]:
@@ -229,10 +264,13 @@ class Reader:
     def __init__(self, data: bytes) -> None:
         self.root, self.ids = _tree(data)
         self.sheet = Sheet(self.root)
-        self.raw = Raw()
+        self.raw = Raw(bytes=len(data))
         self.paths = 0
         # How many elements were looked at, copies included.
         self.seen = 0
+        # The box of each clip, by its id and where it lies: None for one that
+        # may cut within its own box.
+        self.clips: dict[tuple[str, Matrix, tuple[float, float]], Box | None] = {}
 
     def read(self) -> Raw:
         width, wide = self._length(self.root, "width", 0.0)
@@ -275,18 +313,24 @@ class Reader:
         seen."""
         values = {name: element.attributes[name].strip().lower() for name in READ
                   if name in element.attributes and name not in ("clip-path", "mask")}
-        values |= self.sheet.of(element)
-        values |= _declared(element.attributes.get("style", ""))
+        values |= self._given(element)
         if values.get("display") == "none" or _zero(values.get("opacity", "1")):
             return None
         own = {name.replace("-", "_"): values[name] for name in INHERITED
                if values.get(name, "inherit") != "inherit"}
         return replace(place, style=replace(place.style, **own)) if own else place
 
+    def _given(self, element: Element) -> dict[str, str]:
+        """What the style sheets and its own style say of `element`."""
+        if element.given is None:
+            element.given = self.sheet.of(element, self.raw) | _declared(
+                element.attributes.get("style", ""))
+        return element.given
+
     def _cut_by(self, element: Element) -> list[str]:
         """The ids of the clips and masks that `element` names."""
         found = []
-        given = self.sheet.of(element) | _declared(element.attributes.get("style", ""))
+        given = self._given(element)
         for name in ("clip-path", "mask"):
             named = REFERENCE.match(given.get(name, element.attributes.get(name, "")).strip())
             if named is not None:
@@ -299,6 +343,7 @@ class Reader:
         if self.seen > MAX_ELEMENTS or place.depth > MAX_DEPTH:
             raise DrawingError("its groups and copies hold too much, or lie too deep in each "
                                "other", "large")
+        self.raw.spend(element.size)
         if not tag or tag in HIDDEN:
             return
         place = replace(place, depth=place.depth + 1)
@@ -446,32 +491,47 @@ class Reader:
         clip = self.ids.get(name)
         if clip is None:
             return False
+        where = name, place.matrix, place.sides
+        if where not in self.clips:
+            self.clips[where] = self._opening(clip, place)
+        box = self.clips[where]
+        if box is None:
+            return True
+        drawn = box_round([curve for strand in self.raw.strands[first:] for curve in strand.curves])
+        slack = 1e-3 * max(box[2] - box[0], box[3] - box[1], 1e-12)
+        return (drawn[0] < box[0] - slack or drawn[1] < box[1] - slack
+                or drawn[2] > box[2] + slack or drawn[3] > box[3] + slack)
+
+    def _opening(self, clip: Element, place: Place) -> Box | None:
+        """The box of a clip that is one upright rectangle, or None for any
+        other, which may cut within its own box."""
         shapes = [child for child in clip.children if child.tag]
         units = clip.attributes.get("clipPathUnits", clip.attributes.get("maskContentUnits", ""))
-        if len(shapes) != 1 or shapes[0].tag not in SHAPES or units == "objectBoundingBox":
-            return True
+        if (len(shapes) != 1 or shapes[0].tag not in SHAPES or units == "objectBoundingBox"
+                or shapes[0].size > MAX_CLIP):
+            return None
+        self.raw.spend(clip.size + shapes[0].size)
         matrix = place.matrix
         for element in (clip, shapes[0]):
             matrix = matrix @ _transform(element.attributes.get("transform", ""))
         lines = [new for curves, _ in self._curves(shapes[0], place) for curve in curves
                  for new in matrix.curve(curve)]
-        box = box_round([curve for curve in lines if curve.start != curve.end])
-        # Anything but an upright rectangle may cut within its own box.
-        slack = 1e-6 * max(box[2] - box[0], box[3] - box[1], 1e-12) if lines else 0.0
-        if not lines or any(not isinstance(curve, Line)
-                            or min(abs((curve.end - curve.start).real),
-                                   abs((curve.end - curve.start).imag)) > slack
-                            for curve in lines):
-            return True
-        drawn = box_round([curve for strand in self.raw.strands[first:] for curve in strand.curves])
-        slack *= 1e3
-        return (drawn[0] < box[0] - slack or drawn[1] < box[1] - slack
-                or drawn[2] > box[2] + slack or drawn[3] > box[3] + slack)
+        lines = [curve for curve in lines if curve.start != curve.end]
+        if not lines:
+            return None
+        box = box_round(lines)
+        slack = 1e-6 * max(box[2] - box[0], box[3] - box[1], 1e-12)
+        upright = all(isinstance(curve, Line)
+                      and min(abs((curve.end - curve.start).real),
+                              abs((curve.end - curve.start).imag)) <= slack
+                      for curve in lines)
+        return box if upright else None
 
 
 def _zero(text: str) -> bool:
-    """Whether a value is zero, as an opacity that hides a shape."""
-    found = LENGTH.fullmatch(text)
+    """Whether a value is zero, as an opacity that hides a shape. A group may
+    hand a long one on to all it holds."""
+    found = LENGTH.fullmatch(text) if len(text) <= MAX_ENTITY else None
     return found is not None and float(found[1]) == 0
 
 
