@@ -65,7 +65,8 @@ pub enum TaskSet {
 /// The slice.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct BenchmarkView {
-    /// What a test of each provider's model takes.
+    /// What a test of each provider's model takes; empty until the app has
+    /// read the tasks.
     pub offers: Vec<Offer>,
     /// The test under way.
     pub running: Option<RunningView>,
@@ -578,8 +579,12 @@ impl Benchmark {
         }
     }
 
-    /// What a test of each provider's model takes, by `facts`.
+    /// What a test of each provider's model takes, by `facts`; nothing until
+    /// the app has read the tasks.
     fn offers(&self, facts: Facts<'_>) -> Vec<Offer> {
+        let Some(installed) = &self.installed else {
+            return Vec::new();
+        };
         [
             ProviderKind::ClaudeCode,
             ProviderKind::Anthropic,
@@ -587,21 +592,19 @@ impl Benchmark {
         ]
         .into_iter()
         .map(|kind| {
-            let sets = match &self.installed {
-                Some(Ok(installed)) => [TaskSet::Short, TaskSet::Whole]
+            let sets = installed.as_ref().map(|installed| {
+                [TaskSet::Short, TaskSet::Whole]
                     .map(|set| self.offer(installed, set, kind, facts))
-                    .into(),
-                _ => Vec::new(),
-            };
-            let missing = match &self.installed {
-                Some(Err(why)) => Some(why.clone()),
-                _ => None,
-            };
+                    .into()
+            });
             Offer {
                 provider: kind.name(),
                 model: facts.models.model(kind).to_owned(),
-                blocked: missing.or_else(|| facts.blocked(kind)),
-                sets,
+                blocked: match installed {
+                    Ok(_) => facts.blocked(kind),
+                    Err(why) => Some(why.clone()),
+                },
+                sets: sets.unwrap_or_default(),
             }
         })
         .collect()

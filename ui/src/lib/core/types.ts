@@ -4200,7 +4200,7 @@ export interface BenchmarkOffer {
   model: string;
   /** Why no test of it can start now. */
   blocked: Failure | null;
-  /** The short set first; empty until the app has read the tasks. */
+  /** The short set first; empty when the tasks cannot be read. */
   sets: SetOffer[];
 }
 
@@ -4255,6 +4255,7 @@ export interface BenchmarkRun {
 
 /** The benchmark slice (F-312). */
 export interface BenchmarkView {
+  /** Empty until the app has read the tasks. */
   offers: BenchmarkOffer[];
   running: BenchmarkRunning | null;
   /** The newest first. */
