@@ -282,7 +282,20 @@ impl Swap<'_> {
                         mm(has)
                     )),
             );
-            (has < most - SAME_MM).then(|| mm(has))
+            // One tied to a parameter stays tied.
+            let tied = was.as_deref().filter(|text| {
+                acw_core::expr::parse(text).is_ok_and(|text| !text.names().is_empty())
+            });
+            match tied {
+                Some(source) => {
+                    let id = self.feature.clone();
+                    let Some(now) = self.resized(self.part, &id, source, (had, has))? else {
+                        return Ok(());
+                    };
+                    now["expr"].as_str().map(str::to_string)
+                }
+                None => (has < most - SAME_MM).then(|| mm(has)),
+            }
         };
         if length == was {
             return Ok(());
@@ -343,7 +356,6 @@ impl Swap<'_> {
                 hanging.extend(carried::drilled_for(&self.after, place));
             }
         }
-        hanging.retain(|hole| !self.owns.contains(hole));
         // The thread each hole is for now: two that were for two patterns of
         // the old one cannot both be for one of the new one.
         let mut taken: Vec<(String, String, String, String)> = Vec::new();
@@ -352,13 +364,22 @@ impl Swap<'_> {
                 continue;
             };
             let item = hole["at"]["item"].as_str().unwrap_or_default().to_string();
+            // The form of a ready-made part sized its holes. What the user put
+            // into them since follows as in any other.
+            let made = self.owns.contains(&(part.clone(), id.clone()));
             if [SHAFT, MIDDLE].contains(&item.as_str()) {
-                self.round_the_shaft(&part, &id, &hole, &item)?;
+                if !made {
+                    self.round_the_shaft(&part, &id, &hole, &item)?;
+                }
                 continue;
             }
-            let Some((was, is)) = self.threads_of(&hole, &item) else {
+            let before = feature(self.before, &part, &id).filter(|_| made);
+            let Some((was, mut is)) = self.threads_of(before.unwrap_or(&hole), &item) else {
                 continue;
             };
+            if made && let Some(now) = thread_of(&hole) {
+                is = now;
+            }
             if hole["kind"] != "plain" && item == HOLES {
                 let other = taken
                     .iter()
@@ -377,6 +398,9 @@ impl Swap<'_> {
                 }
                 taken.push((part.clone(), id.clone(), was.clone(), is.clone()));
             }
+            if !made && was != is {
+                self.drilled_for(&part, &id, &hole, (&was, &is))?;
+            }
             self.at_screws(&part, &id, &hole, &item, (&was, &is))?;
         }
         Ok(())
@@ -394,9 +418,8 @@ impl Swap<'_> {
             };
             return Some((of(&old)?, of(&new)?));
         }
-        let size = hole["size"].as_str().unwrap_or_default();
-        let was = match size.split('x').next().filter(|thread| !thread.is_empty()) {
-            Some(thread) => thread.to_string(),
+        let was = match thread_of(hole) {
+            Some(thread) => thread,
             // A plain hole goes round every one of them.
             None => match threads(&old).as_slice() {
                 [one] => (*one).to_string(),
@@ -424,8 +447,26 @@ impl Swap<'_> {
         Some((was, is.to_string()))
     }
 
-    /// The hole `id` at mounting holes, and what stands in it, go from the
-    /// thread `was` to `is`.
+    /// The hole `id` at mounting holes goes from the thread `was` to `is`.
+    fn drilled_for(
+        &mut self,
+        part: &str,
+        id: &str,
+        hole: &Value,
+        (was, is): (&str, &str),
+    ) -> Result<(), ToolError> {
+        if hole["kind"] == "plain" {
+            let more = thread_mm(is).zip(thread_mm(was)).map(|(is, was)| is - was);
+            return more.map_or(Ok(()), |more| self.widen(part, id, more));
+        }
+        let size = sized(hole["kind"] == "heat_insert", is);
+        let set = Map::from_iter([("size".to_string(), json!(size))]);
+        let now = apply_set(part, hole, &set)?;
+        self.put(part, id, now)
+    }
+
+    /// What stands in the hole `id` at mounting holes goes from the thread
+    /// `was` to `is`.
     fn at_screws(
         &mut self,
         part: &str,
@@ -434,20 +475,6 @@ impl Swap<'_> {
         item: &str,
         (was, is): (&str, &str),
     ) -> Result<(), ToolError> {
-        if was != is {
-            if hole["kind"] == "plain" {
-                let more = thread_mm(is).zip(thread_mm(was)).map(|(is, was)| is - was);
-                if let Some(more) = more {
-                    self.widen(part, id, more)?;
-                }
-            } else {
-                let kind = hole["kind"].as_str().unwrap_or_default();
-                let size = sized(kind == "heat_insert", is);
-                let set = Map::from_iter([("size".to_string(), json!(size))]);
-                let now = apply_set(part, hole, &set)?;
-                self.put(part, id, now)?;
-            }
-        }
         let standing: Vec<Value> = features(&self.after, part)
             .into_iter()
             .flatten()
@@ -455,8 +482,9 @@ impl Swap<'_> {
             .cloned()
             .collect();
         for stands in standing {
-            let size = stands["size"].as_str().unwrap_or_default();
-            if size.split('x').next() != Some(was) {
+            let own = stands["id"].as_str().unwrap_or_default().to_string();
+            let sized_by_form = self.owns.contains(&(part.to_string(), own.clone()));
+            if sized_by_form || thread_of(&stands).as_deref() != Some(was) {
                 continue;
             }
             let mut set = Map::new();
@@ -465,22 +493,23 @@ impl Swap<'_> {
                 set.insert("size".into(), json!(sized(insert, is)));
             }
             if stands["kind"] == "screw"
-                && let Some(long) = self.screw_long(part, &stands, hole, item, is)
+                && let Some((had, long)) = self.screw_long(part, &stands, hole, item, is)
+                && let Some(source) = stands["length"].as_str()
+                && let Some(long) = self.resized(part, &own, source, (had, long))?
             {
-                set.insert("length_mm".into(), json!(long));
+                set.insert("length_mm".into(), long);
             }
             if set.is_empty() {
                 continue;
             }
             let now = apply_set(part, &stands, &set)?;
-            let id = stands["id"].as_str().unwrap_or_default().to_string();
-            self.put(part, &id, now)?;
+            self.put(part, &own, now)?;
         }
         Ok(())
     }
 
-    /// How long the screw `stands` has to be in the thread `is`, where that is
-    /// another length than it has: one it is sold in, as near as can be to the
+    /// How long the screw `stands` is, and has to be in the thread `is`, where
+    /// that is another length: one it is sold in, as near as can be to the
     /// one it has, that does not end on the ground of the new one's thread.
     fn screw_long(
         &self,
@@ -489,7 +518,7 @@ impl Swap<'_> {
         hole: &Value,
         item: &str,
         is: &str,
-    ) -> Option<f64> {
+    ) -> Option<(f64, f64)> {
         let values = self.after.params().evaluate();
         let had = values
             .resolve(stands["length"].as_str()?, Dimension::LENGTH)
@@ -511,11 +540,14 @@ impl Swap<'_> {
         let wall = wall_under(&self.after, part, stands, hole, &values);
         let most = deep.zip(wall).map(|(deep, wall)| deep + wall + SAME_MM);
         let fits = |long: &&f64| most.is_none_or(|most| **long <= most);
+        if thread_of(stands).as_deref() == Some(is) && fits(&&had) {
+            return None;
+        }
         let near = |a: &&f64, b: &&f64| (**a - had).abs().total_cmp(&(**b - had).abs());
         // With none that fits, the shortest: the measurement says how much
         // too long that is.
         let long = *sold.iter().filter(fits).min_by(near).or(sold.first())?;
-        ((long - had).abs() > SAME_MM).then_some(long)
+        ((long - had).abs() > SAME_MM).then_some((had, long))
     }
 
     /// The hole round the shaft of the old one lets that of the new one
@@ -551,10 +583,18 @@ impl Swap<'_> {
         let Some(Ok(wide)) = wide else {
             return Ok(());
         };
-        let (was, is) = (through(&self.old), through(&self.new));
+        // One too narrow for the old one's boss goes round the shaft alone,
+        // such as one in a wall further out.
+        let boss = self.old.boss.as_ref().map(|boss| boss.diameter_mm);
+        let alone = boss.is_some_and(|boss| wide < boss - SAME_MM);
+        let (was, is) = [&self.old, &self.new]
+            .map(|spec| through(spec, alone))
+            .into();
         let least = is.mm.map(|mm| mm + self.play());
         let needs = match (was.mm, is.mm) {
-            (Some(old), Some(new)) if was.sure && is.sure => new + (wide - old),
+            (Some(old), Some(new)) if was.sure && is.sure && wide >= old - SAME_MM => {
+                new + (wide - old)
+            }
             _ => wide.max(least.unwrap_or(wide)),
         };
         if !is.sure {
@@ -579,8 +619,41 @@ impl Swap<'_> {
         loose.map_or(LEAST_PLAY_MM, |loose| LEAST_PLAY_MM.max(2.0 * loose))
     }
 
-    /// Makes the plain hole `id` of `part` wider by `more` mm, or narrower: by
-    /// its parameter where the hole alone has it, else in the hole.
+    /// The length `source` of the feature `id` of `part` goes from `was` to
+    /// `is` (mm) and stays tied to what it goes by. A parameter that nothing
+    /// else uses takes the new number, and there is nothing left to do. Else
+    /// the answer is what the feature's own field holds now.
+    fn resized(
+        &mut self,
+        part: &str,
+        id: &str,
+        source: &str,
+        (was, is): (f64, f64),
+    ) -> Result<Option<Value>, ToolError> {
+        if let Some(own) = self.after.params().source(source) {
+            let users = crate::parameter::users(&self.after, source);
+            let alone = users.features == [format!("{part}/{id}")]
+                && users.parameters.is_empty()
+                && users.elements.is_empty()
+                && users.interfaces.is_empty();
+            // One that follows from others keeps doing so.
+            let is_number = acw_core::expr::parse(own).is_ok_and(|own| own.names().is_empty());
+            if alone && is_number {
+                self.apply(ChangeSet::default().set_parameter(source, &mm(is)))?;
+                return Ok(None);
+            }
+        }
+        let follows = acw_core::expr::parse(source).is_ok_and(|expr| !expr.names().is_empty());
+        let now = if follows {
+            let sign = if is < was { "-" } else { "+" };
+            format!("({source}) {sign} {}", mm((is - was).abs()))
+        } else {
+            mm(is)
+        };
+        Ok(Some(json!({ "expr": now })))
+    }
+
+    /// Makes the plain hole `id` of `part` wider by `more` mm, or narrower.
     fn widen(&mut self, part: &str, id: &str, more: f64) -> Result<(), ToolError> {
         if more.abs() < SAME_MM {
             return Ok(());
@@ -595,25 +668,9 @@ impl Swap<'_> {
         let wide = values
             .resolve(source, Dimension::LENGTH)
             .map_err(|err| ToolError::invalid_value("component", &err))?;
-        let now = mm(wide + more);
-        if let Some(own) = self.after.params().source(source) {
-            let users = crate::parameter::users(&self.after, source);
-            let alone = users.features == [format!("{part}/{id}")]
-                && users.parameters.is_empty()
-                && users.elements.is_empty()
-                && users.interfaces.is_empty();
-            // One that follows from others keeps doing so.
-            let is_number = acw_core::expr::parse(own).is_ok_and(|own| own.names().is_empty());
-            if alone && is_number {
-                return self.apply(ChangeSet::default().set_parameter(source, &now));
-            }
-        }
-        let follows = acw_core::expr::parse(source).is_ok_and(|expr| !expr.names().is_empty());
-        let value = if follows {
-            let sign = if more < 0.0 { "-" } else { "+" };
-            json!({ "expr": format!("({source}) {sign} {}", mm(more.abs())) })
-        } else {
-            json!({ "expr": now })
+        let source = source.to_string();
+        let Some(value) = self.resized(part, id, &source, (wide, wide + more))? else {
+            return Ok(());
         };
         let set = Map::from_iter([("diameter_mm".to_string(), value)]);
         let hole = apply_set(part, &hole, &set)?;
@@ -630,9 +687,11 @@ struct Through {
     missing: &'static str,
 }
 
-fn through(spec: &Spec) -> Through {
+/// `alone`: the shaft goes through and the boss does not.
+fn through(spec: &Spec, alone: bool) -> Through {
     let unknown = |feature: Feature| spec.unknown.contains(&feature);
-    let boss = spec.boss.as_ref().map(|boss| boss.diameter_mm);
+    let boss = spec.boss.as_ref().filter(|_| !alone);
+    let boss = boss.map(|boss| boss.diameter_mm);
     // A shaft out of the far end does not go through the mount.
     let shaft = spec.shaft.as_ref().filter(|s| s.side != ShaftSide::Away);
     let shaft = shaft.map(|shaft| shaft.diameter_mm);
@@ -641,7 +700,7 @@ fn through(spec: &Spec) -> Through {
         .chain(shaft)
         .chain(acw_core::component::shaft_wide(spec))
         .reduce(f64::max);
-    let (no_boss, no_shaft) = (unknown(Feature::Boss), unknown(Feature::Shaft));
+    let (no_boss, no_shaft) = (!alone && unknown(Feature::Boss), unknown(Feature::Shaft));
     Through {
         mm,
         sure: mm.is_some() && !no_boss && (!no_shaft || boss.is_some()),
@@ -656,6 +715,13 @@ fn through(spec: &Spec) -> Through {
 /// The screw's width that a thread is named by.
 fn thread_mm(thread: &str) -> Option<f64> {
     Some(standard::builtin().ok()?.thread(thread).ok()?.1.d_mm)
+}
+
+/// The thread of a hole or a standard part with a size, such as `M3` for an
+/// insert `M3x5.7`.
+fn thread_of(feature: &Value) -> Option<String> {
+    let thread = feature["size"].as_str()?.split('x').next()?;
+    (!thread.is_empty()).then(|| thread.to_string())
 }
 
 /// The size of a hole or a standard part for the thread `thread`: an insert's

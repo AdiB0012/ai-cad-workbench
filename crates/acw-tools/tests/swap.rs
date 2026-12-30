@@ -166,7 +166,8 @@ impl Bench {
         self.does("add_hole", input);
     }
 
-    fn screws(&mut self, part: &str, hole: &str, size: &str, long: u32) {
+    fn screws(&mut self, part: &str, hole: &str, size: &str, long: impl Into<Value>) {
+        let long = long.into();
         self.does(
             "add_standard_part",
             json!({ "part": part, "id": "bolts", "intent": "They hold it", "kind": "screw",
@@ -325,6 +326,70 @@ fn a_bore_others_share_a_number_with_gets_a_size_of_its_own() {
     assert_eq!(bench.feature("mount", "other")["diameter"], "d");
 }
 
+/// A hole too narrow for the old one's boss goes round the shaft alone, such
+/// as one in a wall further out. The boss is nothing to it, whichever of the
+/// two is the wider.
+#[test]
+fn a_hole_round_the_shaft_alone_goes_by_the_shaft() {
+    let spec = |id: &str, boss: f64| motor(id, 42.0, boss, circle("M3", 25.0, 4, 6.0));
+    let thick = |id: &str, boss: f64, shaft: f64| {
+        let with = json!({
+            "boss": { "diameter_mm": boss, "height_mm": 3.0 },
+            "shaft": { "diameter_mm": shaft, "length_mm": 17.0, "side": "mount" },
+            "mount": circle("M3", 25.0, 4, 6.0)
+        });
+        made_up(id, "motor_brushless", round(42.0, 60.0), with)
+    };
+    for (old, new, wide, is) in [
+        (spec("old", 12.0), spec("new", 16.0), 5.4, "5.4 mm"),
+        (spec("old", 16.0), spec("new", 6.0), 5.4, "5.4 mm"),
+        (spec("old", 12.0), thick("new", 16.0, 6.0), 5.4, "6.4 mm"),
+        // As wide as the boss, it lets that through.
+        (spec("old", 12.0), spec("new", 16.0), 12.0, "16 mm"),
+    ] {
+        let mut bench = Bench::plate("old", vec![old, new]);
+        let shaft = json!({ "component": "motor", "item": "shaft" });
+        let plain = json!({ "kind": "plain", "diameter_mm": wide });
+        bench.hole("mount", "bore", shaft, plain);
+        let envelope = bench.swap("mount", "motor", "new");
+        assert!(envelope.ok, "{:?}", envelope.error);
+        assert_eq!(bench.feature("mount", "bore")["diameter"], is, "{wide}");
+        assert!(!codes(&envelope).contains(&"SWAP_MEASURE"));
+    }
+}
+
+/// A screw whose length is a parameter stays tied to it: the parameter takes
+/// the new length where this screw alone goes by it.
+#[test]
+fn a_screw_length_from_a_parameter_keeps_its_tie() {
+    let old = motor("old", 36.0, 12.0, circle("M3", 25.0, 4, 6.0));
+    let new = motor("new", 36.0, 12.0, circle("M3", 25.0, 4, 3.0));
+    let mounted = || {
+        let mut bench = Bench::plate("old", vec![old.clone(), new.clone()]);
+        let long = json!({ "name": "bolt_len", "value": "10 mm" });
+        bench.does("set_parameter", long);
+        let through = json!({ "kind": "clearance", "size": "M3" });
+        bench.hole("mount", "screws", json!({ "component": "motor" }), through);
+        bench.screws("mount", "screws", "M3", json!({ "expr": "bolt_len" }));
+        bench
+    };
+    let mut bench = mounted();
+    let envelope = bench.swap("mount", "motor", "new");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    assert_eq!(followed(&envelope), ["bolt_len: 10 mm to 8 mm"]);
+    assert_eq!(bench.feature("mount", "bolts")["length"], "bolt_len");
+
+    // What others go by too stays, and the screw says how much less it is.
+    let mut bench = mounted();
+    let twice = json!({ "name": "twice", "value": "bolt_len * 2" });
+    bench.does("set_parameter", twice);
+    let envelope = bench.swap("mount", "motor", "new");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    assert_eq!(bench.source("bolt_len"), "10 mm");
+    let bolts = bench.feature("mount", "bolts");
+    assert_eq!(bolts["length"], "(bolt_len) - 2 mm");
+}
+
 /// Nobody knows the boss of either library motor, so the bore is never made
 /// smaller, and it keeps its middle where the new one's shaft is not known.
 #[test]
@@ -425,6 +490,29 @@ fn a_shock_keeps_the_length_of_its_place_as_far_as_it_can() {
     assert_eq!(warning.unwrap().mm, Some(90.0));
 }
 
+/// So does a shock whose length is a parameter.
+#[test]
+fn a_shock_as_long_as_a_parameter_keeps_its_tie() {
+    let short = json!({
+        "span": { "longest_mm": 90.0, "shortest_mm": 70.0 },
+        "eyes": { "hole_mm": 3.0, "width_mm": 6.0, "thread": "M3" },
+        "rod": { "diameter_mm": 3.0 }
+    });
+    let mut bench = Bench::new(vec![made_up("short", "shock", round(14.0, 98.0), short)]);
+    bench.put("shock", SHOCK);
+    let long = json!({ "name": "damper_len", "value": "100 mm" });
+    bench.does("set_parameter", long);
+    let (part, feature) = by_itself(&bench);
+    let set = json!({ "length_mm": { "expr": "damper_len" } });
+    let input = json!({ "part": part, "id": feature, "set": set });
+    bench.does("set_feature", input);
+    let envelope = bench.swap(&part, &feature, "short");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    assert!(codes(&envelope).contains(&"SWAP_LENGTH"));
+    assert_eq!(bench.source("damper_len"), "90 mm");
+    assert_eq!(bench.feature(&part, &feature)["length"], "damper_len");
+}
+
 /// The part and the feature of the one component by itself.
 fn by_itself(bench: &Bench) -> (String, String) {
     let (_, placed) = bench.state().placements().next().unwrap();
@@ -502,6 +590,42 @@ fn a_ready_made_mount_is_made_again_for_the_new_motor() {
     for name in other.state().params().evaluate().values.keys() {
         assert_eq!(bench.source(name), other.source(name), "{name}");
     }
+    bench.undo();
+    assert_eq!(*bench.state(), before);
+}
+
+/// The form made the holes of a ready-made mount, and the user put the screws
+/// in: these follow too, and once more with the next motor.
+#[test]
+fn screws_put_into_a_ready_made_mount_follow_its_holes() {
+    let big = motor("big", 42.0, 16.0, circle("M4", 30.0, 4, 4.0));
+    let mut bench = Bench::new(vec![big]);
+    let mount = json!({ "ready_part": "motor_mount", "part": "holder" });
+    bench.does("add_ready_part", mount);
+    let motor_screws = bench.feature("holder", "motor_screws");
+    let rests = motor_screws["on"]["face"].as_str().unwrap();
+    let head = if rests == "wall.end" {
+        "wall.start"
+    } else {
+        "wall.end"
+    };
+    let bolts = json!({ "part": "holder", "id": "bolts", "intent": "They hold it",
+                        "kind": "screw", "size": "M3", "length_mm": 10, "on": { "face": head },
+                        "at": { "hole": "motor_screws" } });
+    bench.does("add_standard_part", bolts);
+    let before = bench.state().clone();
+    let envelope = bench.swap("holder", "motor", "big");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    let bolts = bench.feature("holder", "bolts");
+    assert_eq!(bolts["size"], "M4");
+    // 4 mm of wall and 4 mm of thread.
+    assert_eq!(bolts["length"], "8 mm");
+    let line = "holder/bolts: length_mm 10 to 8, size M3 to M4";
+    assert!(followed(&envelope).contains(&line), "{envelope:?}");
+    let envelope = bench.swap("holder", "motor", MOTOR);
+    assert!(envelope.ok, "{:?}", envelope.error);
+    assert_eq!(bench.feature("holder", "bolts")["size"], "M3");
+    bench.undo();
     bench.undo();
     assert_eq!(*bench.state(), before);
 }
