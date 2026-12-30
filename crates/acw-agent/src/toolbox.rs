@@ -514,15 +514,14 @@ fn use_tool(list: &[ToolDef]) -> ToolDef {
         .collect();
     ToolDef {
         name: USE_TOOL.into(),
-        description: "Reaches a tool that is not in this list. With `tool` alone it answers what \
-                      that tool does and the input it takes. Call it again with `input` to run \
-                      the tool."
+        description: "Reaches a tool that is not in this list. `tool` alone answers what it does \
+                      and takes; with `input` it runs."
             .into(),
         input_schema: json!({
             "type": "object",
             "properties": {
                 "tool": { "type": "string", "enum": rest },
-                "input": { "type": "object", "description": "The input that tool takes." }
+                "input": { "type": "object", "description": "What it takes." }
             },
             "required": ["tool"]
         }),

@@ -13,14 +13,14 @@ use crate::types::{FeatureMeasure, Id, Intent, Operation};
 
 pub struct AddExtrude;
 
-/// Which way it runs from the sketch.
+/// From the sketch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum Direction {
     Normal,
     Reverse,
-    /// Half the distance each way.
+    /// Half each way.
     Symmetric,
 }
 

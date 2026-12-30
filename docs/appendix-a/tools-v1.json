@@ -785,7 +785,7 @@
       "executor": [
         "core"
       ],
-      "summary": "The model as it is now (F-307).",
+      "summary": "The model as it is now.",
       "requirements": [
         "F-307",
         "F-103",
@@ -6472,7 +6472,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Create or change a named parameter with units, as a value or an expression (F-102). Everything that uses it follows.",
+      "summary": "Create or change a named parameter with units, as a value or an expression. Everything that uses it follows.",
       "requirements": [
         "F-102",
         "F-107",
@@ -6876,7 +6876,7 @@
         "core",
         "worker"
       ],
-      "summary": "Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value.",
+      "summary": "Change inputs of an existing feature, suppress it or move it. Fields the call leaves out keep their value.",
       "requirements": [
         "F-107"
       ],
@@ -7222,7 +7222,7 @@
         "core",
         "worker"
       ],
-      "summary": "Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1).",
+      "summary": "Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id.",
       "requirements": [
         "F-101",
         "F-106",
@@ -9680,7 +9680,7 @@
         "core",
         "worker"
       ],
-      "summary": "Remove a feature. References to its names fail loudly and start guided recovery.",
+      "summary": "Remove a feature. References to its names fail and start guided recovery.",
       "requirements": [
         "F-107"
       ],

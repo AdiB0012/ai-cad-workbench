@@ -3852,7 +3852,7 @@
             "$ref": "#/$defs/id"
           },
           "direction": {
-            "description": "Which way it runs from the sketch.",
+            "description": "From the sketch.",
             "oneOf": [
               {
                 "enum": [
@@ -3863,7 +3863,7 @@
               },
               {
                 "const": "symmetric",
-                "description": "Half the distance each way.",
+                "description": "Half each way.",
                 "type": "string"
               }
             ]
@@ -9981,7 +9981,7 @@
           },
           "intent": {
             "$ref": "#/$defs/intent",
-            "description": "Why it goes (F-207)."
+            "description": "Why it goes."
           },
           "part": {
             "$ref": "#/$defs/id"
@@ -10027,7 +10027,7 @@
         "F-107"
       ],
       "risk": "safe",
-      "summary": "Remove a feature. References to its names fail loudly and start guided recovery.",
+      "summary": "Remove a feature. References to its names fail and start guided recovery.",
       "version": 1
     },
     {
@@ -10120,7 +10120,7 @@
         "properties": {
           "intent": {
             "$ref": "#/$defs/intent",
-            "description": "Why it goes (F-207)."
+            "description": "Why it goes."
           },
           "part": {
             "$ref": "#/$defs/id",
@@ -10311,7 +10311,7 @@
         "F-107"
       ],
       "risk": "safe",
-      "summary": "Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1).",
+      "summary": "Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id.",
       "version": 1
     },
     {
@@ -12059,7 +12059,7 @@
         "F-901"
       ],
       "risk": "safe",
-      "summary": "The model as it is now (F-307).",
+      "summary": "The model as it is now.",
       "version": 1
     },
     {
@@ -15873,7 +15873,7 @@
         "F-107"
       ],
       "risk": "safe",
-      "summary": "Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value.",
+      "summary": "Change inputs of an existing feature, suppress it or move it. Fields the call leaves out keep their value.",
       "version": 1
     },
     {
@@ -16802,7 +16802,7 @@
         "F-119"
       ],
       "risk": "safe",
-      "summary": "Create or change a named parameter with units, as a value or an expression (F-102). Everything that uses it follows.",
+      "summary": "Create or change a named parameter with units, as a value or an expression. Everything that uses it follows.",
       "version": 1
     },
     {

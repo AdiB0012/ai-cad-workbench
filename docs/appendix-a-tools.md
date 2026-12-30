@@ -924,7 +924,7 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `get_model_summary@1` | yes | read | safe | The model as it is now (F-307). | F-307, F-103, F-110, F-117, F-413, F-901 |
+| `get_model_summary@1` | yes | read | safe | The model as it is now. | F-307, F-103, F-110, F-117, F-413, F-901 |
 | `measure@1` | yes | read | safe | Exact measurements of faces, edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or one and a side. | F-109, F-201 |
 | `measure_cut@1` | yes | read | never_ai | Exact measurements on the lines that a cutting plane leaves on faces, as the user clicks them in the section view: a wall between two of them, a hole's depth or width. | F-109 |
 | `find_faces@1` | yes | read | safe | Names of faces (F-106), by feature, role, surface, normal or position. A bought or imported part's only by its feature. | F-106, F-110 |
@@ -945,13 +945,13 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `add_ready_part@1` | yes | propose | safe | One of the app's ready-made parts (F-100), with parameters, to change as any other. | F-100, F-101, F-102, F-404, F-503 |
-| `set_parameter@1` | yes | propose | safe | Create or change a named parameter with units, as a value or an expression (F-102). Everything that uses it follows. | F-102, F-107, F-119 |
+| `set_parameter@1` | yes | propose | safe | Create or change a named parameter with units, as a value or an expression. Everything that uses it follows. | F-102, F-107, F-119 |
 | `make_parameter@1` | yes | propose | safe | Turn a number of a feature into a named parameter. Its numbers in line follow; nothing moves. | F-102, F-107 |
 | `rename_parameter@1` | yes | propose | safe | Rename a parameter everywhere it is used. | F-102, F-107, F-117 |
 | `delete_parameter@1` | yes | propose | safe | Remove a parameter that nothing uses. | F-102, F-107 |
-| `set_feature@1` | yes | propose | safe | Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value. | F-107 |
+| `set_feature@1` | yes | propose | safe | Change inputs of an existing feature, suppress it or move it. Fields the call leaves out keep their value. | F-107 |
 | `add_sketch@1` | yes | propose | safe | A sketch on a base plane or a planar face. Draw a rect, slot, polygon, circle, wing or closed spline as one entity, and other outlines from lines and arcs. | F-101, F-106 |
-| `edit_sketch@1` | yes | propose | safe | Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1). | F-101, F-106, F-107 |
+| `edit_sketch@1` | yes | propose | safe | Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id. | F-101, F-106, F-107 |
 | `add_extrude@1` | yes | propose | safe | Extrude a sketch's closed loops: a new body, or add, cut or intersect. | F-101 |
 | `add_revolve@1` | yes | propose | safe | Revolve a sketch's closed loops about an axis with a sense (Appendix B, 5.2). | F-101 |
 | `add_fillet@1` | yes | propose | safe | Round edges named by the two faces they lie between (Appendix B, 4.3). | F-101, F-106 |
@@ -966,7 +966,7 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 | `add_sweep@1` | yes | propose | safe | Sweep a sketch along a path sketch. | F-101 |
 | `add_boolean@1` | yes | propose | safe | Add, cut or intersect a helper body into a body; the helper body is used up. | F-101 |
 | `add_text@1` | yes | propose | safe | Engraves or raises a label, a number or an arrow on a flat face. All of it must lie on the face. A mirror refuses text: give the other side its own. | F-101, F-902 |
-| `delete_feature@1` | yes | propose | safe | Remove a feature. References to its names fail loudly and start guided recovery. | F-107 |
+| `delete_feature@1` | yes | propose | safe | Remove a feature. References to its names fail and start guided recovery. | F-107 |
 | `set_name@1` | yes | propose | safe | Say what a part or a feature is called. Its id and its shape stay. | D-03, F-107 |
 | `set_alias@1` | yes | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
 | `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis, point or space of the skeleton, or remove it with no kind given (F-117). Parts stand on it with place_part, and move with it. | F-117, F-119, F-407, F-411 |

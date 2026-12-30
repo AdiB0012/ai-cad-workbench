@@ -14,7 +14,7 @@ use crate::types::*;
 pub struct DeleteFeatureInput {
     pub part: Id,
     pub id: Id,
-    /// Why it goes (F-207).
+    /// Why it goes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
 }
@@ -32,7 +32,7 @@ impl Tool for DeleteFeature {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Remove a feature. References to its names fail loudly and start guided recovery.",
+        summary: "Remove a feature. References to its names fail and start guided recovery.",
         requirements: &["F-107"],
         errors: &FEATURE_ERRORS,
     };
