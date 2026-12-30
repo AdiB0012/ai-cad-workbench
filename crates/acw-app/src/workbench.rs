@@ -974,6 +974,13 @@ impl OfModel {
     }
 }
 
+/// How a file of the project leaves the app: to a slicer, or as the job
+/// that the print dialog shows.
+struct Outside {
+    programs: Programs,
+    tray: Tray,
+}
+
 impl Open {
     fn new(
         opened: Opened,
@@ -981,13 +988,13 @@ impl Open {
         geometry: Box<dyn Geometry + Send>,
         catalog: SharedCatalog,
         layouts: SharedLayouts,
-        programs: Programs,
-        tray: Tray,
+        outside: Outside,
         log: impl FnOnce(FileActionLog) -> SessionLog,
     ) -> Self {
         // One action log per session, named after the time it started.
         let root = opened.session.project().root();
         let log = log(FileActionLog::create(root, &at.replace(':', "-")));
+        let Outside { programs, tray } = outside;
         let slicer = ProjectSlicer::new(root, programs.clone());
         let prints = ProjectPrints::new(root, programs, tray);
         Self {
@@ -2769,8 +2776,10 @@ impl Workbench {
                 let geometry = self.meter.time(geometry);
                 let catalog = Arc::clone(&self.catalog);
                 let layouts = self.layouts.shared();
-                let programs = self.programs.clone();
-                let tray = self.tray.clone();
+                let outside = Outside {
+                    programs: self.programs.clone(),
+                    tray: self.tray.clone(),
+                };
                 let problems = self.problems.clone();
                 let prints = opened.transactions.state().prints();
                 let prints = prints.map(|(_, print)| print.clone()).collect();
@@ -2782,7 +2791,7 @@ impl Workbench {
                     *timeline.lock() = Timeline::new(from).in_log(file.path());
                     SessionLog::new(file, timeline, problems)
                 };
-                let open = Open::new(*opened, at, geometry, catalog, layouts, programs, tray, log);
+                let open = Open::new(*opened, at, geometry, catalog, layouts, outside, log);
                 let unread = Unread {
                     project: root,
                     open: open.log.file.path().to_path_buf(),

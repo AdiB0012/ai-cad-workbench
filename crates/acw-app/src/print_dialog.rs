@@ -301,7 +301,7 @@ pub fn follow(
                 id: packed.id.clone(),
                 sliced: SlicedView {
                     cost: printing.cost(&material, done.sliced.grams),
-                    sliced: done.sliced.clone(),
+                    sliced: done.sliced,
                     profile: done.profile.clone(),
                 },
                 warnings: packed.warnings.clone(),
