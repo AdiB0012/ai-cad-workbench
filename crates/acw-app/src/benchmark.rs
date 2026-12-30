@@ -1203,7 +1203,7 @@ mod tests {
             panic!("{paid:?}")
         };
         assert_eq!((short.set, short.tasks), (TaskSet::Short, 5));
-        assert_eq!((whole.set, whole.tasks), (TaskSet::Whole, 69));
+        assert_eq!((whole.set, whole.tasks), (TaskSet::Whole, 70));
         let about = short.about_usd.unwrap();
         // The whole suite cost Claude Sonnet about $7 in the estimate of
         // 2026-12-27; five tasks cost less than a tenth of it.
