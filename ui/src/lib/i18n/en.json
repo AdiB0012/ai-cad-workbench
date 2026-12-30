@@ -2639,6 +2639,7 @@
   "balance.row.unknown": "Known once the parts weigh something and there are two axles",
   "balance.row.waits": "{is} so far. Parts are being rebuilt.",
   "balance.row.incomplete": "{is} so far. Not everything has a weight and a place: {count} missing. Balance in Analyze mode names them.",
+  "balance.row.offSoFar": "{is} so far, and {wanted} % is wanted at the front: {off}. Not everything has a weight and a place: {count} missing. Balance in Analyze mode names them.",
   "balance.row.holds": "{is}, as wanted ({wanted} % at the front)",
   "balance.row.off": "{is}, and {wanted} % is wanted at the front: {off}",
   "balance.row.battery": "Take out {battery}",

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { open } from './app';
+import { heldReply, open } from './app';
 
 // Balance in Analyze mode (F-406, F-608): what the whole car weighs and what
 // is missing from that, what each axle carries, what pushing the battery does
@@ -123,13 +123,14 @@ test('The wanted share is a parameter, and the Checks tab says whether it holds'
   await expect(card(page, 'axles').locator('.wants')).toHaveText(/^[\d.]+ points too much at the front$/);
   await expect(card(page, 'axles').locator('.aim')).toBeAttached();
 
-  // The rear wing has no place, so the check does not call it done.
+  // The rear wing has no place. The check warns without it too, and says so.
   await page.keyboard.press('Control+2');
   const check = page.locator('[data-check="balance"]');
-  await expect(check).toHaveAttribute('data-status', 'none');
+  await expect(check).toHaveAttribute('data-status', 'warn');
+  await expect(check).toContainText('so far, and 50 % is wanted at the front');
   await expect(check).toContainText('Not everything has a weight and a place: 1 missing.');
   await page.evaluate(() => window.__acwMockCore!.balance({ missing: [] }));
-  await expect(check).toHaveAttribute('data-status', 'warn');
+  await expect(check).not.toContainText('so far');
   await expect(check).toContainText('and 50 % is wanted at the front');
   await check.getByRole('button', { name: 'Show…' }).click();
   await expect(results(page)).toBeVisible();
@@ -295,6 +296,22 @@ test('A change of the assistant shows what it does to the car before it is accep
   expect((await shares(page))[0]).toBeGreaterThan(before[0] + 2);
   await expect(slider(page)).toBeDisabled();
   await expect(handle(page)).toHaveCount(0);
+});
+
+test('nobody pushes the battery while the assistant works', async ({ page }) => {
+  await openCar(page);
+  await expect(handle(page)).toBeVisible();
+  await page.evaluate(() => window.__acwMockCore!.connectModel('Mock model'));
+  const answer = await heldReply(page, { pieces: ['It is.'] });
+  await side(page).getByRole('tab', { name: 'Assistant' }).click();
+  await side(page).getByRole('textbox', { name: 'Message to the assistant' }).fill('Is the car well balanced?');
+  await page.keyboard.press('Enter');
+  await side(page).getByRole('tab', { name: 'Results' }).click();
+  await expect(slider(page)).toBeDisabled();
+  await expect(handle(page)).toHaveCount(0);
+  await answer();
+  await expect(slider(page)).toBeEnabled();
+  await expect(handle(page)).toBeVisible();
 });
 
 test('Balance in German', async ({ page }) => {

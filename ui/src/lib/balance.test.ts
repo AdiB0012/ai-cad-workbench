@@ -156,13 +156,18 @@ describe('a battery that comes out by itself (F-406)', () => {
 describe('the rows of the Checks tab (F-406)', () => {
   const row = (balance: BalanceView) => balanceRows(core(balance, [{ way: [0, 0, 1], by: [] }]));
 
-  it('judge the split only where one is wanted and nothing is missing', () => {
+  it('judge the split where one is wanted, and call it good only when nothing is missing', () => {
     expect(row(car()).map(({ key }) => key)).toEqual([`battery ${endKey(BATTERY)}`]);
     expect(row(car({ wanted_pct: 43 }))[0]).toMatchObject({ key: 'balance', status: 'pass', detail: '43.2 : 56.8, as wanted (43 % at the front)' });
     const off = car({ wanted_pct: 45, off_points: -1.76 });
     expect(row(off)[0]).toMatchObject({ status: 'warn', detail: '43.2 : 56.8, and 45 % is wanted at the front: 1.8 points too little at the front' });
     const missing = [{ why: 'nowhere', part: 'wing', item: null, count: 1, mass_g: null }] as BalanceView['missing'];
-    expect(row({ ...off, missing })[0]).toMatchObject({ status: 'none' });
+    // It warns without the wing too, and says that the wing is missing.
+    expect(row({ ...off, missing })[0]).toMatchObject({
+      status: 'warn',
+      detail: '43.2 : 56.8 so far, and 45 % is wanted at the front: 1.8 points too little at the front. Not everything has a weight and a place: 1 missing. Balance in Analyze mode names them.',
+    });
+    expect(row(car({ wanted_pct: 43, missing }))[0]).toMatchObject({ status: 'none' });
     expect(row({ ...off, waits: true })[0]).toMatchObject({ status: 'none', detail: '43.2 : 56.8 so far. Parts are being rebuilt.' });
     expect(row({ ...off, axles: { state: 'none' } })[0]).toMatchObject({ status: 'none', detail: 'Known once the parts weigh something and there are two axles' });
     expect(row(NO_BALANCE)).toEqual([]);

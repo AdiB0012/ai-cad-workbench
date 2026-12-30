@@ -253,8 +253,10 @@ export function balanceRows(core: CoreState): BalanceRow[] {
     const label = t('balance.row.split');
     const words = { is: splitText(balance.axles) ?? '', wanted: tenths(balance.wanted_pct), off: wantedText(balance), count: balance.missing.length };
     if (words.is === '') rows.push({ key: 'balance', status: 'none', label, detail: t('balance.row.unknown', words) });
-    // A split that leaves something heavy out is no split to go by.
-    else if (balance.missing.length > 0 || balance.waits) rows.push({ key: 'balance', status: 'none', label, detail: t(balance.waits ? 'balance.row.waits' : 'balance.row.incomplete', words) });
+    else if (balance.waits) rows.push({ key: 'balance', status: 'none', label, detail: t('balance.row.waits', words) });
+    // What is missing can be one screw that nobody drew, so a split that is
+    // off warns all the same. One that holds without it is not known to hold.
+    else if (balance.missing.length > 0) rows.push({ key: 'balance', status: balance.off_points === null ? 'none' : 'warn', label, detail: t(balance.off_points === null ? 'balance.row.incomplete' : 'balance.row.offSoFar', words) });
     else rows.push({ key: 'balance', status: balance.off_points === null ? 'pass' : 'warn', label, detail: t(balance.off_points === null ? 'balance.row.holds' : 'balance.row.off', words) });
   }
   for (const battery of balance.batteries) {

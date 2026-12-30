@@ -1902,7 +1902,7 @@
   {#if webgl}
     {#if scene}
       <SectionHandle {scene} {cutting} />
-      {#if balancing && view.showsResults && core.waits === null && axles.state === 'two'}
+      {#if balancing && view.showsResults && core.waits === null && noEdit === null && axles.state === 'two'}
         {#each core.balance.batteries.filter(({ moves }) => moves) as battery (battery.place)}
           <BatteryHandle
             {scene}
