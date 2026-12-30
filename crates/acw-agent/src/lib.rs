@@ -913,7 +913,8 @@ impl Called {
 /// measurements say what a call made, and `get_model_summary` reads the
 /// rest. An error does without the tool's name, which has its version: the
 /// model knows what it called, and a small one learns to write
-/// `add_hole@1` from it (F-201).
+/// `add_hole@1` from it (F-201). A check that finds the faces around a logo
+/// names them as one stretch, since a logo has hundreds.
 fn read_by_the_model(envelope: &Value) -> String {
     let Some(fields) = envelope.as_object() else {
         return envelope.to_string();
@@ -932,7 +933,31 @@ fn read_by_the_model(envelope: &Value) -> String {
     if let Some(error) = kept.get_mut("error").and_then(Value::as_object_mut) {
         error.retain(|name, value| name != "tool" && !empty(value));
     }
-    Value::Object(kept).to_string()
+    let mut kept = Value::Object(kept);
+    stretches(&mut kept);
+    kept.to_string()
+}
+
+/// Every list of faces in `value`, with the curves of a drawing as one entry
+/// ([`acw_tools::drawing::runs`]).
+fn stretches(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(stretches),
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                match value {
+                    Value::Array(faces)
+                        if name == "faces" && faces.iter().all(Value::is_string) =>
+                    {
+                        let names = faces.iter().filter_map(Value::as_str).map(str::to_owned);
+                        *value = acw_tools::drawing::runs(names.collect()).into();
+                    }
+                    _ => stretches(value),
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// What a turn that ended waits for from the user.
@@ -5484,6 +5509,21 @@ mod tests {
         assert!((session.cost_usd - 0.03).abs() < 1e-9, "{session:?}");
         // A turn's own count starts afresh; the session's goes on.
         assert_eq!(chat.spent().tokens, 11_000);
+    }
+
+    #[test]
+    fn the_faces_around_a_logo_are_read_as_one_stretch() {
+        let around: Vec<String> = (1..=300)
+            .map(|n| format!("logo.side[outline.c{n}]"))
+            .collect();
+        let read = read_by_the_model(&json!({ "ok": true, "measure": { "results": [
+            { "check": "min_wall", "status": "warn", "faces": around },
+            { "check": "overhang", "status": "warn", "faces": ["lip.start"] }
+        ] } }));
+        let read: Value = serde_json::from_str(&read).unwrap();
+        let results = &read["measure"]["results"];
+        assert_eq!(results[0]["faces"], json!(["logo.side[outline.c1..c300]"]));
+        assert_eq!(results[1]["faces"], json!(["lip.start"]));
     }
 
     /// A host whose turn was stopped from outside after `calls` calls.

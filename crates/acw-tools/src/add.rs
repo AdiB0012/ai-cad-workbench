@@ -25,6 +25,7 @@ use serde_json::{Map, Value, json};
 
 use crate::component;
 use crate::core_executor::author;
+use crate::drawing;
 use crate::edit::{edit_record, plain_name, to_graph};
 use crate::envelope::{FeatureAt, Outcome, Warning};
 use crate::error::ToolError;
@@ -40,6 +41,7 @@ use crate::tools::add_standard_part::AddStandardPartInput;
 use crate::tools::add_text::AddTextInput;
 use crate::tools::create_part::{CreatePartInput, PartMeasure};
 use crate::tools::edit_sketch::EditSketchInput;
+use crate::types::{Entity, Shape};
 
 /// The body a feature works on when it names none (Appendix B, 4.1).
 pub(crate) const MAIN: &str = "main";
@@ -552,6 +554,10 @@ pub fn add_sketch(
     ctx: &Context,
     model: &ProjectState,
 ) -> Result<Outcome, ToolError> {
+    let drawn = |e: &Entity| matches!(e.shape, Shape::Drawing(_));
+    if let Some(at) = input.entities.iter().position(drawn) {
+        return Err(drawing::not_yours(format!("entities[{at}].drawing")));
+    }
     let added = added("sketch", input, ctx, model)?;
     let mut outcome = match resolved_feature(model, &added) {
         Some(feature) => Outcome::measured(&sketch::measure(&feature)),
@@ -625,10 +631,13 @@ pub fn edit_sketch(
             })?;
         entities.remove(at);
     }
-    for entity in input.upsert.iter().flatten() {
-        let written = serde_json::to_value(entity)
+    for (i, entity) in input.upsert.iter().flatten().enumerate() {
+        let mut written = serde_json::to_value(entity)
             .map(|v| to_graph("", &v))
             .map_err(|e| ToolError::denied(format!("the entity could not be written: {e}")))?;
+        drawing::keep(std::slice::from_mut(&mut written), entities, |_| {
+            format!("upsert[{i}]")
+        })?;
         match entities
             .iter_mut()
             .find(|e| id_of(e).as_deref() == Some(entity.id.as_str()))

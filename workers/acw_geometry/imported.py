@@ -1,5 +1,5 @@
-"""STEP and STL files as reference bodies (F-700, F-704; architecture,
-"Imported files").
+"""STEP, STL, 3MF and OBJ files as reference bodies (F-700, F-704;
+architecture, "Imported files").
 
 An imported file stands beside the bodies of a part, as a bought component
 does: it can be seen, picked and measured, and a sketch or a part can stand
@@ -27,6 +27,7 @@ import io
 import math
 import re
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -49,7 +50,7 @@ from OCP.TopAbs import TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
-from acw_geometry import cache, stl
+from acw_geometry import cache, drawing, stl, triangles
 from acw_geometry.bounds import box_of
 from acw_geometry.mesh import Arrays, arrays, write_file
 from acw_geometry.naming import Names, faces_of, subshapes
@@ -57,9 +58,12 @@ from acw_geometry.placing import frames
 
 Floats = NDArray[np.float64]
 
-STEP, STL = "step", "stl"
-FORMATS = (STEP, STL)
-FILE = re.compile(r"[0-9a-f]{64}\.([a-z]{3,4})")
+STEP = "step"
+# The formats that hold triangles and nothing else, by what reads them.
+MESHES: dict[str, Callable[[bytes], Floats]] = {
+    "stl": stl.read, "3mf": triangles.three_mf, "obj": triangles.obj}
+FORMATS = (STEP, *MESHES)
+FILE = re.compile(r"[0-9a-f]{64}\.([a-z0-9]{3,4})")
 
 # The largest file that is read, in bytes, and the most faces a STEP file may
 # have. A motor of a maker has some thousand; 20,000 take about 15 s to read
@@ -82,8 +86,8 @@ KEEP_BYTES = 2 * MAX_BYTES
 class Unreadable(ValueError):
     """The file cannot be used; the text says why, without naming it. `why`
     says it in one word, from which the window makes the user's sentence:
-    `broken`, `empty`, `large` for too many faces, `size`, `locked` for a
-    password, or `missing`."""
+    `broken`, `empty`, `large` for too many faces or curves, `size`, `locked`
+    for a password, `binary` for a DXF file that is no text, or `missing`."""
 
     def __init__(self, text: str, why: str = "broken") -> None:
         super().__init__(text)
@@ -106,7 +110,7 @@ class Loaded:
     # Whether its surfaces close round what they hold, so that a cut through
     # them has an inside.
     closed: bool
-    # The triangles of an STL file, whose faces only say what they fit.
+    # The triangles of a file of them, whose faces only say what they fit.
     meshed: stl.Meshed | None = None
     # The display mesh, once it was drawn.
     drawn: Arrays | None = None
@@ -142,6 +146,18 @@ def opened_step(file: str) -> Loaded:
     return _read(bytes_of(file, (STEP,)), STEP, 1.0)
 
 
+def outlines(file: str, *, frame: bool) -> dict[str, Any]:
+    """The closed outlines of the drawing named `file`, for a sketch
+    (`drawing.outlines`)."""
+    data = bytes_of(file, drawing.FORMATS)
+    if len(data) > drawing.MAX_BYTES:
+        raise Unreadable(f"the drawing is larger than {drawing.MAX_BYTES // 2**20} MB", "large")
+    try:
+        return drawing.outlines(drawing.read(data, file.rsplit(".", 1)[1]), frame=frame)
+    except drawing.DrawingError as err:
+        raise Unreadable(str(err), err.why) from err
+
+
 def bytes_of(file: str, formats: tuple[str, ...]) -> bytes:
     """The bytes of `file`, which its name must match and which has one of
     `formats`. A copy that is not what its name says gives way to the next
@@ -175,7 +191,7 @@ def bytes_of(file: str, formats: tuple[str, ...]) -> bytes:
 def _read(data: bytes, file_format: str, scale: float) -> Loaded:
     if not (math.isfinite(scale) and scale > 0):
         raise Unreadable("a scale is a number above zero")
-    made = _step(data, scale) if file_format == STEP else _stl(data, scale)
+    made = _step(data, scale) if file_format == STEP else _mesh(data, file_format, scale)
     size = float((made.high - made.low).max())
     if not SIZES_MM[0] <= size <= SIZES_MM[1]:
         raise Unreadable(f"it would be {size:.3g} mm large, and the app takes "
@@ -224,13 +240,13 @@ def _round(*point: float) -> Floats:
     return np.round(np.array(point, dtype=np.float64), BOX_DECIMALS) + 0.0
 
 
-def _stl(data: bytes, scale: float) -> Loaded:
-    """The faces of an STL file. A flat one is a piece of its plane, and a
-    round one of its cylinder, so what asks for a plane, an axis or a radius
-    finds it. Where they end is up to the triangles. A free face has no
+def _mesh(data: bytes, file_format: str, scale: float) -> Loaded:
+    """The faces of a file of triangles. A flat one is a piece of its plane,
+    and a round one of its cylinder, so what asks for a plane, an axis or a
+    radius finds it. Where they end is up to the triangles. A free face has no
     surface at all."""
     try:
-        found = stl.meshed(stl.read(data), scale)
+        found = stl.meshed(MESHES[file_format](data), scale)
     except stl.StlError as err:
         raise Unreadable(str(err), err.why) from err
     faces = [_face(fit, found.corners(i)) for i, fit in enumerate(found.fits)]
@@ -287,7 +303,7 @@ def _turned(angles: Floats) -> tuple[float, float]:
 
 
 def _drawn(found: stl.Meshed) -> Arrays:
-    """The display mesh of an STL file: its own triangles, with each face's
+    """The display mesh of a file of triangles: its own, with each face's
     vertices apart. A flat face has one normal, a round one the way out from
     its axis, and a free one the mean of the triangles at each vertex."""
     face_of = np.repeat(np.arange(found.faces), np.diff(found.starts))

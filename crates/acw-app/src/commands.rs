@@ -3629,8 +3629,8 @@ pub async fn slicer_pick<R: Runtime>(
 }
 
 /// The system's file picker for a file to bring into the open project, over
-/// the window: a STEP or STL model, or an image for a blueprint (F-700,
-/// F-704). The core reads the file and looks at it, and the window gets
+/// the window: a model, a drawing with outlines for a sketch, or an image for
+/// a blueprint (F-700, F-701, F-704). The core reads the file and looks at it, and the window gets
 /// what the form shows; it never names a path (F-810). `title` and `filter`
 /// come from the UI, in its language (NF-19). `None` when the user cancels.
 ///

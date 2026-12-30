@@ -1,6 +1,7 @@
 """The worker's message loop: `rebuild_part`, `query`, `check`, `collide`,
 `apart`, `motion`, `export`, `export_plate`, `export_sizes`, `read_import`,
-`measure_component`, `read_datasheet`, `health` and `shutdown` (Worker API).
+`read_drawing`, `measure_component`, `read_datasheet`, `health` and `shutdown`
+(Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
 of standard output for messages and points file descriptor 1, and on Windows
@@ -452,7 +453,7 @@ def sizes(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
 
 
 def look(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
-    """The reply to `read_import`: what a STEP or STL file holds (F-700), or
+    """The reply to `read_import`: what a file with a model holds (F-700), or
     why it cannot be used."""
     if not isinstance(params, dict) or not isinstance(params.get("file"), str):
         return error(id_, INVALID_PARAMS, "read_import takes a file")
@@ -468,6 +469,21 @@ def look(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         from acw_geometry.imported import look as opened  # noqa: PLC0415 - after the kernel
 
         return opened(params, folder)
+
+    return _of_a_file(id_, kernel, read)
+
+
+def outlines(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `read_drawing`: the closed outlines of an SVG or DXF file
+    for a sketch, and what it cannot use of the file (F-701)."""
+    if (not isinstance(params, dict) or not isinstance(params.get("file"), str)
+            or not isinstance(params.get("frame", True), bool)):
+        return error(id_, INVALID_PARAMS, "read_drawing takes a file, and whether it keeps its frame")
+
+    def read() -> dict[str, Any]:
+        from acw_geometry import imported  # noqa: PLC0415 - after the kernel
+
+        return imported.outlines(params["file"], frame=params.get("frame", True))
 
     return _of_a_file(id_, kernel, read)
 
@@ -561,6 +577,7 @@ def answer(id_: Any, method: str, params: Any, kernel: Kernel) -> dict[str, Any]
         "export_plate": export_plate,
         "export_sizes": sizes,
         "read_import": look,
+        "read_drawing": outlines,
         "measure_component": component,
         "read_datasheet": datasheet,
     }

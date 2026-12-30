@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The form for a STEP or STL file the user picked (F-700, F-704, F-709,
+  // The form for a model the user picked (F-700, F-704, F-709,
   // F-103; docs/architecture.md, "Files brought in"): the part it goes into,
   // how large it is and where it stands, and where it comes from. It becomes
   // a reference in the part, to design around: in no volume, no check and no
@@ -14,7 +14,7 @@
   import { Draft } from '../lib/menu/draft.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { targetIn } from '../lib/menu/forms';
-  import { importCalls, isStl, scaleHint, scaleIsShared, startImport, UNIT_NAMES, UPS, type ImportTarget, type ImportValues, type Unit, type Up } from '../lib/menu/imports';
+  import { hasNoUnit, importCalls, scaleHint, scaleIsShared, startImport, UNIT_NAMES, UPS, type ImportTarget, type ImportValues, type Unit, type Up } from '../lib/menu/imports';
   import { BASE_PLANES, newPart } from '../lib/menu/shapes';
   import { sizeText } from '../lib/references';
   import { selectionLabel } from '../lib/selection-label';
@@ -148,7 +148,7 @@
         <option value="">{t('import.newPart')}</option>
       </select>
     </ToolField>
-    {#if isStl(picked.file)}
+    {#if hasNoUnit(picked.file)}
       <ToolField name={t('import.unit')} control="import-unit" hint={t('import.unitHint')}>
         <select id="import-unit" value={values.unit} onchange={(event) => set({ unit: event.currentTarget.value as Unit })}>
           {#each UNIT_NAMES as unit (unit)}<option value={unit}>{t(`import.unit.${unit}`)}</option>{/each}
@@ -205,7 +205,7 @@
         </ToolField>
       {/each}
     </div>
-    <div class="group"><OriginFields id="import" origin={values} onchange={set} /></div>
+    <div class="group"><OriginFields id="import" file={picked.file} origin={values} onchange={set} /></div>
   </div>
   <ToolAnswer {draft} bind:height={foot} />
 </ToolPanel>

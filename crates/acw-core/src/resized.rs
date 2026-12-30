@@ -456,6 +456,11 @@ impl<'a> SizedPart<'a> {
                     "trailing",
                 ),
             ]),
+            Entity::Drawing(e) => {
+                let width = self.length(&e.drawing.width);
+                let width = width.map(|mm| ("width_mm", mm, None));
+                width.into_iter().collect()
+            }
             Entity::Outline(e) => match self.outlines.get(&e.outline.interface) {
                 None => Vec::new(),
                 Some(Outline::Circle(circle)) => {

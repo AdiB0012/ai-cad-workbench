@@ -1,0 +1,107 @@
+{
+  "replies": [
+    {
+      "text": "The logo is there as a sketch on the lid, 30 mm wide. I size it, move it to the middle and cut it in.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The logo, 48 mm wide, engraved 0.6 mm deep in the middle of the lid's top",
+            "steps": [
+              "Make the logo's outlines 48 mm wide and put their middle on the middle of the lid",
+              "Cut them 0.6 mm deep into the lid"
+            ],
+            "tools": ["edit_sketch", "add_extrude"],
+            "assertions": [
+              {"id": "long", "kind": "size", "part": "lid", "axis": "X", "min_mm": 89.9, "max_mm": 90.1},
+              {"id": "high", "kind": "size", "part": "lid", "axis": "Z", "min_mm": 3.99, "max_mm": 4.01}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The logo's size and place first.",
+      "calls": [
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "part": "lid",
+            "id": "logo_sketch",
+            "upsert": [{"id": "outline", "drawing": {"centre_mm": [0, 0], "width_mm": 48}}]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Now the engraving.",
+      "calls": [
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "lid",
+            "id": "logo",
+            "intent": "The club's logo, engraved",
+            "profile": "logo_sketch",
+            "distance_mm": 0.6,
+            "direction": "reverse",
+            "operation": "cut"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The logo is engraved in the middle of the lid's top, 48 mm wide and 0.6 mm deep."
+    },
+    {
+      "text": "The same outlines can stand out of the lid.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The logo stands 0.8 mm out of the lid, 36 mm wide and 15 mm nearer to the back edge",
+            "steps": [
+              "Raise the logo 0.8 mm out of the lid in place of the engraving",
+              "Make its outlines 36 mm wide and move them 15 mm towards the back edge"
+            ],
+            "tools": ["set_feature", "edit_sketch"],
+            "assertions": [
+              {"id": "long", "kind": "size", "part": "lid", "axis": "X", "min_mm": 89.9, "max_mm": 90.1},
+              {"id": "high", "kind": "size", "part": "lid", "axis": "Z", "min_mm": 4.79, "max_mm": 4.81}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The cut becomes a raised logo.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {
+            "part": "lid",
+            "id": "logo",
+            "set": {"operation": "add", "direction": "normal", "distance_mm": 0.8},
+            "intent": "The club's logo, raised"
+          }
+        }
+      ]
+    },
+    {
+      "text": "And its size and place.",
+      "calls": [
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "part": "lid",
+            "id": "logo_sketch",
+            "upsert": [{"id": "outline", "drawing": {"centre_mm": [0, 15], "width_mm": 36}}]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The logo stands 0.8 mm out of the lid now. It is 36 mm wide and 15 mm nearer to the back edge."
+    }
+  ]
+}

@@ -1144,16 +1144,33 @@ export interface PickedFile {
   bytes: number;
   size_px: [number, number] | null;
   model: PickedModel | null;
+  drawing: PickedDrawing | null;
   /** The project listed it and lacked it, and has it again: there is nothing to ask. */
   restored: boolean;
 }
 
-/** What a STEP or STL file holds. The numbers of an STL file are taken for millimetres. */
+/** What a STEP, 3MF, STL or OBJ file holds. The numbers of the last two are taken for millimetres. */
 export interface PickedModel {
   size_mm: Vec3;
   solids: number;
   faces: number;
   triangles: number;
+}
+
+/** The outlines an SVG or DXF file holds, in its own units and about the middle of the box round them (F-701). */
+export interface PickedDrawing {
+  size: [number, number];
+  /** The same without the outline round all others, the first of `loops`, or `null` without one. */
+  inside: [number, number] | null;
+  /** How long a unit of the file is, or `null` where it does not say. */
+  unit_mm: number | null;
+  curves: number;
+  /** Each outline as a sketch keeps it (Appendix B, "Drawings"). */
+  loops: string[];
+  /** What cannot be used and still has a place, for the picture. */
+  left: string[];
+  /** How many things of each kind cannot be used, such as `text`. */
+  left_out: Record<string, number>;
 }
 
 /** The sections of the project tree that fold (spec section 7, "Layout"), in their order. */

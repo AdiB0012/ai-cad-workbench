@@ -866,6 +866,12 @@ RAIL_SHAPES: dict[str, dict[str, Any]] = {
     "polygon": {"centre": ["45 mm", "-34 mm"], "sides": 6, "across_flats": "8 mm"},
     "wing": {"naca": "6412", "leading_edge": ["20 mm", "-34 mm"], "chord": "50 mm"},
     "spline": {"points": [["20 mm", "-34 mm"], ["45 mm", "-38 mm"], ["70 mm", "-34 mm"]], "closed": True},
+    "drawing": {
+        "centre": ["45 mm", "-34 mm"],
+        "width": "50 mm",
+        "size": [25, 4],
+        "loops": ["M -12.5 -2 L 10.5 -2 A 12.5 0 10.5 2 L -12.5 2 L -12.5 -2", "O 0 0 2"],
+    },
 }
 
 
@@ -905,6 +911,11 @@ def shaped_rail(shape: str, side: str, **patch: Any) -> dict[str, Any]:
         ("spline", {}, "r", True),
         ("spline", {"closed": False, "smooth": "start", "end_angle": "0 deg"}, "r", True),
         ("spline", {}, "r.upper", False),
+        # Every line, arc and circle of a drawing, over all its outlines.
+        ("drawing", {}, "r.c2", True),
+        ("drawing", {"angle": "15 deg"}, "r.c5", True),
+        ("drawing", {}, "r.c6", False),
+        ("drawing", {}, "r", False),
     ],
 )
 def test_a_shape_names_its_sides(shape: str, patch: dict[str, Any], side: str, ok: bool) -> None:
@@ -936,6 +947,10 @@ def test_a_shape_names_its_sides(shape: str, patch: dict[str, Any], side: str, o
         ("spline", {"smooth": "end"}),
         ("spline", {"start_angle": "0 deg"}),
         ("spline", {"closed": False, "smooth": "middle"}),
+        ("drawing", {"width": None}),
+        ("drawing", {"loops": []}),
+        ("drawing", {"loops": ["M 0 0 Q 1 1 2 2"]}),
+        ("drawing", {"loops": ["O 0 0"]}),
     ],
 )
 def test_the_schema_refuses_a_shape_without_its_sizes(shape: str, patch: dict[str, Any]) -> None:
@@ -952,10 +967,12 @@ def test_the_schema_refuses_a_shape_without_its_sizes(shape: str, patch: dict[st
         ("polygon", "s1", True),
         ("wing", "trailing", True),
         ("wing", "upper", False),
+        ("drawing", "c1", True),
+        ("drawing", "c2", False),
     ],
 )
 def test_a_straight_side_can_be_an_axis(shape: str, side: str, ok: bool) -> None:
-    first = {"polygon": "r.s1", "wing": "r.upper"}
+    first = {"polygon": "r.s1", "wing": "r.upper", "drawing": "r.c1"}
     g = shaped_rail(shape, first.get(shape, "r.south"))
     feature(g, "vents")["linear"]["direction"] = {"sketch_line": f"rail_sketch.r.{side}"}
     assert (check(g).errors == []) == ok, check(g).errors

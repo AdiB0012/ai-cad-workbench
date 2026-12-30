@@ -27,6 +27,7 @@ use serde_json::{Map, Value, json};
 
 use crate::component;
 use crate::core_executor::author;
+use crate::drawing;
 use crate::envelope::{FeatureAt, Outcome, Warning};
 use crate::error::ToolError;
 use crate::fit_feedback::{FIT_CORRECTION, keep_correction};
@@ -284,6 +285,14 @@ pub(crate) fn apply_set(
             out.insert(plain.to_string(), to_graph(key, value));
         }
     }
+    if set.contains_key("entities")
+        && let Some(entities) = out.get_mut("entities").and_then(Value::as_array_mut)
+    {
+        let was = feature["entities"].as_array();
+        drawing::keep(entities, was.map_or(&[], Vec::as_slice), |i| {
+            format!("set.entities[{i}]")
+        })?;
+    }
     // F-904: a correction is for the fit the print showed.
     keep_correction(feature, &mut out);
     Ok(Value::Object(out))
@@ -423,8 +432,8 @@ pub(crate) const COUNTS: [&str; 4] = ["count", "sides", "teeth", "diametral_pitc
 /// quantities into numbers or expressions. Fields the add tool does not
 /// take are left out: the type, the intent id, the name, `suppressed`, a
 /// sketch's constraints, a feature's own fit correction, the file it was
-/// drawn over, the edge it traces, the lines a loft follows, and `expect` on
-/// an axis along an edge.
+/// drawn over, the edge it traces, the lines a loft follows, the outlines of a
+/// drawing, and `expect` on an axis along an edge.
 pub fn to_input(feature: &Value) -> Value {
     let mut out = Map::new();
     if let Some(map) = feature.as_object() {
@@ -504,6 +513,9 @@ fn input_field(key: &str, value: &Value) -> (String, Value) {
             for (k, v) in map {
                 // An axis along an edge carries `expect` in the graph only.
                 if k == "expect" && matches!(key, "axis" | "direction") {
+                    continue;
+                }
+                if key == "drawing" && drawing::OWN.contains(&k.as_str()) {
                     continue;
                 }
                 let (name, v) = input_field(k, v);

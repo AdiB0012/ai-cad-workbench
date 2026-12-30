@@ -15,6 +15,7 @@ const SIDE_VIEW: PickedFile = {
   bytes: 7_031,
   size_px: [900, 300],
   model: null,
+  drawing: null,
   restored: false,
 };
 

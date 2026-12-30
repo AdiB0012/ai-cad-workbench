@@ -115,9 +115,18 @@ def curves(entity: dict[str, Any]) -> set[str]:
         sides = {f"s{i}" for i in range(1, (count if isinstance(count, int) else 100) + 1)}
     elif "wing" in entity:
         sides = WING_SIDES
+    elif "drawing" in entity:
+        sides = {side for side, _ in drawn(entity)}
     else:
         return set() if "point" in entity else {eid}
     return {f"{eid}.{side}" for side in sides}
+
+
+def drawn(entity: dict[str, Any]) -> list[tuple[str, str]]:
+    """The curves of a drawing in their order, each with what it is: L for a
+    line, A for an arc, O for a circle (section 4.2)."""
+    letters = [word for text in entity["drawing"]["loops"] for word in text.split(" ") if word in "LAO"]
+    return [(f"c{place}", letter) for place, letter in enumerate(letters, 1)]
 
 
 def lines(entity: dict[str, Any]) -> set[str]:
@@ -128,6 +137,8 @@ def lines(entity: dict[str, Any]) -> set[str]:
         return {f"{entity['id']}.south", f"{entity['id']}.north"}
     if "wing" in entity:
         return {f"{entity['id']}.trailing"}
+    if "drawing" in entity:
+        return {f"{entity['id']}.{side}" for side, letter in drawn(entity) if letter == "L"}
     return curves(entity) if entity.keys() & {"line", "polygon"} else set()
 
 

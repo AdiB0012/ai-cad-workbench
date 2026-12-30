@@ -569,6 +569,26 @@
               "description": "Default: the thinnest that prints"
             }
           }
+        },
+        "drawing": {
+          "type": "object",
+          "required": [
+            "centre_mm",
+            "width_mm"
+          ],
+          "additionalProperties": false,
+          "description": "Outlines the user brought in from a file: only to edit.",
+          "properties": {
+            "centre_mm": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "width_mm": {
+              "$ref": "#/$defs/positive_length_mm"
+            },
+            "angle_deg": {
+              "$ref": "#/$defs/angle_deg"
+            }
+          }
         }
       }
     },
@@ -7222,7 +7242,7 @@
         "core",
         "worker"
       ],
-      "summary": "Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id.",
+      "summary": "Add, change or delete entities of a sketch.",
       "requirements": [
         "F-101",
         "F-106",
@@ -8749,6 +8769,189 @@
           "to_mm": 120.0,
           "volume_change_mm3": 48210.0,
           "volume_mm3": 48210.0
+        }
+      }
+    },
+    {
+      "name": "add_drawing",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "summary": "The user brings the outlines of an SVG or DXF file into a part as a sketch, as wide as they say. add_extrude engraves it, raises it or makes a plate of it.",
+      "requirements": [
+        "F-701",
+        "F-101"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "angle_deg": {
+            "$ref": "#/$defs/angle_deg"
+          },
+          "body": {
+            "$ref": "#/$defs/id",
+            "description": "The body it draws on. Default: main."
+          },
+          "centre_mm": {
+            "$ref": "#/$defs/point_mm",
+            "description": "Where their middle lies. Default: the origin."
+          },
+          "file": {
+            "description": "An SVG or DXF file the project holds (keep_reference).",
+            "pattern": "^[0-9a-f]{64}\\.(svg|dxf)$",
+            "type": "string"
+          },
+          "frame": {
+            "description": "Whether an outline that goes round all others, such as the edge of a sheet, is one of them. Default: true.",
+            "type": "boolean"
+          },
+          "id": {
+            "$ref": "#/$defs/id",
+            "description": "The sketch."
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "on": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "plane"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "plane": {
+                    "enum": [
+                      "XY",
+                      "XZ",
+                      "YZ"
+                    ]
+                  },
+                  "offset_mm": {
+                    "$ref": "#/$defs/length_mm"
+                  },
+                  "tilt": {
+                    "type": "object",
+                    "required": [
+                      "about",
+                      "angle_deg"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Turns the plane about an axis in it, like a door on its hinge, as for each section of a bend.",
+                    "properties": {
+                      "about": {
+                        "enum": [
+                          "X",
+                          "Y",
+                          "Z"
+                        ]
+                      },
+                      "angle_deg": {
+                        "$ref": "#/$defs/angle_deg",
+                        "description": "Right-handed: XY about Y leans toward +X."
+                      },
+                      "hinge_mm": {
+                        "$ref": "#/$defs/length_mm",
+                        "description": "Where the hinge crosses the plane's other axis. Default 0."
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "$ref": "#/$defs/face_ref"
+              }
+            ]
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "width_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "How wide the outlines are together, before they are turned. The height follows."
+          }
+        },
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "file",
+          "on",
+          "width_mm"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "curve_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "left_out_count": {
+            "description": "How many things of the file no sketch can use, such as open lines",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outline_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "size_mm": {
+            "description": "How wide and how high the outlines are before they are turned",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "size_mm",
+          "outline_count",
+          "curve_count",
+          "left_out_count"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "centre_mm": [
+            0,
+            12
+          ],
+          "file": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9.svg",
+          "id": "logo",
+          "intent": "The club's logo on the lid",
+          "on": {
+            "face": "plate.end"
+          },
+          "part": "lid",
+          "width_mm": 42
+        },
+        "measure": {
+          "curve_count": 164,
+          "left_out_count": 1,
+          "outline_count": 9,
+          "size_mm": [
+            42.0,
+            18.3
+          ]
         }
       }
     },
@@ -17331,7 +17534,7 @@
           },
           "file": {
             "description": "The file in references/: the SHA-256 of its bytes, and what it is.",
-            "pattern": "^[0-9a-f]{64}\\.(step|stl|png|jpg|webp)$",
+            "pattern": "^[0-9a-f]{64}\\.(step|stl|3mf|obj|svg|dxf|png|jpg|webp)$",
             "type": "string"
           },
           "license": {
@@ -17423,9 +17626,10 @@
         "worker"
       ],
       "feature_type": "import",
-      "summary": "The user puts a STEP or STL file of the project into a part, to design around. It is a reference: in no volume, check or export, and it cuts nothing.",
+      "summary": "The user puts a STEP, STL, 3MF or OBJ file of the project into a part, to design around. It is a reference: in no volume, check or export, and it cuts nothing.",
       "requirements": [
         "F-700",
+        "F-701",
         "F-704",
         "F-103"
       ],
@@ -17437,8 +17641,8 @@
             "description": "Where it stands in the plane's frame. Default: the origin."
           },
           "file": {
-            "description": "A STEP or STL file the project holds (keep_reference).",
-            "pattern": "^[0-9a-f]{64}\\.(step|stl)$",
+            "description": "A STEP, STL, 3MF or OBJ file the project holds (keep_reference).",
+            "pattern": "^[0-9a-f]{64}\\.(step|stl|3mf|obj)$",
             "type": "string"
           },
           "full_size": {
@@ -17486,7 +17690,7 @@
             "description": "About the plane's normal."
           },
           "unit": {
-            "description": "What one unit of an STL file is. Default: mm. A STEP file says it itself.",
+            "description": "What one unit of an STL or OBJ file is. Default: mm. A STEP or 3MF file says it itself.",
             "enum": [
               "mm",
               "cm",
@@ -17528,7 +17732,7 @@
             "type": "integer"
           },
           "solid_count": {
-            "description": "None of an STL file that is no closed body",
+            "description": "None of a file of triangles that is no closed body",
             "minimum": 0,
             "type": "integer"
           }

@@ -269,8 +269,8 @@ function around(entities: Drawn[], parameters: ParameterView[]): Outline | null 
 /** The first shape in a sketch's `entities`, or `null` when it is none the mocked core draws, or a size of it is missing. */
 export function outlineOf(entities: InputValue | undefined, parameters: ParameterView[]): Outline | null {
   const first = (Array.isArray(entities) ? entities[0] : undefined) as Record<string, Record<string, InputValue>> | undefined;
-  const { rect, circle, slot, polygon, wing } = first ?? {};
-  const shape = rect ?? circle ?? slot ?? polygon ?? wing;
+  const { rect, circle, slot, polygon, wing, drawing } = first ?? {};
+  const shape = rect ?? circle ?? slot ?? polygon ?? wing ?? drawing;
   if (!shape) {
     return first?.line || first?.arc ? around(entities as Drawn[], parameters) : null;
   }
@@ -312,6 +312,12 @@ export function outlineOf(entities: InputValue | undefined, parameters: Paramete
     const nose = at('leading_edge_mm');
     const drawn = chord === null ? null : made(chord, chord * thick, (w, h) => 0.7 * w * h);
     return drawn && { ...drawn, centre: [nose[0] + drawn.size[0] / 2, nose[1]] };
+  }
+  if (drawing) {
+    // The box round its outlines, which fill about half of it.
+    const [wide, high] = drawing.size as [number, number];
+    const width = of('width_mm');
+    return made(width, width === null ? null : (width * high) / wide, (w, h) => 0.5 * w * h);
   }
   const d = of('d_mm');
   return made(d, d, () => Math.PI * ((d ?? 0) / 2) ** 2);

@@ -12,6 +12,7 @@ pub mod add_boolean;
 pub mod add_chamfer;
 pub mod add_component;
 pub mod add_dovetail;
+pub mod add_drawing;
 mod add_extrude;
 pub mod add_fillet;
 pub mod add_gear;
@@ -238,6 +239,7 @@ catalogue! {
     AddMirror => add_mirror::AddMirror,
     AddLoft => add_loft::AddLoft,
     AddBodyOver => add_body_over::AddBodyOver,
+    AddDrawing => add_drawing::AddDrawing,
     TraceLine => trace_line::TraceLine,
     AddTracedBody => add_traced_body::AddTracedBody,
     AddSweep => add_sweep::AddSweep,

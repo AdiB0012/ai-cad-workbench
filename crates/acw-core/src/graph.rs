@@ -491,6 +491,7 @@ pub enum Entity {
     Spline(SplineEntity),
     Wing(WingEntity),
     Outline(OutlineEntity),
+    Drawing(DrawingEntity),
 }
 
 impl Entity {
@@ -506,8 +507,39 @@ impl Entity {
             Self::Spline(e) => &e.id,
             Self::Wing(e) => &e.id,
             Self::Outline(e) => &e.id,
+            Self::Drawing(e) => &e.id,
         }
     }
+}
+
+/// The closed outlines of an SVG or DXF file, such as a logo (F-701). The
+/// sketch says in `drawn_over` which file they came from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrawingEntity {
+    pub id: String,
+    pub drawing: Drawing,
+}
+
+/// Outlines as they were read from a file, and where they lie. They are kept
+/// here and not read again, so the part is the same whether or not the file is
+/// there ([`crate::drawing`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Drawing {
+    /// The middle of the box round all outlines.
+    pub centre: Point,
+    /// How wide that box is before it is turned. The height follows.
+    pub width: Quantity,
+    /// The turn from the first axis toward the second; none when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<Quantity>,
+    /// How wide and how high the box is in the file's own units.
+    pub size: [f64; 2],
+    /// Each outline in the file's own units, about the middle of the box:
+    /// `M x y`, then `L x y` for a line and `A mx my x y` for an arc over a
+    /// point to its end; or `O x y d` for a circle.
+    pub loops: Vec<String>,
 }
 
 /// The outline an interface has, where it lies in the part (F-118). Its

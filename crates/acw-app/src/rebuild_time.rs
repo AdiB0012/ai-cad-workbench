@@ -195,6 +195,10 @@ impl Geometry for Timed {
         self.geometry.query(request)
     }
 
+    fn outlines(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.geometry.outlines(request)
+    }
+
     fn export(
         &mut self,
         request: &Value,

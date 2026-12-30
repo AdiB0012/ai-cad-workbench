@@ -578,16 +578,23 @@ fn every_modeling_tool_writes_what_set_feature_reads_back() {
     // Each full modeling tool's catalogue example, run by the core: the
     // feature it writes reads back, through `set_feature`'s own reading,
     // as the input that made it (Appendix A, 2.1, "Edits keep the rules").
-    // `add_ready_part`, `add_body_over` and `add_traced_body` write no feature
-    // of their own: `ready_parts.rs`, `body_over.rs` and `traced.rs` test the
-    // ones they make with the other tools.
+    // `add_ready_part`, `add_body_over`, `add_traced_body` and `add_drawing`
+    // write no feature of their own: `ready_parts.rs`, `body_over.rs`,
+    // `traced.rs` and `drawings.rs` test the ones they make with the other
+    // tools.
     let registry = Registry::new();
     let adds: Vec<_> = registry
         .entries()
         .filter(|e| {
             matches!(e.spec.group, Group::Modeling | Group::Component)
                 && e.spec.name.starts_with("add_")
-                && !["add_ready_part", "add_body_over", "add_traced_body"].contains(&e.spec.name)
+                && ![
+                    "add_ready_part",
+                    "add_body_over",
+                    "add_traced_body",
+                    "add_drawing",
+                ]
+                .contains(&e.spec.name)
         })
         .collect();
     assert_eq!(

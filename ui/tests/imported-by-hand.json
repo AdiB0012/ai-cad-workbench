@@ -98,5 +98,77 @@
         "open": ["under"]
       }
     }
+  ],
+  "badge": [
+    {
+      "tool": "keep_reference",
+      "input": {
+        "file": "65a65caeec37762dfb71281e53ef5c84ff5dd52453d4b1e3b1ef3e728d9e4b90.svg",
+        "name": "badge.svg",
+        "bytes": 1151,
+        "source": "Drawn for this repository",
+        "license": "Apache-2.0",
+        "may_share": true
+      }
+    },
+    {
+      "tool": "add_drawing",
+      "input": {
+        "part": "mount",
+        "id": "drawing_1_sketch",
+        "intent": "The badge of the club",
+        "file": "65a65caeec37762dfb71281e53ef5c84ff5dd52453d4b1e3b1ef3e728d9e4b90.svg",
+        "on": { "face": "lid.end" },
+        "width_mm": 40
+      }
+    },
+    {
+      "tool": "add_extrude",
+      "input": {
+        "part": "mount",
+        "id": "drawing_1",
+        "intent": "The badge of the club",
+        "profile": "drawing_1_sketch",
+        "distance_mm": 0.6,
+        "operation": "cut",
+        "direction": "reverse"
+      }
+    }
+  ],
+  "plate": [
+    { "tool": "create_part", "input": { "part": "plate" } },
+    {
+      "tool": "keep_reference",
+      "input": {
+        "file": "3f4a056469c5df361677f6ab86793aec9159288f2998220484936b4e198cf37e.dxf",
+        "name": "plate.dxf",
+        "bytes": 1114,
+        "source": "Drawn for this repository",
+        "license": "Apache-2.0",
+        "may_share": true
+      }
+    },
+    {
+      "tool": "add_drawing",
+      "input": {
+        "part": "plate",
+        "id": "drawing_1_sketch",
+        "intent": "Outlines from a drawing",
+        "file": "3f4a056469c5df361677f6ab86793aec9159288f2998220484936b4e198cf37e.dxf",
+        "on": { "plane": "XY" },
+        "width_mm": 92
+      }
+    },
+    {
+      "tool": "add_extrude",
+      "input": {
+        "part": "plate",
+        "id": "drawing_1",
+        "intent": "Outlines from a drawing",
+        "profile": "drawing_1_sketch",
+        "distance_mm": 2,
+        "operation": "new"
+      }
+    }
   ]
 }

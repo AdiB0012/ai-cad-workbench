@@ -171,6 +171,14 @@ fn guard(root: &Path) -> Result<(), Error> {
     let ignore = kept.join(layout::GITIGNORE);
     if fs::symlink_metadata(&ignore).is_err() {
         write_atomic(&ignore, &ignored(std::iter::empty()))?;
+    } else if is_file(&ignore) {
+        // One of an older app leaves out fewer kinds of files.
+        let before = read_text(&ignore)?;
+        let shared = before.lines().filter_map(|line| line.strip_prefix("!/"));
+        let now = ignored(shared.filter(|file| Format::of(file).is_some()));
+        if before.starts_with(IGNORE_HEAD) && before != now {
+            write_atomic(&ignore, &now)?;
+        }
     }
     Ok(())
 }
@@ -470,16 +478,24 @@ mod tests {
         let both = [("own.step", &own), ("theirs.step", &theirs)];
         write_ignore(root, both.into_iter(), &Used::default()).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        let all = "/*.step\n/*.stl\n/*.png\n/*.jpg\n/*.webp\n";
+        let all = "/*.step\n/*.stl\n/*.3mf\n/*.obj\n/*.svg\n/*.dxf\n\
+                   /*.png\n/*.jpg\n/*.webp\n";
         assert_eq!(text, format!("{IGNORE_HEAD}{all}!/own.step\n"));
         write_ignore(root, std::iter::empty(), &Used::default()).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(text, format!("{IGNORE_HEAD}{all}"));
+        // A project of an older app learns the new kinds before a file comes in.
+        let share = format!("!/{}.png\n", "ab".repeat(32));
+        fs::write(&path, format!("{IGNORE_HEAD}/*.step\n/*.png\n{share}")).unwrap();
+        guard(root).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text, format!("{IGNORE_HEAD}{all}{share}"));
         // The user's own stay.
         let attributes = folder(root).join(".gitattributes");
         fs::write(&path, "*.stl\n").unwrap();
         fs::write(&attributes, "* binary\n").unwrap();
         write_ignore(root, both.into_iter(), &Used::default()).unwrap();
+        guard(root).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "*.stl\n");
         assert_eq!(fs::read_to_string(&attributes).unwrap(), "* binary\n");
     }

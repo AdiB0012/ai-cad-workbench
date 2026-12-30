@@ -1280,6 +1280,17 @@ pub struct Wing {
     pub trailing_edge_mm: Option<PositiveLength>,
 }
 
+/// Outlines the user brought in from a file: only to edit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Drawing {
+    pub centre_mm: Point,
+    pub width_mm: PositiveLength,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle_deg: Option<Angle>,
+}
+
 /// The geometry of a sketch entity: exactly one of these.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1293,6 +1304,7 @@ pub enum Shape {
     Polygon(Polygon),
     Spline(Spline),
     Wing(Wing),
+    Drawing(Drawing),
 }
 
 /// A sketch entity: an id that names the faces made from it, and exactly
@@ -1317,6 +1329,7 @@ struct RawEntity {
     polygon: Option<Polygon>,
     spline: Option<Spline>,
     wing: Option<Wing>,
+    drawing: Option<Drawing>,
 }
 
 impl<'de> Deserialize<'de> for Entity {
@@ -1332,13 +1345,14 @@ impl<'de> Deserialize<'de> for Entity {
             raw.polygon.map(Shape::Polygon),
             raw.spline.map(Shape::Spline),
             raw.wing.map(Shape::Wing),
+            raw.drawing.map(Shape::Drawing),
         ];
         let mut found = shapes.into_iter().flatten();
         match (found.next(), found.next()) {
             (Some(shape), None) => Ok(Self { id: raw.id, shape }),
             _ => Err(de::Error::custom(
                 "an entity has an id and exactly one of line, arc, circle, point, rect, slot, \
-                 polygon, spline or wing",
+                 polygon, spline, wing or drawing",
             )),
         }
     }
@@ -1359,6 +1373,7 @@ impl JsonSchema for Entity {
         let polygon = generator.subschema_for::<RawPolygon>();
         let spline = generator.subschema_for::<Spline>();
         let wing = generator.subschema_for::<Wing>();
+        let drawing = generator.subschema_for::<Drawing>();
         json_schema!({
             "type": "object",
             "required": ["id"],
@@ -1367,7 +1382,8 @@ impl JsonSchema for Entity {
             "additionalProperties": false,
             "properties": {
                 "id": id, "line": line, "arc": arc, "circle": circle, "point": point,
-                "rect": rect, "slot": slot, "polygon": polygon, "spline": spline, "wing": wing
+                "rect": rect, "slot": slot, "polygon": polygon, "spline": spline, "wing": wing,
+                "drawing": drawing
             }
         })
     }
@@ -1660,7 +1676,8 @@ mod tests {
         let err = read::<Entity>(json!({"id": "c"})).unwrap_err();
         assert!(
             err.contains(
-                "exactly one of line, arc, circle, point, rect, slot, polygon, spline or wing"
+                "exactly one of line, arc, circle, point, rect, slot, polygon, spline, wing or \
+                 drawing"
             ),
             "{err}"
         );
