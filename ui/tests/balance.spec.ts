@@ -54,6 +54,8 @@ async function openCar(page: Page) {
   await edit(page, 'place_part', { part: 'battery', component: 'gens-ace-redline-2s-5000', on: { skeleton: 'floor' }, offset_mm: [-60, 0, 5] });
   await edit(page, 'place_part', { part: 'esc', component: 'hobbywing-quicrun-wp-1060', on: { skeleton: 'floor' }, offset_mm: [60, 30, 5] });
   await edit(page, 'place_part', { part: 'servo', component: 'hitec-hs-422', on: { skeleton: 'floor' }, offset_mm: [150, 0, 5] });
+  // A new part is framed alone when it first shows. So all of them show before the mode changes, which frames the car.
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '7');
   await page.keyboard.press('Control+4');
   await bar(page).getByRole('button', { name: 'Balance', exact: true }).click();
   await expect(results(page)).toBeVisible();

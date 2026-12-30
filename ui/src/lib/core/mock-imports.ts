@@ -175,7 +175,8 @@ export function importBoxes(part: PartView, oneTo: number, origin: Vec3, paramet
 
 /** A side view of a car as a PNG: its axles are 500 px apart, at the points the blueprint of {@link BROUGHT} names. */
 export async function mockImage([wide, high]: [number, number]): Promise<Blob> {
-  const canvas = new OffscreenCanvas(wide, high);
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [wide, high];
   const pen = canvas.getContext('2d')!;
   pen.scale(wide / 900, high / 300);
   pen.fillStyle = '#ffffff';
@@ -190,5 +191,7 @@ export async function mockImage([wide, high]: [number, number]): Promise<Blob> {
       pen.stroke();
     }
   }
-  return canvas.convertToBlob({ type: 'image/png' });
+  // At once, as the core answers with a file it has: `toBlob` and `convertToBlob` wait for a moment without work, seconds in a busy window.
+  const png = atob(canvas.toDataURL('image/png').split(',')[1]!);
+  return new Blob([Uint8Array.from(png, (byte) => byte.charCodeAt(0))], { type: 'image/png' });
 }

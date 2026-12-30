@@ -62,6 +62,7 @@ pub mod error;
 pub mod files;
 pub mod layout;
 pub mod library;
+mod lock;
 pub mod logs;
 pub mod migrate;
 pub mod project;

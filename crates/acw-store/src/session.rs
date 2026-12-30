@@ -16,7 +16,7 @@
 //!   and the user restores the edits or drops them before any new edit
 //!   can be made.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, io};
 use crate::files::{read_text, write_atomic};
 use crate::layout;
+use crate::lock::Locked;
 use crate::migrate::SCHEMA_VERSION;
 use crate::project::{Assembly, Params, Project};
 
@@ -485,7 +486,7 @@ pub struct Session {
     saved_revision: u64,
     /// Held while the session lives; the system releases it with the
     /// process.
-    _lock: File,
+    _lock: Locked,
 }
 
 /// A project open and ready for edits.
@@ -610,15 +611,15 @@ impl Session {
             .write(true)
             .open(&lock_path)
             .map_err(io(&lock_path))?;
-        match lock.try_lock() {
-            Ok(()) => {}
+        let lock = match Locked::unless_held(lock) {
+            Ok(lock) => lock,
             Err(fs::TryLockError::WouldBlock) => {
                 return Err(Error::Locked {
                     path: root.to_path_buf(),
                 });
             }
             Err(fs::TryLockError::Error(e)) => return Err(io(&lock_path)(e)),
-        }
+        };
         // Migrations and their backups run under the lock.
         let project = Project::open(root)?;
         let saved = read_saved(root)?;
