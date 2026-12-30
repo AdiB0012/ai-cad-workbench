@@ -15,7 +15,7 @@ type Steered = { layout: MockLayout; writes: Record<string, string>; had: string
 const LARGEST_DEG = 52.4;
 const DEG = Math.PI / 180;
 /** What a steering writes: parameters, and the ends of its rods. */
-const ROLES = ['angle', 'apart', 'arm', 'horn', 'lock', 'rack', 'rod', 'travel', 'turn'];
+const ROLES = ['angle', 'apart', 'arm', 'horn', 'lock', 'rack', 'rise', 'rod', 'travel', 'turn'];
 const ENDS = ['arm_left', 'arm_right', 'rod_left', 'rod_right'];
 
 const invalid = (field: string, message: string): Refused => ({ code: 'INVALID_INPUT', message, field });
@@ -71,7 +71,8 @@ function measured(name: string, input: Input, layout: MockLayout, parameters: Pa
   const wheels: [WheelSeen, WheelSeen] = [wheel(1, lock), wheel(-1, outer)];
   const centre = (wheels[0].about[1] + wheels[1].about[1]) / 2;
   const travel = arm * Math.sin(lock * DEG) * 0.8;
-  const roles = ROLES.filter((role) => !(rocker ? ['rack', 'travel'] : ['apart']).includes(role));
+  const hasAxle = pointAt('front_axle', layout, parameters) !== null;
+  const roles = ROLES.filter((role) => !(rocker ? ['rack', 'travel'] : ['apart']).includes(role) && (role !== 'rise' || hasAxle));
   return {
     drive: rocker ? 'rocker' : 'rack',
     lock_deg: lock,
@@ -90,7 +91,7 @@ function measured(name: string, input: Input, layout: MockLayout, parameters: Pa
 }
 
 /** The parameters a steering writes. The lock and the rod stay as they were typed. */
-function written(name: string, input: Input, measure: SteeringMeasure): Record<string, string> {
+function written(name: string, input: Input, measure: SteeringMeasure, rise: number): Record<string, string> {
   const typed = (value: InputValue | undefined, unit: string) =>
     typeof value === 'object' && value !== null && 'expr' in value ? String((value as Input).expr) : typeof value === 'number' ? `${value} ${unit}` : null;
   const values: Record<string, string> = {
@@ -100,6 +101,7 @@ function written(name: string, input: Input, measure: SteeringMeasure): Record<s
     horn: `${measure.horn_mm!.toFixed(4)} mm`,
     lock: typed(input.lock_deg, 'deg')!,
     rack: `${(measure.rack_mm ?? 0).toFixed(4)} mm`,
+    rise: `${rise.toFixed(4)} mm`,
     rod: typed(input.rod_mm, 'mm') ?? `${measure.rod_mm.toFixed(4)} mm`,
     travel: `${(measure.travel_mm ?? 0).toFixed(4)} mm`,
     turn: `${measure.turn_deg} deg`,
@@ -124,6 +126,7 @@ export function mockSetSteering(args: Input, layout: MockLayout, parameters: Par
   const why: IntentView = { text: typeof intent === 'string' ? intent : 'A joint of the steering', author: 'user', at };
   const middle = pointAt((input.kingpins as string[])[0], layout, parameters)![0];
   const height = pointAt(input.at, layout, parameters)![2];
+  const rise = height - (pointAt('front_axle', layout, parameters)?.[2] ?? height);
   const ends = measure.top_view.wheels.flatMap(({ arm, drive }, i) => [
     [`${name}_arm_${i === 0 ? 'left' : 'right'}`, arm] as const,
     [`${name}_rod_${i === 0 ? 'left' : 'right'}`, drive] as const,
@@ -131,7 +134,7 @@ export function mockSetSteering(args: Input, layout: MockLayout, parameters: Par
   const made = Object.fromEntries(ends.map(([id, [forward, left]]) => [id, { input: { point_mm: [middle + forward, left, height] }, intent: why }]));
   return {
     layout: { ...layout, skeleton: { ...rest, ...made }, steerings: { ...layout.steerings, [name]: input } },
-    writes: written(name, input, measure),
+    writes: written(name, input, measure, rise),
     had,
     measure: { ...measure },
   };

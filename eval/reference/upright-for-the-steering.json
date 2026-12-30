@@ -1,0 +1,147 @@
+{
+  "replies": [
+    {
+      "text": "I look for a ready-made upright to start from.",
+      "calls": [
+        {
+          "tool": "find_ready_parts",
+          "input": {
+            "ready_part": "front_upright"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The app has one that takes its arm from the steering, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The steering for 30 degrees of lock, and the left front upright from the app's ready-made one with the arm that suits it",
+            "steps": [
+              "Work the steering out from the king pins, the rear axle, the rack, the rods and the servo",
+              "The ready-made front upright, 25 mm from the axle to each ball joint, with the steering's arm"
+            ],
+            "tools": [
+              "set_steering",
+              "add_ready_part"
+            ],
+            "assertions": [
+              {
+                "id": "bearings",
+                "kind": "hole",
+                "part": "front_upright",
+                "feature": "outer_seat",
+                "hole_kind": "bearing_seat",
+                "size": "MR105ZZ"
+              },
+              {
+                "id": "rod",
+                "kind": "hole",
+                "part": "front_upright",
+                "feature": "steer_insert",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "front_upright"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The steering first: it gives the arm its length.",
+      "calls": [
+        {
+          "tool": "set_steering",
+          "input": {
+            "name": "steering",
+            "kingpins": [
+              "king_pin_left",
+              "king_pin_right"
+            ],
+            "rear": "rear_axle",
+            "at": "rack_line",
+            "lock_deg": 30,
+            "turn_deg": 45,
+            "rod_mm": 50,
+            "intent": "Tight turns without scrub"
+          }
+        },
+        {
+          "tool": "add_ready_part",
+          "input": {
+            "ready_part": "front_upright",
+            "part": "front_upright",
+            "values": {
+              "joint_h": 25
+            },
+            "language": "en"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The left front upright is built from the app's ready-made one. Its arm is 29.6 mm long and leans inward by 14.9 degrees, toward the middle of the rear axle, so the wheels do not scrub. All three rod ends are screwed into M3 heat inserts. The right upright is its mirror image."
+    },
+    {
+      "text": "The lock goes up, and the arm follows it.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "35 degrees of lock, with an arm that is longer to suit",
+            "steps": [
+              "Set the steering's lock to 35 degrees; the upright's arm follows"
+            ],
+            "tools": [
+              "set_parameter"
+            ],
+            "assertions": [
+              {
+                "id": "bearings",
+                "kind": "hole",
+                "part": "front_upright",
+                "feature": "outer_seat",
+                "hole_kind": "bearing_seat",
+                "size": "MR105ZZ"
+              },
+              {
+                "id": "rod",
+                "kind": "hole",
+                "part": "front_upright",
+                "feature": "steer_insert",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "front_upright"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The lock.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "steering_lock",
+            "value": "35 deg"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The inner wheel turns 35 degrees now. For that the arm of the upright is 32 mm long."
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { open } from './app';
 
 // The car's steering in Assemble mode (F-412): a form that finds the king
@@ -108,6 +108,42 @@ test('a steering is changed and removed, and a lock that is too large is refused
   await expect(joints(page).locator('[data-steering]')).toHaveCount(0);
   await undo(page).click();
   await expect(joints(page).locator('[data-steering]')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('a ready-made front upright takes its arm from the steering (F-404)', async ({ page }, info) => {
+  const { errors } = await openForm(page);
+  await form(page, 'New steering').getByRole('button', { name: 'Apply' }).click();
+  await expect(joints(page).locator('[data-steering]')).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('ready-made part: front upright');
+  await page.keyboard.press('Enter');
+  const card = page.getByRole('dialog', { name: 'Front upright', exact: true });
+  const steering = card.getByRole('combobox', { name: 'Steering', exact: true });
+  const [arm, angle] = ['Arm length', 'Arm leans in'].map((name) => card.getByRole('textbox', { name, exact: true })) as [Locator, Locator];
+  const values = async () => (await arm.inputValue()) + ' ' + (await angle.inputValue());
+  await expect(steering).toHaveText(/Steering/);
+  await expect(card).toContainText('It is the left one.');
+  for (const one of [arm, angle]) await expect(one).toHaveAccessibleDescription('From the steering');
+  const given = await values();
+  await page.screenshot({ path: info.outputPath('upright.png') });
+
+  // An angle has its own unit, slider and bounds.
+  await angle.fill('40');
+  await expect(angle).toHaveAccessibleDescription('It can be -25° to 35°.');
+  await angle.fill('12,5');
+  await expect(card.getByRole('slider', { name: 'Arm leans in', exact: true })).toHaveAttribute('aria-valuetext', '12.5°');
+  // Without the steering the part has its own arm, and with it that of the steering again.
+  await steering.selectOption('none');
+  await expect(arm).toHaveValue('28');
+  await expect(angle).toHaveValue('0');
+  await steering.selectOption('steering');
+  await expect.poll(values).toBe(given);
+
+  await card.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(card).toHaveCount(0);
+  const kept = await page.evaluate(async () => (await window.__acwMockCore!.invoke('project_snapshot')).slices.parameters.map((p) => [p.name, p.expression]));
+  expect(Object.fromEntries(kept)).toMatchObject({ front_upright_arm: 'steering_arm', front_upright_angle: 'steering_angle', front_upright_steer_z: 'steering_rise' });
   expect(errors).toEqual([]);
 });
 

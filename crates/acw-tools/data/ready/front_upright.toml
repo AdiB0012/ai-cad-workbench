@@ -1,14 +1,24 @@
 # An upright for a wheel that steers (ACW-243): it turns about two ball joints,
-# holds the axle in two ball bearings and has an arm for the tie rod.
+# holds the axle in two ball bearings and has an arm for the tie rod. The arm
+# ends where a steering of the project has the hinge of its rod (ACW-249).
 #
 # The origin is where the axle and the line through both ball joints cross. X
-# runs along the car, Y along the axle out to the wheel and Z up, and the arm
-# points against X, so to the rear when it stands ahead of the steering rack.
+# runs forward, Y along the axle out to the wheel and Z up. So this is the left
+# one, and the right one is its mirror image.
+#
+# It is drawn as its wheel stands. The bearings lie along Y whatever the camber
+# and the toe are, and what is screwed on moves instead. So in the car it is
+# turned as its wheel is: by the camber about X, and then by the toe about Z,
+# each the other way round.
+#
 # It prints lying on its inner side, so that every pull runs along the layers.
+# An arm that points at the middle of the rear axle leans inward. For that side
+# to stay flat, the block and the arm both reach as far in as the arm needs,
+# and the ends of the posts are cut away where the wishbones swing.
 
 schema_version = 1
 id = "front_upright"
-about = "Holds the axle of a wheel that steers, in two ball bearings. It turns between two bought ball joints, one above and one below, and an arm takes the tie rod."
+about = "Holds the axle of a wheel that steers, in two ball bearings between two ball joints, with an arm for the tie rod. This is the left one, and the right one mirrors it. It stands turned as its wheel."
 design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
 
 [[fields]]
@@ -27,24 +37,46 @@ ask.length = { min = 2.0, max = 6.0, default = 2.4, step = 0.2 }
 why = { en = "The wall round the bearings", de = "Die Wand um die Lager" }
 
 [[fields]]
+id = "steering"
+ask.steering = { angles = { camber = [-5.0, 5.0], toe = [-5.0, 5.0], caster = [-15.0, 15.0], kingpin_angle = [-15.0, 15.0] } }
+why = { en = "The steering of the project that the arm is made for. In its place, turn the part by minus its camber about X and minus its toe about Z", de = "Die Lenkung des Projekts, für die der Hebel gemacht ist. An seinem Platz wird das Teil um minus den Sturz um X gedreht und um minus die Spur um Z" }
+
+[[fields]]
 id = "joint_h"
-ask.length = { min = "{bearing.seat} / 2 + max(1.2 mm + {joint.thread_insert_depth}, {wall} + 0.8 mm) + {joint.eye} / 2", max = 45.0, default = 20.0, step = 0.5 }
+given = "{steering.joint_h}"
+ask.length = { min = "({bearing.seat} / 2 + max(1.2 mm + {joint.thread_insert_depth}, {wall} + 0.8 mm) + {joint.eye} / 2) / (cos({steering.camber}) - abs(sin({steering.camber})) * (abs(tan({steering.kingpin_angle})) + abs(tan({steering.caster}) * sin({steering.toe}))))", max = 45.0, default = 20.0, step = 0.5 }
 why = { en = "From the axle up to the ball of the upper joint, and down to the lower one", de = "Von der Achse hoch bis zur Kugel des oberen Gelenks, und hinunter bis zum unteren" }
 
 [[fields]]
-id = "steer_x"
-ask.length = { min = "{bearing.seat} / 2 + {wall} + {joint.width} / 2 + 1.5 mm", max = 50.0, default = 28.0, step = 0.1 }
-why = { en = "How far behind the axle the tie rod pulls", de = "Wie weit hinter der Achse die Spurstange zieht" }
-
-[[fields]]
 id = "steer_z"
+given = "{steering.height}"
 ask.length = { min = -10.0, max = 10.0, default = 3.0, step = 0.05 }
 why = { en = "How far above the axle the ball of the tie rod lies, or below it with a minus", de = "Wie weit über der Achse die Kugel der Spurstange liegt, oder mit einem Minus unter ihr" }
 
 [[fields]]
+id = "side"
+given = "{steering.side}"
+ask.choice = { any = ["rear", "front"], default = "rear" }
+why = { en = "Whether the arm points to the rear or to the front", de = "Ob der Hebel nach hinten oder nach vorne zeigt" }
+
+# Outward, the block has to cover the ball joint at the end of the arm, since
+# the wheel keeps clear of the block. So a large joint lets it lean less.
+[[fields]]
+id = "angle"
+given = "{steering.angle}"
+ask.angle = { min = "-min(25 deg, atan2(0.8 * (20.8 mm - {joint.thread_insert} / 2 - max({joint.thread_insert} / 2 + 1.7 mm, {joint.width} / 2)), {bearing.seat} / 2 + {wall} + {joint.width} / 2 + 5 mm))", max = 35.0, default = 0.0, step = 0.5 }
+why = { en = "How far the arm leans inward. In line with the middle of the rear axle, both front wheels roll about one point in a turn", de = "Wie weit sich der Hebel nach innen neigt. In einer Linie mit der Mitte der Hinterachse rollen beide Vorderräder in der Kurve um einen Punkt" }
+
+[[fields]]
+id = "arm"
+given = "{steering.arm}"
+ask.length = { min = "({bearing.seat} / 2 + {wall} + {joint.width} / 2 + 1.5 mm + abs({steer_z}) * (abs(tan({steering.caster})) + abs(tan({steering.kingpin_angle}) * sin({steering.toe})))) / cos(abs({angle}) + abs({steering.toe}))", max = "min(70 mm, (20.8 mm - {joint.thread_insert} / 2 - max({joint.thread_insert} / 2 + 1.7 mm, {joint.width} / 2)) / max(-sin({angle}), 0.01))", default = 28.0, step = 0.1 }
+why = { en = "How long the arm is, from the line through both ball joints to the ball of the tie rod, seen from above", de = "Wie lang der Hebel ist, von der Linie durch beide Kugelgelenke bis zur Kugel der Spurstange, von oben gesehen" }
+
+[[fields]]
 id = "depth"
-ask.length = { min = "2 * {bearing.width} + 2.5 mm", max = 30.0, default = 12.0, step = 0.5 }
-why = { en = "How deep it is along the axle", de = "Wie tief er entlang der Achse ist" }
+ask.length = { min = "max(2 * {bearing.width} + 2.5 mm, {joint.thread_insert} / 2 + 1.7 mm + max({joint.thread_insert} / 2 + 1.7 mm, {joint.width} / 2) + max({joint_h} * (abs(tan({steering.kingpin_angle})) + abs(tan({steering.caster}) * sin({steering.toe})) + abs(sin({steering.camber}))), abs({steer_z}) * (abs(tan({steering.kingpin_angle})) + abs(sin({steering.camber}))) + ({arm} + 3 mm) * abs(sin({steering.toe})) - {arm} * sin({angle})))", max = 30.0, default = 12.0, step = 0.5 }
+why = { en = "How deep it is along the axle, without what an arm that leans inward adds", de = "Wie tief er entlang der Achse ist, ohne das, was ein nach innen geneigter Hebel dazugibt" }
 
 [[sizes]]
 id = "round"
@@ -54,22 +86,89 @@ why = { en = "The radius of the block round the bearings", de = "Der Radius des 
 [[sizes]]
 id = "half"
 value = "{joint.thread_insert} / 2 + 1.7 mm"
-why = { en = "Half the width of the posts and the arm: an insert with a wall round it", de = "Die halbe Breite der Pfosten und des Arms: ein Gewindeeinsatz mit einer Wand darum" }
+why = { en = "Half the width of the posts and the arm: an insert with a wall round it", de = "Die halbe Breite der Pfosten und des Hebels: ein Gewindeeinsatz mit einer Wand darum" }
+
+[[sizes]]
+id = "camber"
+value = "{steering.camber}"
+why = { en = "How far the wheel leans: below 0 its top leans in. In its place the upright is turned by minus this about X", de = "Wie weit sich das Rad neigt: Unter 0 neigt es sich oben nach innen. An seinem Platz ist der Achsschenkel um minus so viel um X gedreht" }
+
+[[sizes]]
+id = "toe"
+value = "{steering.toe}"
+why = { en = "How far the wheel points in at its front. In its place the upright is turned by minus this about Z", de = "Wie weit das Rad vorne nach innen zeigt. An seinem Platz ist der Achsschenkel um minus so viel um Z gedreht" }
+
+[[sizes]]
+id = "caster"
+value = "{steering.caster}"
+why = { en = "How far the line through both ball joints leans back at its top", de = "Wie weit sich die Linie durch beide Kugelgelenke oben nach hinten neigt" }
+
+[[sizes]]
+id = "kingpin"
+value = "{steering.kingpin_angle}"
+why = { en = "How far the line through both ball joints leans in at its top", de = "Wie weit sich die Linie durch beide Kugelgelenke oben nach innen neigt" }
+
+[[sizes]]
+id = "post_x"
+value = "{joint_h} * (tan({caster}) * cos({toe}) - tan({kingpin}) * sin({toe}))"
+why = { en = "How far behind the axle the ball of the upper joint lies, and ahead of it that of the lower one", de = "Wie weit hinter der Achse die Kugel des oberen Gelenks liegt, und vor ihr die des unteren" }
+
+[[sizes]]
+id = "post_y"
+value = "{joint_h} * ((tan({caster}) * sin({toe}) + tan({kingpin}) * cos({toe})) * cos({camber}) + sin({camber}))"
+why = { en = "How far inward the ball of the upper joint lies, and outward that of the lower one", de = "Wie weit innen die Kugel des oberen Gelenks liegt, und wie weit außen die des unteren" }
 
 [[sizes]]
 id = "post_h"
-value = "{joint_h} - {joint.eye} / 2"
+value = "{joint_h} * (cos({camber}) - (tan({caster}) * sin({toe}) + tan({kingpin}) * cos({toe})) * sin({camber})) - {joint.eye} / 2"
 why = { en = "How far the posts reach, so that the balls sit on their ends", de = "Wie weit die Pfosten reichen, damit die Kugeln auf ihren Enden sitzen" }
 
 [[sizes]]
+id = "back"
+when = "{side} = rear"
+value = "{steer_z} * tan({caster}) + {arm} * cos({angle})"
+why = { en = "How far behind the axle the tie rod pulls, seen along the car", de = "Wie weit hinter der Achse die Spurstange zieht, entlang des Autos gesehen" }
+
+[[sizes]]
+id = "back"
+when = "{side} = front"
+value = "{steer_z} * tan({caster}) - {arm} * cos({angle})"
+why = { en = "How far behind the axle the tie rod pulls, seen along the car: below 0 is ahead of it", de = "Wie weit hinter der Achse die Spurstange zieht, entlang des Autos gesehen: Unter 0 ist davor" }
+
+[[sizes]]
+id = "in"
+value = "{steer_z} * tan({kingpin}) + {arm} * sin({angle})"
+why = { en = "How far inward the tie rod pulls, seen across the car", de = "Wie weit innen die Spurstange zieht, quer zum Auto gesehen" }
+
+[[sizes]]
+id = "steer_x"
+value = "{back} * cos({toe}) - {in} * sin({toe})"
+why = { en = "How far behind the axle the ball of the tie rod lies", de = "Wie weit hinter der Achse die Kugel der Spurstange liegt" }
+
+[[sizes]]
+id = "steer_y"
+value = "({back} * sin({toe}) + {in} * cos({toe})) * cos({camber}) + {steer_z} * sin({camber})"
+why = { en = "How far inward the ball of the tie rod lies", de = "Wie weit innen die Kugel der Spurstange liegt" }
+
+[[sizes]]
 id = "arm_top"
-value = "{steer_z} - {joint.eye} / 2"
-why = { en = "The upper side of the arm, where the ball of the tie rod sits", de = "Die Oberseite des Arms, wo die Kugel der Spurstange sitzt" }
+value = "{steer_z} * cos({camber}) - ({back} * sin({toe}) + {in} * cos({toe})) * sin({camber}) - {joint.eye} / 2"
+why = { en = "The upper side of the arm, where the ball of the tie rod sits", de = "Die Oberseite des Hebels, wo die Kugel der Spurstange sitzt" }
 
 [[sizes]]
 id = "arm_t"
 value = "{joint.thread_insert_depth} + 1.8 mm"
-why = { en = "How thick the arm is at its end: the insert goes in all the way", de = "Wie dick der Arm am Ende ist: Der Gewindeeinsatz geht ganz hinein" }
+why = { en = "How thick the arm is at its end: the insert goes in all the way", de = "Wie dick der Hebel am Ende ist: Der Gewindeeinsatz geht ganz hinein" }
+
+[[sizes]]
+id = "way"
+value = "{steer_x} / abs({steer_x})"
+why = { en = "Which way the arm points: 1 is to the rear, and -1 to the front", de = "Wohin der Hebel zeigt: 1 ist nach hinten, und -1 nach vorne" }
+
+[[sizes]]
+id = "inner"
+value = "{half} + 0.6 mm + max({steer_y}, abs({post_y}))"
+why = { en = "How far inward the flat side lies that it prints on: as far as the arm and the posts need", de = "Wie weit innen die flache Seite liegt, auf der er gedruckt wird: so weit, wie der Hebel und die Pfosten es brauchen" }
 
 [[steps]]
 tool = "add_sketch"
@@ -77,7 +176,7 @@ tool = "add_sketch"
 part = "{part}"
 id = "block_outline"
 intent = { en = "The block round the bearings from the wheel's side", de = "Der Block um die Lager von der Seite des Rades" }
-on = { plane = "XZ", offset_mm = "={half}" }
+on = { plane = "XZ", offset_mm = "={inner}" }
 entities = [{ id = "round", circle = { centre_mm = [0, 0], d_mm = "=2 * {round}" } }]
 
 [[steps]]
@@ -87,22 +186,28 @@ part = "{part}"
 id = "block"
 intent = { en = "The block holds both bearings", de = "Der Block hält beide Lager" }
 profile = "block_outline"
-distance_mm = "={depth}"
+distance_mm = "={inner} + {depth} - {half}"
 direction = "reverse"
 operation = "new"
 
+# Each post stands straight for as long as its insert goes in, and then leans
+# to the middle of the block.
 [[steps]]
 tool = "add_sketch"
 [steps.input]
 part = "{part}"
-id = "arms_outline"
-intent = { en = "The posts for the wishbones and the arm for the tie rod from the wheel's side", de = "Die Pfosten für die Querlenker und der Arm für die Spurstange von der Seite des Rades" }
-on = { plane = "XZ", offset_mm = "={half}" }
+id = "posts_outline"
+intent = { en = "The posts for the wishbones from the wheel's side", de = "Die Pfosten für die Querlenker von der Seite des Rades" }
+on = { plane = "XZ", offset_mm = "={inner}" }
 entities = [
-  { id = "upper", line = { from_mm = ["={half}", "={post_h}"], to_mm = ["=-{half}", "={post_h}"] } },
-  { id = "front", line = { from_mm = ["={half}", "=-{post_h}"], to_mm = ["={half}", "={post_h}"] } },
-  { id = "lower", line = { from_mm = ["=-{half}", "=-{post_h}"], to_mm = ["={half}", "=-{post_h}"] } },
-  { id = "rear", line = { from_mm = ["=-{half}", "={post_h}"], to_mm = ["=-{half}", "=-{post_h}"] } },
+  { id = "upper", line = { from_mm = ["={half} - {post_x}", "={post_h}"], to_mm = ["=-{half} - {post_x}", "={post_h}"] } },
+  { id = "upper_rear", line = { from_mm = ["=-{half} - {post_x}", "={post_h}"], to_mm = ["=-{half} - {post_x}", "={post_h} - {joint.thread_insert_depth} - 1.2 mm"] } },
+  { id = "rear", line = { from_mm = ["=-{half} - {post_x}", "={post_h} - {joint.thread_insert_depth} - 1.2 mm"], to_mm = ["={post_x} - {half}", "={joint.thread_insert_depth} + 1.2 mm - {post_h}"] } },
+  { id = "lower_rear", line = { from_mm = ["={post_x} - {half}", "={joint.thread_insert_depth} + 1.2 mm - {post_h}"], to_mm = ["={post_x} - {half}", "=-{post_h}"] } },
+  { id = "lower", line = { from_mm = ["={post_x} - {half}", "=-{post_h}"], to_mm = ["={post_x} + {half}", "=-{post_h}"] } },
+  { id = "lower_front", line = { from_mm = ["={post_x} + {half}", "=-{post_h}"], to_mm = ["={post_x} + {half}", "={joint.thread_insert_depth} + 1.2 mm - {post_h}"] } },
+  { id = "front", line = { from_mm = ["={post_x} + {half}", "={joint.thread_insert_depth} + 1.2 mm - {post_h}"], to_mm = ["={half} - {post_x}", "={post_h} - {joint.thread_insert_depth} - 1.2 mm"] } },
+  { id = "upper_front", line = { from_mm = ["={half} - {post_x}", "={post_h} - {joint.thread_insert_depth} - 1.2 mm"], to_mm = ["={half} - {post_x}", "={post_h}"] } },
 ]
 
 [[steps]]
@@ -111,25 +216,56 @@ tool = "add_extrude"
 part = "{part}"
 id = "posts"
 intent = { en = "A ball joint is screwed to the end of each post", de = "An das Ende jedes Pfostens wird ein Kugelgelenk geschraubt" }
-profile = "arms_outline"
-distance_mm = "=2 * {half}"
+profile = "posts_outline"
+distance_mm = "={inner} + abs({post_y}) + {half}"
 direction = "reverse"
 operation = "add"
+
+# Never flatter than 45 degrees as it prints, and never into the block.
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "swing_outline"
+intent = { en = "The room below the wishbones, seen along the car", de = "Der Raum unter den Querlenkern, entlang des Autos gesehen" }
+on = { plane = "YZ", offset_mm = "=-abs({post_x}) - {half} - 1 mm" }
+entities = [
+  { id = "upper", line = { from_mm = ["=-{post_y} - {half}", "={post_h}"], to_mm = ["=-{inner}", "={post_h} - min({inner} - {post_y} - {half}, {post_h} - {round})"] } },
+  { id = "upper_foot", line = { from_mm = ["=-{inner}", "={post_h} - min({inner} - {post_y} - {half}, {post_h} - {round})"], to_mm = ["=-{inner} - 1 mm", "={post_h} - min({inner} - {post_y} - {half}, {post_h} - {round})"] } },
+  { id = "upper_in", line = { from_mm = ["=-{inner} - 1 mm", "={post_h} - min({inner} - {post_y} - {half}, {post_h} - {round})"], to_mm = ["=-{inner} - 1 mm", "={post_h} + 1 mm"] } },
+  { id = "upper_top", line = { from_mm = ["=-{inner} - 1 mm", "={post_h} + 1 mm"], to_mm = ["=-{post_y} - {half}", "={post_h} + 1 mm"] } },
+  { id = "upper_out", line = { from_mm = ["=-{post_y} - {half}", "={post_h} + 1 mm"], to_mm = ["=-{post_y} - {half}", "={post_h}"] } },
+  { id = "lower", line = { from_mm = ["={post_y} - {half}", "=-{post_h}"], to_mm = ["=-{inner}", "=min({inner} + {post_y} - {half}, {post_h} - {round}) - {post_h}"] } },
+  { id = "lower_foot", line = { from_mm = ["=-{inner}", "=min({inner} + {post_y} - {half}, {post_h} - {round}) - {post_h}"], to_mm = ["=-{inner} - 1 mm", "=min({inner} + {post_y} - {half}, {post_h} - {round}) - {post_h}"] } },
+  { id = "lower_in", line = { from_mm = ["=-{inner} - 1 mm", "=min({inner} + {post_y} - {half}, {post_h} - {round}) - {post_h}"], to_mm = ["=-{inner} - 1 mm", "=-{post_h} - 1 mm"] } },
+  { id = "lower_bottom", line = { from_mm = ["=-{inner} - 1 mm", "=-{post_h} - 1 mm"], to_mm = ["={post_y} - {half}", "=-{post_h} - 1 mm"] } },
+  { id = "lower_out", line = { from_mm = ["={post_y} - {half}", "=-{post_h} - 1 mm"], to_mm = ["={post_y} - {half}", "=-{post_h}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "swing"
+intent = { en = "The wishbones swing down here without touching the posts", de = "Hier schwingen die Querlenker nach unten, ohne die Pfosten zu berühren" }
+profile = "swing_outline"
+distance_mm = "=2 * (abs({post_x}) + {half} + 1 mm)"
+operation = "cut"
 
 [[steps]]
 tool = "add_sketch"
 [steps.input]
 part = "{part}"
 id = "arm_outline"
-intent = { en = "The arm for the tie rod, wide at the block and flat under the ball", de = "Der Arm für die Spurstange, breit am Block und flach unter der Kugel" }
-on = { plane = "XZ", offset_mm = "={half}" }
+intent = { en = "The arm for the tie rod, wide at the block and flat under the ball", de = "Der Hebel für die Spurstange, breit am Block und flach unter der Kugel" }
+on = { plane = "XZ", offset_mm = "={inner}" }
 entities = [
-  { id = "top", line = { from_mm = ["={joint.width} / 2 + 1 mm - {steer_x}", "={arm_top}"], to_mm = ["=-{steer_x} - {half}", "={arm_top}"] } },
-  { id = "end", line = { from_mm = ["=-{steer_x} - {half}", "={arm_top}"], to_mm = ["=-{steer_x} - {half}", "={arm_top} - {arm_t}"] } },
-  { id = "bottom", line = { from_mm = ["=-{steer_x} - {half}", "={arm_top} - {arm_t}"], to_mm = ["={joint.width} / 2 + 1 mm - {steer_x}", "={arm_top} - {arm_t}"] } },
-  { id = "under", line = { from_mm = ["={joint.width} / 2 + 1 mm - {steer_x}", "={arm_top} - {arm_t}"], to_mm = [0, "=-0.8 * {round}"] } },
+  { id = "top", line = { from_mm = ["={way} * ({joint.width} / 2 + 1 mm) - {steer_x}", "={arm_top}"], to_mm = ["=-{steer_x} - {way} * {half}", "={arm_top}"] } },
+  { id = "end", line = { from_mm = ["=-{steer_x} - {way} * {half}", "={arm_top}"], to_mm = ["=-{steer_x} - {way} * {half}", "={arm_top} - {arm_t}"] } },
+  { id = "bottom", line = { from_mm = ["=-{steer_x} - {way} * {half}", "={arm_top} - {arm_t}"], to_mm = ["={way} * ({joint.width} / 2 + 1 mm) - {steer_x}", "={arm_top} - {arm_t}"] } },
+  { id = "under", line = { from_mm = ["={way} * ({joint.width} / 2 + 1 mm) - {steer_x}", "={arm_top} - {arm_t}"], to_mm = [0, "=-0.8 * {round}"] } },
   { id = "root", line = { from_mm = [0, "=-0.8 * {round}"], to_mm = [0, "=0.8 * {round}"] } },
-  { id = "over", line = { from_mm = [0, "=0.8 * {round}"], to_mm = ["={joint.width} / 2 + 1 mm - {steer_x}", "={arm_top}"] } },
+  { id = "over", line = { from_mm = [0, "=0.8 * {round}"], to_mm = ["={way} * ({joint.width} / 2 + 1 mm) - {steer_x}", "={arm_top}"] } },
 ]
 
 [[steps]]
@@ -137,9 +273,9 @@ tool = "add_extrude"
 [steps.input]
 part = "{part}"
 id = "arm"
-intent = { en = "The tie rod pulls and pushes at the end of this arm", de = "Die Spurstange zieht und drückt am Ende dieses Arms" }
+intent = { en = "The tie rod pulls and pushes at the end of this arm", de = "Die Spurstange zieht und drückt am Ende dieses Hebels" }
 profile = "arm_outline"
-distance_mm = "=2 * {half}"
+distance_mm = "={inner} - {steer_y} + {half}"
 direction = "reverse"
 operation = "add"
 
@@ -173,7 +309,7 @@ part = "{part}"
 id = "upper_insert"
 intent = { en = "The screw through the ball of the upper wishbone goes in here", de = "Hier hinein geht die Schraube durch die Kugel des oberen Querlenkers" }
 on = { face = "posts.side[upper]" }
-at = [{ id = "ball", at_mm = [0, 0] }]
+at = [{ id = "ball", at_mm = ["=-{post_x}", "=-{post_y}"] }]
 kind = "heat_insert"
 size = "{joint.thread}"
 
@@ -184,7 +320,7 @@ part = "{part}"
 id = "lower_insert"
 intent = { en = "The screw through the ball of the lower wishbone goes in here", de = "Hier hinein geht die Schraube durch die Kugel des unteren Querlenkers" }
 on = { face = "posts.side[lower]" }
-at = [{ id = "ball", at_mm = [0, 0] }]
+at = [{ id = "ball", at_mm = ["={post_x}", "=-{post_y}"] }]
 kind = "heat_insert"
 size = "{joint.thread}"
 
@@ -195,7 +331,7 @@ part = "{part}"
 id = "steer_insert"
 intent = { en = "The screw through the ball of the tie rod goes in here", de = "Hier hinein geht die Schraube durch die Kugel der Spurstange" }
 on = { face = "arm.side[top]" }
-at = [{ id = "ball", at_mm = ["=-{steer_x}", 0] }]
+at = [{ id = "ball", at_mm = ["=-{steer_x}", "=-{steer_y}"] }]
 kind = "heat_insert"
 size = "{joint.thread}"
 

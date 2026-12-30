@@ -43,16 +43,24 @@ pub struct ReadyField {
     /// The same as a number, for a length.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value_mm: Option<f64>,
+    /// And for an angle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_deg: Option<f64>,
     /// The words it takes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
     /// The least and the most of a length.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range_mm: Option<[f64; 2]>,
+    /// And of an angle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range_deg: Option<[f64; 2]>,
     /// A sensible step within the range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_mm: Option<f64>,
-    /// The component library or another part gives it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_deg: Option<f64>,
+    /// The component library, another part or a steering gives it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub known: bool,
     /// The app cannot know it: ask the user to measure.

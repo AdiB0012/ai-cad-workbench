@@ -11,7 +11,7 @@
 //! - `{wall}`, a field or a size, is the parameter that holds it. A field
 //!   that takes one of a few words, such as `{screw}`, is that word.
 //! - `{motor.length}` is a size of what the field `motor` names: a component
-//!   of the library, a bearing, a thread, or a part of the project.
+//!   of the library, a bearing, a thread, a part or a steering of the project.
 //! - `{fit.loose}` is the clearance on each side of that fit, from the
 //!   part's fit table (AD-04).
 //!
@@ -20,6 +20,7 @@
 
 use std::collections::BTreeMap;
 
+use acw_core::Dimension;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -76,8 +77,8 @@ pub struct Recipe {
     pub steps: Vec<Step>,
 }
 
-/// One question of the form. The answer to a length or a count becomes a
-/// parameter of the project, named after the part and the field.
+/// One question of the form. The answer to a length, an angle or a count
+/// becomes a parameter of the project, named after the part and the field.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Field {
@@ -122,6 +123,10 @@ pub enum Ask {
         made_from: String,
         sizes: BTreeMap<String, [f64; 2]>,
     },
+    /// A steering of the project, or none (F-412). `angles` are those of its
+    /// wheels and king pins that have to lie between a least and a most
+    /// number of degrees.
+    Steering { angles: BTreeMap<String, [f64; 2]> },
     /// One of a few words, such as a thread or a bearing.
     Choice { any: Vec<String>, default: String },
     /// A length in mm.
@@ -131,16 +136,23 @@ pub enum Ask {
         default: Bound,
         step: f64,
     },
+    /// An angle in degrees.
+    Angle {
+        min: Bound,
+        max: Bound,
+        default: Bound,
+        step: f64,
+    },
     /// A whole number.
     Count { min: u32, max: u32, default: u32 },
 }
 
-/// A bound of a length: a number of mm, or an expression over the fields
-/// before it.
+/// A bound of a length or an angle: a number of mm or degrees, or an
+/// expression over the fields before it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum Bound {
-    Mm(f64),
+    Number(f64),
     Expr(String),
 }
 
@@ -193,16 +205,17 @@ impl Recipe {
 }
 
 impl Field {
-    /// How far one step of a length goes.
-    pub fn step_mm(&self) -> Option<f64> {
+    /// What a length or an angle is, and how far one step of it goes.
+    pub fn quantity(&self) -> Option<(Dimension, f64)> {
         match self.ask {
-            Ask::Length { step, .. } => Some(step),
+            Ask::Length { step, .. } => Some((Dimension::LENGTH, step)),
+            Ask::Angle { step, .. } => Some((Dimension::ANGLE, step)),
             _ => None,
         }
     }
 
     /// Whether the answer is kept as a parameter.
     pub fn is_parameter(&self) -> bool {
-        matches!(self.ask, Ask::Length { .. } | Ask::Count { .. })
+        self.quantity().is_some() || matches!(self.ask, Ask::Count { .. })
     }
 }
