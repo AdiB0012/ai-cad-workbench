@@ -679,7 +679,7 @@ export interface VersionView {
 }
 
 /** What of the whole project two versions can differ in, beside what the preview lists. */
-export type AlsoDiffers = 'scale' | 'clearance' | 'components' | 'build_plates' | 'export_resolution' | 'layout';
+export type AlsoDiffers = 'scale' | 'clearance' | 'cables' | 'components' | 'build_plates' | 'export_resolution' | 'layout';
 
 /** The core's versions slice (F-114). */
 export interface VersionsView {
@@ -881,6 +881,8 @@ export interface Slices {
   assembly_order: AssemblyOrderView;
   /** The vehicle's wheelbase, tracks and ground clearance beside their limits (F-411). */
   vehicle: VehicleView;
+  /** What the whole car weighs, where that sits, and its cables (F-406). */
+  balance: BalanceView;
   /** What the parts run into while the joints move (F-113). */
   on_the_way: OnTheWayView;
   /** How each part lies on its target's plate (F-506, F-801). A part without a target that can be used is not in it. */
@@ -2059,6 +2061,8 @@ export interface PreviewView {
   checks: PartChecks[];
   /** What each part of `parts` that the change adds or alters takes to print then (F-510). */
   slicing: PartSlicing[];
+  /** The car's balance as the change leaves it, or `null` when it stays the same (F-406). */
+  balance: BalanceView | null;
 }
 
 /** What the parts take to print (F-510). */
@@ -2568,6 +2572,8 @@ export interface AssemblyOrderView {
   findings: Unreachable[];
   /** How it comes apart. To put it together is the same backwards. */
   steps: OrderStep[];
+  /** Whether each battery comes out with nothing else taken off: the straight way with the least in it, and what is in that (F-406). */
+  batteries: { what: CollisionSide; way: Vec3 | null; by: CollisionSide[] }[];
   /** How many screws, heat inserts and parts were looked at, at every place. */
   screw_count: number;
   insert_count: number;
@@ -2596,6 +2602,113 @@ export type MeasuredIs =
   | { state: 'known'; mm: number; off_mm: number | null; places: string[]; item: string | null }
   /** `no_wheels`: the wheels it is measured between do not stand there yet. `nothing`: no part has a place. */
   | { state: 'checking' | 'no_wheels' | 'nothing' };
+
+/** What the whole car weighs, where that sits and what its axles carry (F-406). Every point is in the project's space. */
+export interface BalanceView {
+  /** Something has a place, so there is something to weigh. */
+  placed: boolean;
+  /** A rebuild is waited for, and what is here is without it. */
+  waits: boolean;
+  /** All that weighs, where it stands. `off_g` is how far the real mass may be off. */
+  all: { mass_g: number; centre_mm: Vec3; off_g: number } | null;
+  printed: BalanceSum;
+  components: BalanceSum;
+  /** Screws, nuts, heat inserts, bearings and shafts. */
+  standard: BalanceSum;
+  /** What is not in the sum. */
+  missing: Uncounted[];
+  axles: AxleLoads;
+  /** The share the front axle is wanted to carry, in %: the parameter `front_weight_pct`. */
+  wanted_pct: number | null;
+  /** How far the front axle is above it, in points, below zero for too little. `null` while it holds, or while nothing is wanted. */
+  off_points: number | null;
+  batteries: BatteryView[];
+  cables: CableView[];
+  /** The components a cable can go to. */
+  ends: CableEndView[];
+}
+
+export interface BalanceSum {
+  mass_g: number;
+  count: number;
+}
+
+/** Why something is not in the sum. */
+export type NoWeight = 'unknown' | 'no_target' | 'not_built' | 'waits' | 'empty' | 'refused' | 'nowhere' | 'not_drawn';
+
+/** Something that is not in the sum. */
+export interface Uncounted {
+  why: NoWeight;
+  /** The part itself, or the one that holds `item`. `null` for something to buy that no part holds. */
+  part: string | null;
+  item: BoughtItem | null;
+  count: number;
+  /** What all of them weigh, where that is known all the same. */
+  mass_g: number | null;
+}
+
+/** The two axles and what they carry. */
+export type AxleLoads =
+  /** `none`: no two wheels stand behind each other, and the skeleton has no axles either. `more`: there are more than two. */
+  | { state: 'none' | 'more' }
+  | {
+      state: 'two';
+      /** The axis the car is long along: 0 is X, 1 is Y. Ahead is towards the front axle. */
+      along: 0 | 1;
+      rear_mm: number;
+      front_mm: number;
+      /** Where each axle's load goes into the ground, in the middle of the car. */
+      rear_at_mm: Vec3;
+      front_at_mm: Vec3;
+      /** Taken from the wheels, and not from the skeleton. */
+      from_wheels: boolean;
+      /** `null` while nothing weighs. `off_points` is how far the real split may be off. */
+      split: { front_g: number; rear_g: number; front_pct: number; off_points: number } | null;
+      /** How far the centre of mass is ahead of the rear axle, to the left of the middle, and above the ground. */
+      centre: { ahead_mm: number; left_mm: number; above_mm: number } | null;
+    };
+
+/** A battery in the car: the one heavy thing that can still go somewhere else. */
+export interface BatteryView {
+  place: string;
+  part: string;
+  /** The feature that holds it, for one that sits in a part. */
+  item: string | null;
+  mass_g: number | null;
+  /** Its middle. */
+  at_mm: Vec3;
+  /** By how many points the front axle gains when it goes 10 mm ahead. */
+  points_per_10_mm: number | null;
+  /** How far ahead it goes to meet the wanted split, below zero for back. `null` where it would have to go past an axle, or nothing is wanted. */
+  to_wanted_mm: number | null;
+  /** It stands on the skeleton by itself, so it can be pushed. */
+  moves: boolean;
+}
+
+/** One end of a cable: a component at a place, or `item` in the part there. */
+export interface CableEnd {
+  place: string;
+  item?: string;
+}
+
+/** A component a cable can go to. */
+export interface CableEndView {
+  place: string;
+  item: string | null;
+  component: BoughtItem;
+  /** Its spec says where a cable leaves it. Else it is taken to be its middle. */
+  plug_known: boolean;
+}
+
+/** A cable, and how long it has to be. */
+export interface CableView {
+  name: string;
+  from: CableEnd;
+  to: CableEnd;
+  margin_pct: number;
+  /** `null` while one of its ends stands nowhere. `cut_mm` is the way with its margin, rounded up. */
+  run: { way_mm: number; cut_mm: number; corners: Vec3[]; plugs_known: boolean } | null;
+}
 
 /** A part on the plate it is made for (F-506, F-801, F-802). */
 export interface OnPlate {

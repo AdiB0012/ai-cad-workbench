@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { NO_ORDER } from './assembly-order';
+import { NO_BALANCE } from './balance';
 import { NO_COLLISIONS } from './collisions';
 import { createMockCore, defaultModels, emptyChat } from './core/mock';
 import { noAnalysis } from './core/mock-analysis';
@@ -29,6 +30,7 @@ const EMPTY: Slices = {
   collisions: NO_COLLISIONS,
   assembly_order: NO_ORDER,
   vehicle: { measures: [], left_out: [] },
+  balance: NO_BALANCE,
   on_the_way: NO_WAYS,
   plates: [],
   build_plates: { plates: [], parts: [], to_arrange: [] },

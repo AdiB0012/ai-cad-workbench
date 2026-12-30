@@ -28,6 +28,8 @@
     const { mass_g, centre_of_mass_mm } = core.analysis;
     if (tool === 'mass' && mass_g !== null) return massText(mass_g);
     if (tool === 'centre' && centre_of_mass_mm) return centreText(centre_of_mass_mm);
+    // With what is bought, which the masses of the parts leave out (F-406).
+    if (tool === 'balance' && core.balance.all) return massText(core.balance.all.mass_g);
     return '';
   });
 </script>
@@ -53,7 +55,7 @@
             {@const count = core.analysis.parts.find((p) => p.part === id)?.count ?? 1}
             <li data-analyze-part={id} oncontextmenu={(event) => void showPartMenu(core, menu, event, id)}>
               <ActionButton id={`analyze.part.${id}`} variant="text">
-                <span class="name">{partName(id)}{#if count > 1 && tool === 'mass'}<span class="times">{t('analyze.times', { count })}</span>{/if}</span>
+                <span class="name">{partName(id)}{#if count > 1 && (tool === 'mass' || tool === 'balance')}<span class="times">{t('analyze.times', { count })}</span>{/if}</span>
                 <span class="value num">{row.value}</span>
                 {#if row.note}<span class="note" class:warns={row.warns}>{row.note}</span>{/if}
               </ActionButton>

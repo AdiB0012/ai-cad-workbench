@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use acw_core::{
-    Blueprint, Decision, Element, Interface, Layout, MovingJoint, Placement, Plates, Prices,
+    Blueprint, Cable, Decision, Element, Interface, Layout, MovingJoint, Placement, Plates, Prices,
     ProjectPlan, ReferenceFile, Resolution, Variants, assembly, blueprint, decisions, interface,
     layout as project_layout, plates, prices, project_plan, reference, skeleton, variants,
 };
@@ -116,8 +116,8 @@ struct InterfacesFile {
     interfaces: BTreeMap<String, Interface>,
 }
 
-/// `assembly.json`: where each part stands, and the joints between them
-/// (F-111).
+/// `assembly.json`: where each part stands, the joints between them (F-111)
+/// and the cables between the bought ones (F-406).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AssemblyFile {
@@ -125,6 +125,8 @@ struct AssemblyFile {
     placements: BTreeMap<String, Placement>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     joints: BTreeMap<String, MovingJoint>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    cables: BTreeMap<String, Cable>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     clearance_mm: Option<f64>,
 }
@@ -136,6 +138,8 @@ pub struct Assembly {
     pub placements: BTreeMap<String, Placement>,
     /// What moves between them, by the joint's name (F-111).
     pub joints: BTreeMap<String, MovingJoint>,
+    /// Which components are connected, by the cable's name (F-406).
+    pub cables: BTreeMap<String, Cable>,
     /// The air the user wants between the placed parts, in mm (F-112).
     pub clearance_mm: Option<f64>,
 }
@@ -517,8 +521,9 @@ impl Project {
         write_atomic(&path, &to_json(&path, &file)?)
     }
 
-    /// What `assembly.json` holds: the placements by id and the joints by name
-    /// (F-111), and the clearance between the parts (F-112). A project without the file has none.
+    /// What `assembly.json` holds: the placements by id, the joints and the
+    /// cables by name, and the clearance between the parts (F-111, F-112,
+    /// F-406). A project without the file has none.
     pub fn read_assembly(&self) -> Result<Assembly, Error> {
         let path = self.root.join(layout::ASSEMBLY);
         let file = read_versioned::<AssemblyFile>(&path, assembly::SCHEMA_VERSION)?;
@@ -526,6 +531,7 @@ impl Project {
             .map(|file| Assembly {
                 placements: file.placements,
                 joints: file.joints,
+                cables: file.cables,
                 clearance_mm: file.clearance_mm,
             })
             .unwrap_or_default())
@@ -542,6 +548,7 @@ impl Project {
             schema_version: assembly::SCHEMA_VERSION,
             placements: assembly.placements,
             joints: assembly.joints,
+            cables: assembly.cables,
             clearance_mm: assembly.clearance_mm,
         };
         write_atomic(&path, &to_json(&path, &file)?)

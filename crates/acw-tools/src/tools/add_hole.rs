@@ -525,7 +525,7 @@ impl Tool for AddHole {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter.",
+        summary: "Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too. Only a plain hole takes a diameter.",
         requirements: &["F-503", "F-501", "F-101", "F-505"],
         errors: &FEATURE_ERRORS,
     };

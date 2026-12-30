@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A: full definitions of the 58 most-used tools, and of measure_cut, record_print, report_failure, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan, set_decisions, set_prices, export_shopping_list, keep_reference, add_import, set_blueprint, set_scale, arrange_plates, change_plates, record_plate, export_plate and start_print, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A: full definitions of the 58 most-used tools, and of measure_cut, record_print, report_failure, report_fit, apply_calibration, accept_warning, set_clearance, set_cable, nudge_part, set_project_plan, set_decisions, set_prices, export_shopping_list, keep_reference, add_import, set_blueprint, set_scale, arrange_plates, change_plates, record_plate, export_plate and start_print, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -1651,7 +1651,7 @@
         "core",
         "rules"
       ],
-      "summary": "Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer such a question.",
+      "summary": "Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer why.",
       "requirements": [
         "F-208",
         "F-207",
@@ -2278,7 +2278,7 @@
         "worker",
         "rules"
       ],
-      "summary": "Volume, and estimated mass, centre of mass and inertia for the part's material, walls and infill (F-600).",
+      "summary": "Volume, and estimated mass, centre of mass and inertia as printed (F-600).",
       "requirements": [
         "F-600",
         "F-502"
@@ -2402,7 +2402,7 @@
         "worker",
         "rules"
       ],
-      "summary": "Which placed parts collide, are too close, do not fit their space or cannot be assembled (F-112, F-407).",
+      "summary": "Which placed parts collide, are too close, do not fit their space or cannot be assembled (F-112).",
       "requirements": [
         "F-112",
         "F-113",
@@ -3324,6 +3324,279 @@
       }
     },
     {
+      "name": "check_balance",
+      "version": 1,
+      "group": "analysis",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker",
+        "rules"
+      ],
+      "summary": "The car's weight, axle split and cable lengths (F-406).",
+      "requirements": [
+        "F-406"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "axles": {
+            "additionalProperties": false,
+            "description": "Left out for a project without two axles.",
+            "properties": {
+              "above_ground_mm": {
+                "type": "number"
+              },
+              "ahead_mm": {
+                "description": "The centre of mass, ahead of the rear axle.",
+                "type": "number"
+              },
+              "front_g": {
+                "type": "number"
+              },
+              "front_pct": {
+                "type": "number"
+              },
+              "off_pct": {
+                "description": "How far that may be off, since the masses are estimates.",
+                "type": "number"
+              },
+              "rear_g": {
+                "type": "number"
+              },
+              "wanted_pct": {
+                "description": "What the parameter front_weight_pct wants.",
+                "type": "number"
+              }
+            },
+            "required": [
+              "front_g",
+              "rear_g",
+              "front_pct",
+              "off_pct",
+              "ahead_mm",
+              "above_ground_mm"
+            ],
+            "type": "object"
+          },
+          "batteries": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "ahead_to_wanted_mm": {
+                  "description": "How far ahead it goes for the wanted split. Left out when it would pass an axle.",
+                  "type": "number"
+                },
+                "front_pct_per_10_mm": {
+                  "description": "How many points the front axle gains when it goes 10 mm ahead.",
+                  "type": "number"
+                },
+                "item": {
+                  "type": "string"
+                },
+                "place": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "place"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "cables": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cut_mm": {
+                  "description": "With its margin. Left out while an end is not in the project.",
+                  "type": "number"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "centre_of_mass_mm": {
+            "description": "In the project's space.",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "complete": {
+            "description": "Nothing is missing from the sum.",
+            "type": "boolean"
+          },
+          "components_g": {
+            "type": "number"
+          },
+          "mass_g": {
+            "description": "All that is weighed.",
+            "type": "number"
+          },
+          "not_counted": {
+            "description": "What is missing from it.",
+            "items": {
+              "additionalProperties": false,
+              "description": "Something the sum leaves out.",
+              "properties": {
+                "count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "item": {
+                  "description": "The bought part, such as `M3 × 8 screw`; left out for the part itself.",
+                  "type": "string"
+                },
+                "part": {
+                  "type": "string"
+                },
+                "why": {
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "not_built"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "const": "unknown",
+                      "description": "Nobody said what it weighs.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "no_target",
+                      "description": "Made for no printer and material yet.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "waits",
+                      "description": "Its rebuild is still to come.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "empty",
+                      "description": "No body yet.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "refused",
+                      "description": "No estimate can be made with its target.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "nowhere",
+                      "description": "It has no place in the project, or fewer than there are pieces.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "not_drawn",
+                      "description": "A hole asks for it, and nobody drew it.",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "why",
+                "count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "off_g": {
+            "description": "How far that may be off.",
+            "type": "number"
+          },
+          "printed_g": {
+            "type": "number"
+          },
+          "standard_g": {
+            "description": "Screws, nuts, inserts, bearings and shafts.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "complete",
+          "mass_g",
+          "off_g",
+          "printed_g",
+          "components_g",
+          "standard_g",
+          "not_counted",
+          "batteries",
+          "cables"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {},
+        "measure": {
+          "axles": {
+            "above_ground_mm": 41.7,
+            "ahead_mm": 118.6,
+            "front_g": 521.2,
+            "front_pct": 44.0,
+            "off_pct": 0.7,
+            "rear_g": 663.4,
+            "wanted_pct": 45.0
+          },
+          "batteries": [
+            {
+              "ahead_to_wanted_mm": 9.1,
+              "front_pct_per_10_mm": 1.1,
+              "place": "battery"
+            }
+          ],
+          "cables": [
+            {
+              "cut_mm": 145.0,
+              "name": "battery_lead"
+            }
+          ],
+          "centre_of_mass_mm": [
+            -16.4,
+            0.8,
+            41.7
+          ],
+          "complete": false,
+          "components_g": 861.0,
+          "mass_g": 1184.6,
+          "not_counted": [
+            {
+              "count": 1,
+              "item": "Example R4 receiver",
+              "part": "receiver",
+              "why": "unknown"
+            }
+          ],
+          "off_g": 31.2,
+          "printed_g": 298.4,
+          "standard_g": 25.2
+        }
+      }
+    },
+    {
       "name": "ask_questions",
       "version": 1,
       "group": "project",
@@ -3780,7 +4053,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Another range or face for a check of the plan that fails though the part is right (F-204, AD-18). It has to hold on the build as it is, and the user decides.",
+      "summary": "Another range or face for a check of the plan that fails though the part is right (F-204). It has to hold on the build as it is, and the user decides.",
       "requirements": [
         "F-204"
       ],
@@ -3919,7 +4192,7 @@
                 },
                 "task": {
                   "type": "boolean",
-                  "description": "No part, but something to do, such as a test print."
+                  "description": "Something to do, such as a test print."
                 },
                 "needs": {
                   "type": "array",
@@ -6754,7 +7027,7 @@
         "core"
       ],
       "feature_type": "sketch",
-      "summary": "A sketch on a base plane or a planar face. Draw a rect, slot, polygon, circle, wing or closed spline as one entity, and other outlines from lines and arcs (Appendix B, 4.2).",
+      "summary": "A sketch on a base plane or a planar face. Draw a rect, slot, polygon, circle, wing or closed spline as one entity, and other outlines from lines and arcs.",
       "requirements": [
         "F-101",
         "F-106"
@@ -10799,7 +11072,7 @@
         "worker"
       ],
       "fit_critical": true,
-      "summary": "What two parts share where they meet, defined once (F-118): holes, joint and outline, on a plane of the skeleton. A change reaches both parts. What a call leaves out stays; the name alone removes it.",
+      "summary": "What two parts share where they meet (F-118): holes, joint and outline, on a plane of the skeleton. A change reaches both parts. What a call leaves out stays; the name alone removes it.",
       "requirements": [
         "F-118",
         "F-119"
@@ -11069,7 +11342,7 @@
         "worker"
       ],
       "fit_critical": true,
-      "summary": "Give a part its side of an interface (F-118): the holes or pins of its joint, sized by the part's fit table, or its outline as a sketch. The app works out where they lie, and both parts then follow set_interface.",
+      "summary": "Give a part its side of an interface (F-118): the holes or pins of its joint, sized by the part's fit table, or its outline as a sketch. The app works out where they lie, and both follow set_interface.",
       "requirements": [
         "F-118",
         "F-503"
@@ -11315,6 +11588,205 @@
       }
     },
     {
+      "name": "nudge_part",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user pushes a part that stands on the skeleton along the project's axes. What its place follows, it still follows.",
+      "requirements": [
+        "F-406",
+        "F-119"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "by_mm": {
+            "description": "How far, along the project's X, Y and Z.",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "place": {
+            "$ref": "#/$defs/id",
+            "description": "Where the part stands."
+          }
+        },
+        "required": [
+          "place",
+          "by_mm"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `nudge_part@1` reports.",
+        "properties": {
+          "offset": {
+            "description": "How far it now is from what it stands on, as the project keeps it.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "part": {
+            "type": "string"
+          },
+          "place": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "part",
+          "offset"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "by_mm": [
+            10.0,
+            0.0,
+            0.0
+          ],
+          "place": "battery"
+        },
+        "measure": {
+          "offset": [
+            "wheelbase / 3 + 10 mm",
+            "0 mm",
+            "2 mm"
+          ],
+          "part": "battery",
+          "place": "battery"
+        }
+      }
+    },
+    {
+      "name": "set_cable",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user says which two components a cable connects and how much longer than its way it is, or takes the cable out.",
+      "requirements": [
+        "F-406"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "additionalProperties": false,
+            "description": "Left out with `to`: the cable goes.",
+            "properties": {
+              "item": {
+                "$ref": "#/$defs/id",
+                "description": "The feature that holds it, for one that sits in a printed part. Left out: the part is the component."
+              },
+              "place": {
+                "$ref": "#/$defs/id",
+                "description": "Where its part stands."
+              }
+            },
+            "required": [
+              "place"
+            ],
+            "type": "object"
+          },
+          "margin_pct": {
+            "description": "How much longer it is than its way. Default: 10 %.",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          },
+          "name": {
+            "$ref": "#/$defs/id",
+            "description": "Such as battery_lead. A cable of this name is replaced."
+          },
+          "to": {
+            "additionalProperties": false,
+            "description": "One end of a cable: a component in the project.",
+            "properties": {
+              "item": {
+                "$ref": "#/$defs/id",
+                "description": "The feature that holds it, for one that sits in a printed part. Left out: the part is the component."
+              },
+              "place": {
+                "$ref": "#/$defs/id",
+                "description": "Where its part stands."
+              }
+            },
+            "required": [
+              "place"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `set_cable@1` reports.",
+        "properties": {
+          "margin_pct": {
+            "description": "The margin now; none for a cable that went.",
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "from": {
+            "place": "battery"
+          },
+          "margin_pct": 10.0,
+          "name": "battery_lead",
+          "to": {
+            "item": "esc",
+            "place": "chassis"
+          }
+        },
+        "measure": {
+          "margin_pct": 10.0,
+          "name": "battery_lead"
+        }
+      }
+    },
+    {
       "name": "add_hole",
       "version": 1,
       "group": "manufacturing",
@@ -11326,7 +11798,7 @@
       ],
       "feature_type": "hole",
       "fit_critical": true,
-      "summary": "Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter.",
+      "summary": "Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too. Only a plain hole takes a diameter.",
       "requirements": [
         "F-503",
         "F-501",
@@ -12150,7 +12622,7 @@
       ],
       "feature_type": "alignment_pin",
       "fit_critical": true,
-      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, in the sizes of a dowel pin (ISO 8734): 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm.",
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, in dowel pin sizes (ISO 8734): 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm.",
       "requirements": [
         "F-503",
         "F-501",
@@ -12686,7 +13158,7 @@
       ],
       "fit_critical": true,
       "feature_type": "gear",
-      "summary": "A spur gear from its pitch and teeth (F-410): printed, or bought:true for a metal one such as a motor's pinion, a reference. Give the shaft's own diameter; the app adds the fit. gear_mesh places two that run together.",
+      "summary": "A spur gear from its pitch and teeth (F-410): printed, or bought:true for a metal one such as a motor's pinion. Give the shaft's own diameter; the app adds the fit. gear_mesh places two that run together.",
       "requirements": [
         "F-410",
         "F-101",
@@ -13747,7 +14219,7 @@
         "core",
         "rules"
       ],
-      "summary": "What a hole kind and size, or a fit class, comes to in the part's fit table, before it is used (F-501).",
+      "summary": "What a hole kind and size, or a fit class, comes to in the part's fit table (F-501).",
       "requirements": [
         "F-501",
         "F-503",
@@ -14011,7 +14483,7 @@
             "description": "A part whose own target counts, not the project's."
           },
           "printer": {
-            "description": "Another printer than the target's, as the target picker asks before it is set.",
+            "description": "Another printer than the target's.",
             "type": "string"
           },
           "temperature_c": {
@@ -14587,7 +15059,7 @@
         "worker",
         "rules"
       ],
-      "summary": "Print checks of a part for its target, as it lies on the plate (F-504, F-505, F-802).",
+      "summary": "Print checks of a part for its target, as it lies on the plate (F-504).",
       "requirements": [
         "F-504",
         "F-802",
@@ -15256,7 +15728,7 @@
         "rules",
         "core"
       ],
-      "summary": "Optimize a finished part for printing: lay it the best way, then make every print fix it still needs (F-505, F-506).",
+      "summary": "Optimize a finished part for printing: lay it the best way, then make every print fix it still needs (F-505).",
       "requirements": [
         "F-505",
         "F-506"
@@ -16438,7 +16910,7 @@
         "additionalProperties": false,
         "properties": {
           "text": {
-            "description": "Words of its kind, maker or model, such as servo.",
+            "description": "Its kind, maker or model, such as servo.",
             "maxLength": 100,
             "minLength": 1,
             "type": "string"
@@ -16579,7 +17051,7 @@
         "worker"
       ],
       "feature_type": "component",
-      "summary": "A bought component at its real size, to design around (F-404, F-407). It is in no volume, check or export and cuts nothing. add_hole at its feature drills its mounting holes.",
+      "summary": "A bought component at its real size, to design around (F-404). It is in no volume, check or export and cuts nothing. add_hole at its feature drills its mounting holes.",
       "requirements": [
         "F-404",
         "F-407",
@@ -17242,7 +17714,7 @@
       "executor": [
         "worker"
       ],
-      "summary": "Writes a part as STEP, STL or 3MF to exports/ (F-702), never over another version of it (AD-14, F-209).",
+      "summary": "Writes a part as STEP, STL or 3MF to exports/ (F-702), never over another version of it.",
       "requirements": [
         "F-702",
         "F-509",

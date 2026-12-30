@@ -145,7 +145,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(line(page, 'Material')).toHaveText('PLA, 1.24 g/cm³');
       await expect(line(page, 'Infill')).toHaveText('15 %');
       await expect(results(page)).toContainText('within about ±15 % of it');
-      await expect(results(page)).toContainText('other bought parts are not weighed');
+      await expect(results(page)).toContainText('Balance weighs everything, with screws');
       await expect(project(page).locator('[data-analyze-part]')).toHaveCount(10);
       await expect(row(page, 'wheel')).toContainText('× 4');
       await picture(page, info, `mass, ${colorScheme}`);
@@ -366,7 +366,7 @@ test('the mode speaks German', async ({ page }, info) => {
   await page.getByRole('dialog').getByRole('combobox').fill('Deutsch');
   await page.keyboard.press('Enter');
   const tools = page.getByRole('toolbar', { name: 'Werkzeuge der Analyse' });
-  await expect(tools.getByRole('button')).toHaveText(['Masse', 'Schwerpunkt', 'Festigkeit', 'Überhangkarte', 'Vergleichen']);
+  await expect(tools.getByRole('button')).toHaveText(['Masse', 'Schwerpunkt', 'Balance', 'Festigkeit', 'Überhangkarte', 'Vergleichen']);
   await tools.getByRole('button', { name: 'Überhangkarte' }).click();
   await expect(page.getByRole('region', { name: 'Was die Farben bedeuten' })).toContainText('braucht Stützen');
   // The bar does not run under the view menu or out of the view.

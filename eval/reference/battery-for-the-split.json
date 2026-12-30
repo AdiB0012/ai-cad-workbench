@@ -1,0 +1,122 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The battery flat on the chassis plate, where the front axle carries 45 % of the weight",
+            "steps": [
+              "Set the wanted share as a parameter, front_weight_pct",
+              "Stand the battery on chassis_top and read the balance",
+              "Move it along the car by what the balance says"
+            ],
+            "tools": ["set_parameter", "place_part", "check_balance"],
+            "assertions": [
+              {
+                "id": "along",
+                "kind": "position",
+                "part": "battery",
+                "place": "battery",
+                "axis": "X",
+                "min_mm": -90,
+                "max_mm": 90
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The wanted share first, and the battery somewhere on the plate.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "front_weight_pct",
+            "value": "45",
+            "intent": "The share of the weight the front axle carries, in %"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "battery",
+            "component": "gens-ace-redline-2s-5000",
+            "on": {"skeleton": "chassis_top"},
+            "offset_mm": [30, 0, 0],
+            "intent": "The battery lies flat on the plate, lengthwise"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Now what the car weighs, and how far the battery has to go.",
+      "calls": [{"tool": "check_balance", "input": {}}]
+    },
+    {
+      "text": "It goes back by what the balance says.",
+      "calls": [
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "battery",
+            "on": {"skeleton": "chassis_top"},
+            "offset_mm": [20.4, 0, 0],
+            "intent": "Where the front axle carries 45 % of the weight"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The battery lies flat on the plate where the front wheels carry 45 % of the weight. Printed parts are weighed by an estimate, so put the finished car on two scales once."
+    },
+    {
+      "text": "The battery goes further ahead.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The battery further ahead, so that the front axle carries 48 %",
+            "steps": ["Set the wanted share to 48 %, read the balance and move the battery by what it says"],
+            "tools": ["set_parameter", "place_part", "check_balance"],
+            "assertions": [
+              {
+                "id": "along",
+                "kind": "position",
+                "part": "battery",
+                "place": "battery",
+                "axis": "X",
+                "min_mm": -90,
+                "max_mm": 120
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The new share, and what it asks for.",
+      "calls": [
+        {"tool": "set_parameter", "input": {"name": "front_weight_pct", "value": "48"}},
+        {"tool": "check_balance", "input": {}}
+      ]
+    },
+    {
+      "text": "Ahead by that much.",
+      "calls": [
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "battery",
+            "on": {"skeleton": "chassis_top"},
+            "offset_mm": [42.5, 0, 0],
+            "intent": "Where the front axle carries 48 % of the weight"
+          }
+        }
+      ]
+    },
+    {"text": "The front wheels carry 48 % of the weight now."}
+  ]
+}

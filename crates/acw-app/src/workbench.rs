@@ -83,7 +83,7 @@ use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_store::versions::Reason;
-use acw_tools::geometry::{Aside, Enough, PlateNow, Question, TestPiece, Vehicle};
+use acw_tools::geometry::{Aside, Balance, Enough, PlateNow, Question, TestPiece, Vehicle};
 use acw_tools::layout::Tried;
 use acw_tools::layouts::SharedLayouts;
 use acw_tools::mass::Weight;
@@ -208,6 +208,9 @@ pub struct Slices {
     pub assembly_order: AssemblyOrderView,
     /// The vehicle's measures beside their limits (F-411).
     pub vehicle: Vehicle,
+    /// What the car weighs, what its axles carry, and how long its cables are
+    /// (F-406).
+    pub balance: Balance,
     /// What the parts run into while the joints move (F-113).
     pub on_the_way: OnTheWayView,
     /// The files the project brought in, its blueprints and its scale
@@ -1107,6 +1110,10 @@ pub struct Workbench {
     assembly_order: AssemblyOrderView,
     /// The vehicle's measures (F-411).
     vehicle: Vehicle,
+    /// What the car weighs and what its axles carry (F-406).
+    balance: Balance,
+    /// The same with a change that waits for the user.
+    ghost_balance: Option<Balance>,
     on_the_way: OnTheWayView,
     /// The files of `references.lock` that the project's folder lacks
     /// (F-709).
@@ -1351,6 +1358,8 @@ impl Workbench {
             collisions: CollisionsView::default(),
             assembly_order: AssemblyOrderView::default(),
             vehicle: Vehicle::default(),
+            balance: Balance::default(),
+            ghost_balance: None,
             on_the_way: OnTheWayView::default(),
             missing: BTreeSet::new(),
             target_changes: TargetChanges::default(),
@@ -2751,6 +2760,8 @@ impl Workbench {
         self.collisions = CollisionsView::default();
         self.assembly_order = AssemblyOrderView::default();
         self.vehicle = Vehicle::default();
+        self.balance = Balance::default();
+        self.ghost_balance = None;
         self.on_the_way = OnTheWayView::default();
         self.target_changes = TargetChanges::default();
         self.selection.clear();
@@ -3009,6 +3020,8 @@ impl Workbench {
         self.collisions = CollisionsView::default();
         self.assembly_order = AssemblyOrderView::default();
         self.vehicle = Vehicle::default();
+        self.balance = Balance::default();
+        self.ghost_balance = None;
         self.on_the_way = OnTheWayView::default();
         self.target_changes = TargetChanges::default();
         self.selection.clear();
@@ -3972,6 +3985,7 @@ impl Workbench {
     ) -> Result<EditDraft, Failure> {
         self.nothing_compared()?;
         let meter = self.meter.clone();
+        let never = crate::assembly_order::left_out(&failed_parts(&self.view));
         let Open { path, .. } = self.open_mut()?;
         let requests = requests(path, calls, at)?;
         check_base(path, based_on)?;
@@ -3980,13 +3994,17 @@ impl Workbench {
             || path.preview_all(&requests, based_on),
         );
         let committed = path.transactions().state().clone();
+        let balance = (previewed.as_ref()).map(|after| path.balance_of(&after.model, &never));
         let preview = previewed.map(|after| {
             let ghost: Vec<Viewed> = altered(&viewed_keys(&self.view), after.shown)
                 .into_iter()
                 .map(|(part, shown)| viewed(part, shown, None))
                 .collect();
             let stood = crate::assembly::stood(&after.model, after.placed, &[], &BTreeMap::new());
-            self.change_to(&committed, &after.model, &ghost, &stood)
+            PreviewView {
+                balance: balance.filter(|after| *after != self.balance),
+                ..self.change_to(&committed, &after.model, &ghost, &stood)
+            }
         });
         Ok(EditDraft {
             result: EditResult::of_all(answers),
@@ -5389,6 +5407,7 @@ impl Workbench {
                     collisions: self.collisions.clone(),
                     assembly_order: self.assembly_order.clone(),
                     vehicle: self.vehicle.clone(),
+                    balance: self.balance.clone(),
                     on_the_way: self.on_the_way.clone(),
                     imports: crate::imports::view(
                         state,
@@ -5552,6 +5571,7 @@ impl Workbench {
         preview.checks = checks.cloned().collect();
         let slicing = self.slicing.parts(Of::Staged).iter();
         preview.slicing = slicing.filter(|s| altered(&s.part)).cloned().collect();
+        preview.balance = self.ghost_balance.clone();
         Some(preview)
     }
 
@@ -5821,6 +5841,8 @@ impl Workbench {
         self.collisions = CollisionsView::default();
         self.assembly_order = AssemblyOrderView::default();
         self.vehicle = Vehicle::default();
+        self.balance = Balance::default();
+        self.ghost_balance = None;
         self.on_the_way = OnTheWayView::default();
         let Phase::Open(open) = &mut self.phase else {
             return;
@@ -5829,6 +5851,7 @@ impl Workbench {
         self.assembly_order = crate::assembly_order::view(&mut open.path, &of_model);
         let never = crate::assembly_order::left_out(&of_model);
         self.vehicle = open.path.vehicle(&never, false);
+        self.balance = open.path.balance(&never);
         self.on_the_way = crate::on_the_way::view(&mut open.path, &of_model);
         // A catalog is replaced whole, so one whose writer panicked is still
         // whole.
@@ -5837,6 +5860,9 @@ impl Workbench {
         self.checks = crate::checks::view(path, Of::Saved, &of_model, run, &catalog);
         if let Some(failed) = of_ghost.filter(|_| path.transactions().is_staging()) {
             self.ghost_checks = crate::checks::view(path, Of::Staged, &failed, run, &catalog);
+            let staged = path.transactions().view().clone();
+            let after = path.balance_of(&staged, &crate::assembly_order::left_out(&failed));
+            self.ghost_balance = Some(after).filter(|after| *after != self.balance);
         }
     }
 
@@ -7218,6 +7244,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         collisions,
         assembly_order,
         vehicle,
+        balance,
         on_the_way,
         imports,
         slicing,

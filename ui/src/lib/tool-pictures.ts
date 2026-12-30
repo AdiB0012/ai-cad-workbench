@@ -317,6 +317,11 @@ const SCENES: Record<BarTool, () => Scene> = {
     after: [...bracket('ghost'), line('guide', [-3, 0, 6], [-3, 0, 0]), ...centre([-3, 0, 6])],
     about: [0, -8],
   }),
+  balance: () => {
+    const car = [...WHEELS.map((x) => wheel(x, 12, 8)), upright('b', rect(-24, -8, 24, 8), 7, 10), ...WHEELS.map((x) => wheel(x, -12, 8))];
+    const battery = (role: Role, x: number): Solid => upright(role, rect(x - 7, -6, x + 7, 6), 10, 17);
+    return { before: [...car, battery('a', -13)], after: [...car, battery('ghost', -13), battery('a', 9), ...centre([2, 0, 25])], about: [0, -10] };
+  },
   strength: () => ({ before: beam('b', 0), after: [...beam('a', 11), { arrow: [18, 0], from: 28, to: 12 }], about: [0, -10] }),
   overhang: () => ({ before: cup('b', 'b'), after: cup('mild', 'steep'), about: [0, -12] }),
   compare: () => ({

@@ -334,6 +334,77 @@ pub fn take_apart(
     Ok(out)
 }
 
+/// How one thing comes out by itself, with everything else where it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Alone {
+    /// The first way that is free, else the one with the least in it.
+    pub way: Option<usize>,
+    /// What is in its way there, and the screws that go through it. Nothing
+    /// for a thing that comes out.
+    pub by: Vec<usize>,
+}
+
+/// Whether the thing `item` comes out in one straight line while nothing else
+/// is taken off, as a battery has to (F-406): along the first `common` ways
+/// and those of its place, the first that is free.
+pub fn out_alone(
+    item: usize,
+    items: &[Item],
+    places: &[Place],
+    common: usize,
+    ways: &mut dyn Ways,
+) -> Result<Alone, Waits> {
+    let own = items[item].place;
+    let pair = |q: usize| (own.min(q), own.max(q));
+    let mut screws = BTreeSet::new();
+    let mut waits = false;
+    for (p, q) in (0..places.len()).map(pair) {
+        match ways.fastened(p, q) {
+            None => waits = true,
+            Some(found) => {
+                let through = found.holds.iter().filter(|(_, by)| *by == item);
+                screws.extend(through.map(|(screw, _)| *screw));
+            }
+        }
+    }
+    if waits {
+        return Err(Waits);
+    }
+    let mut tried: Vec<usize> = (0..common).collect();
+    for way in &places[own].ways {
+        if !tried.contains(way) {
+            tried.push(*way);
+        }
+    }
+    let mut least: Option<Alone> = None;
+    for way in tried {
+        let mut by = screws.clone();
+        for (p, q) in (0..places.len()).map(pair) {
+            match ways.stops(way, p, q) {
+                // The rest of this way is asked for along with it.
+                None => waits = true,
+                Some(found) => {
+                    let stop = found.iter().filter(|(stopped, _)| *stopped == item);
+                    by.extend(stop.map(|(_, by)| *by));
+                }
+            }
+        }
+        if waits {
+            return Err(Waits);
+        }
+        if least.as_ref().is_none_or(|least| by.len() < least.by.len()) {
+            least = Some(Alone {
+                way: Some(way),
+                by: by.into_iter().collect(),
+            });
+        }
+        if least.as_ref().is_some_and(|least| least.by.is_empty()) {
+            break;
+        }
+    }
+    Ok(least.unwrap_or_default())
+}
+
 /// What is taken apart.
 enum Level {
     /// The assembly, part by part.

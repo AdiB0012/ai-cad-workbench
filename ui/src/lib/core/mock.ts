@@ -64,6 +64,9 @@ import type {
   Piece,
   PlanCheck,
   PlaceView,
+  BalanceView,
+  AssemblyOrderView,
+  Vec3,
   PlanInput,
   PlanTried,
   PlanRaises,
@@ -211,6 +214,7 @@ import {
   type BroughtChange,
 } from './mock-imports';
 import { mockScale, mockVehicle, type MockMeasured } from './mock-scale';
+import { mockBalance, mockNudge, mockSetCable, noBalance } from './mock-balance';
 import { decisionOf } from '../decisions';
 import { DECIDED, mockDecided, mockKept, mockOffer, MockOwn, type MockDecision } from './mock-decisions';
 import { samePlan, whole, type Plan } from '../project-plan';
@@ -460,6 +464,8 @@ const EDITS = [
   'apply_interface',
   'place_part',
   'set_clearance',
+  'nudge_part',
+  'set_cable',
   'set_layout_rule',
   'create_part',
   'add_ready_part',
@@ -519,7 +525,7 @@ function withComponents(tool: string, input: unknown, proposed: Proposed, model:
 }
 
 /** The tools that say where parts stand and what they share, and change no shape by themselves (F-111, F-117, F-118). */
-const LAYOUT_TOOLS = ['set_skeleton', 'set_interface', 'place_part', 'set_moving_joint'];
+const LAYOUT_TOOLS = ['set_skeleton', 'set_interface', 'place_part', 'nudge_part', 'set_moving_joint'];
 
 /** Runs a tool of `EDITS` on `model` the way the core answers it, with the places it moves (Appendix A, F-119). */
 function proposeEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
@@ -617,6 +623,23 @@ function applyInterface(args: Record<string, unknown>, model: Model): Proposed {
   const made = mockTakeSide(args as Record<string, InputValue>, model.layout ?? NO_LAYOUT);
   if ('code' in made) return refusal('apply_interface', made.code, made.message, { part: String(args.part), field: made.field });
   return addFeature(made.tool, made.input, { ...model, layout: made.layout });
+}
+
+/** `nudge_part` (F-406): a part on the skeleton moves by so much. */
+function nudgePart(args: Record<string, unknown>, model: Model): Proposed {
+  const made = mockNudge(args, model.layout ?? NO_LAYOUT);
+  if ('code' in made) {
+    const { code, message, ...where } = made as Refused;
+    return refusal('nudge_part', code, message, where);
+  }
+  return layOut('nudge_part', made, model);
+}
+
+/** `set_cable` (F-406): what is connected, with the margin of its length. */
+function setCable(args: Record<string, unknown>, model: Model): Proposed {
+  const made = mockSetCable(args, model.layout ?? NO_LAYOUT);
+  if ('code' in made) return refusal('set_cable', made.code, made.message, { field: made.field });
+  return { model: { ...model, layout: made }, result: { ok: true, measure: { name: args.name }, warnings: [], affected: [], rebuilt: [], moves: [], error: null } };
 }
 
 /** `set_clearance` (F-112): from above 0 to 100 mm, or none. */
@@ -748,6 +771,10 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return layOut(tool, args, model);
     case 'place_part':
       return args.component === undefined ? layOut(tool, args, model) : placeComponent(args, model);
+    case 'nudge_part':
+      return nudgePart(args, model);
+    case 'set_cable':
+      return setCable(args, model);
     case 'set_layout_rule':
       return setRule(args, model);
     case 'apply_interface':
@@ -1674,6 +1701,8 @@ export interface MockCore extends Core {
   misfits(found: ToolWarning[]): void;
   /** What the core measures of the open project's vehicle; a measure left out is as its limit says (F-411). */
   measured(said: MockMeasured): void;
+  /** What the core says of the car's balance in the place of what the mock works out, and whether its batteries come out (F-406). */
+  balance(said: Partial<BalanceView>, batteries?: AssemblyOrderView['batteries']): void;
   /** What an edit of a plan card comes to (F-407). */
   planTried(tried: PlanTried): void;
   /** Loses the next `count` patches on the way, so the UI sees a gap. */
@@ -2966,6 +2995,7 @@ function emptySlices(): Slices {
     collisions: NO_COLLISIONS,
     assembly_order: NO_ORDER,
     vehicle: { measures: [], left_out: [] },
+    balance: noBalance(),
     on_the_way: NO_WAYS,
     plates: [],
     build_plates: { plates: [], parts: [], to_arrange: [] },
@@ -3275,6 +3305,10 @@ export function createMockCore(
   let unreachable: Unreachable[] = [];
   /** What a test says the vehicle measures (F-411). */
   let measured: MockMeasured = {};
+  /** What a test says of the balance, such as a part that waits (F-406). */
+  let balanceSaid: Partial<BalanceView> = {};
+  /** Whether the batteries come out, where a test says so; else each does, upwards (F-406). */
+  let batteriesOut: AssemblyOrderView['batteries'] | null = null;
   let onTheWay: Partial<OnTheWayView> = {};
   /** What a test says of the room components have (F-404, F-407). */
   let roomless: Pick<CollisionsView, 'findings' | 'no_room'> = { findings: [], no_room: [] };
@@ -3967,6 +4001,24 @@ export function createMockCore(
       : { code: 'library', detail: `the library database cannot keep the cost ledger: ${calibrationLibrary}` };
   }
 
+  /** What the car of `model` weighs, and where (F-406). */
+  function balanceOf(model: Model, places: PlaceView[], skeleton: ElementView[], solids: Map<string, MockBox>): BalanceView {
+    const library = materials.view();
+    const balance = mockBalance({
+      ...model,
+      places,
+      skeleton,
+      layout: model.layout ?? NO_LAYOUT,
+      boxes: solids,
+      kept: model.kept ?? {},
+      weightOf: (id) => {
+        const part = model.parts.find((one) => one.id === id);
+        return part ? mockWeight(part, volume(part, model.parameters), solids.get(id), library) : null;
+      },
+    });
+    return { ...balance, ...balanceSaid };
+  }
+
   /** What `change` would do to the model, with its ghost (F-205). */
   function previewOf(change: Model): PreviewView {
     const stagedBoxes = new Map<string, MockBox>();
@@ -3976,8 +4028,11 @@ export function createMockCore(
       .filter(({ part }) => compared.parts.some((p) => p.part === part))
       .map((own) => ({ ...own, fits: null, waiting_corrections: [], components: [] }));
     const weighed = change.parts.map((part) => ({ part, weight: compared.parts.find((p) => p.part === part.id)?.after?.weight ?? null }));
+    const { places, skeleton } = laidOut(change);
+    const balance = balanceOf(change, places, skeleton, stagedBoxes);
     return {
       ...compared,
+      balance: JSON.stringify(balance) === JSON.stringify(state.balance) ? null : balance,
       // F-504: how each part the change adds or alters comes out of the checks.
       checks: altered,
       // F-510: and what it takes to print then.
@@ -4139,6 +4194,12 @@ export function createMockCore(
     });
     // F-600: the masses together, and where the parts balance.
     state.analysis = mockAnalysis(state.parts, state.meshes, boxes, state.places, (part) => volume(part, state.parameters));
+    // F-406: and the whole car with what is bought for it.
+    state.balance = balanceOf(modelNow(), state.places, state.skeleton, boxes);
+    if (state.assembly_order.state === 'checked') {
+      const upwards = state.balance.batteries.map(({ place, part, item }) => ({ what: { place, part, item: item ?? part, body: null, faces: [] }, way: [0, 0, 1] as Vec3, by: [] }));
+      state.assembly_order = { ...state.assembly_order, batteries: batteriesOut ?? upwards };
+    }
     // F-706: what to print and what to buy.
     state.shopping = mockShopping(state.parts, state.analysis, state.places.map((place) => place.part), state.parameters, kept, prices);
     // F-805: what a new target did to the parts. A project just opened has
@@ -4343,6 +4404,7 @@ export function createMockCore(
       collisions: NO_COLLISIONS,
       assembly_order: NO_ORDER,
       vehicle: { measures: [], left_out: [] },
+      balance: noBalance(),
       on_the_way: NO_WAYS,
       plates: [],
       build_plates: { plates: [], parts: [], to_arrange: [] },
@@ -6325,6 +6387,11 @@ export function createMockCore(
     },
     measured(said) {
       measured = said;
+      publish();
+    },
+    balance(said, batteries) {
+      balanceSaid = said;
+      batteriesOut = batteries ?? null;
       publish();
     },
     saveCouponAs(answer) {

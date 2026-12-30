@@ -40,6 +40,7 @@
   } from '../lib/checks';
   import { unmeasuredText } from '../lib/component-text';
   import type { CheckName, CheckResult, ComponentNote, EditResult, FitFlag, PartChecks } from '../lib/core';
+  import { balanceRows } from '../lib/balance';
   import type { CoreState } from '../lib/core-state.svelte';
   import { fitsDetail, fitsLabel, fitsStep, openCalibrationOf, waitingDetail } from '../lib/fits';
   import { FIX_CARD_PX, fixable } from '../lib/fixes';
@@ -432,12 +433,14 @@
     return () => removes.forEach((remove) => remove());
   });
 
-  /** Whether the assembly has rows of its own: in Assemble mode, and elsewhere while something is in the way or a rule of the layout does not hold. */
+  /** Whether the assembly has rows of its own: in Assemble mode, and elsewhere while something is in the way, the weight is not where it is wanted or a rule of the layout does not hold. */
   const assembly = $derived(
     view.mode === 'assemble'
       ? core.parts.length > 0 || core.layout !== null
       : core.collisions.findings.length + core.collisions.no_room.length + core.onTheWay.findings.length + core.assemblyOrder.findings.length > 0 ||
-          core.vehicle.measures.some((one) => one.state === 'known' && one.off_mm !== null) || (core.layout?.rules.some((rule) => rule.miss !== null) ?? false),
+          core.vehicle.measures.some((one) => one.state === 'known' && one.off_mm !== null) ||
+          balanceRows(core).some(({ status }) => status === 'warn') ||
+          (core.layout?.rules.some((rule) => rule.miss !== null) ?? false),
   );
 </script>
 

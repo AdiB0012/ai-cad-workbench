@@ -34,6 +34,7 @@ pub enum Kind {
     Interface,
     Place,
     Joint,
+    Cable,
     Component,
     Target,
     File,
@@ -76,6 +77,7 @@ fn touched(change: &ChangeSet) -> BTreeSet<Thing> {
         interfaces,
         placements,
         joints,
+        cables,
         clearance_mm,
         plan,
         scale,
@@ -101,6 +103,7 @@ fn touched(change: &ChangeSet) -> BTreeSet<Thing> {
     add(Kind::Interface, &mut interfaces.keys());
     add(Kind::Place, &mut placements.keys());
     add(Kind::Joint, &mut joints.keys());
+    add(Kind::Cable, &mut cables.keys());
     add(Kind::File, &mut references.keys());
     add(Kind::Blueprint, &mut blueprints.keys());
     all.extend(
@@ -175,6 +178,12 @@ fn uses(thing: &Thing, state: &ProjectState) -> Vec<Thing> {
                     },
                 ));
                 parameters(joint.quantities(), &mut used);
+            }
+        }
+        Kind::Cable => {
+            if let Some(cable) = state.cable(name) {
+                let ends = [&cable.from, &cable.to];
+                used.extend(ends.map(|end| Thing::new(Kind::Place, &end.place)));
             }
         }
         Kind::Blueprint => {

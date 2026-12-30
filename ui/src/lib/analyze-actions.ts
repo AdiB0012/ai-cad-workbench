@@ -1,7 +1,8 @@
 // The actions of Analyze mode (F-600): the buttons of its tool bar, the
 // tabs of its panel on the right, and the row of each part. The palette
 // lists them in every mode, and each one switches to Analyze mode (NF-20).
-// None of them changes the model, and none needs a connected model.
+// None of them changes the model, and none needs a connected model. What
+// Balance lets the user change is in its own panel (F-406).
 import type { Actions } from './actions';
 import { comparedNow, comparedWith, openTool, reviewable, reviews, subjectOf, supportFor, toolNow } from './analyze';
 import type { CoreState } from './core-state.svelte';
@@ -130,6 +131,8 @@ export function registerAnalyzeRows(actions: Actions, core: CoreState, view: Vie
         } else if (compares) {
           view.compared = comparedWith(comparedNow(core, view), id);
         } else {
+          // Balance knows the whole car alone, so one part shows with its mass.
+          if (view.analyzeTool === 'balance') openTool(core, view, 'mass');
           void core.selectTarget({ part: { part: id } }, false);
         }
       },

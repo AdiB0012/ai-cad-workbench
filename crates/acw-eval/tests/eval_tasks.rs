@@ -1318,6 +1318,47 @@ fn a_wheel_that_still_meets_the_post_fails() {
     h.shutdown();
 }
 
+/// ACW-167 (F-406): a battery on the plate looks right wherever it stands,
+/// and only the weight on the axles tells one place from another.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_battery_that_gives_another_split_fails() {
+    const TASK: &str = "battery-for-the-split";
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+
+    // It stays where it was put first, though the balance says how far it is off.
+    let result = planted.run_rounds(&mut h, TASK, 1, |a| nobody_mends(a, 3));
+    assert_eq!(
+        failed(&result),
+        ["balance 45 % in front", "placed 139 x 47 x 18.5 mm x1"]
+    );
+
+    // The motor goes ahead instead, and the battery stays: 11.5 mm for 224 g
+    // are 16 mm for the motor's 160. Verify asks for the motor's screws then.
+    let result = planted.run_rounds(&mut h, TASK, 1, |a| {
+        nobody_mends(a, 4);
+        let calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
+        let mut place = calls.filter(|c| c.tool == "place_part");
+        place.next().unwrap().input["offset_mm"] = json!([31.9, 0, 0]);
+        *place.next().unwrap() = Call {
+            tool: "place_part".into(),
+            input: json!({ "part": "motor", "on": { "skeleton": "chassis_top" },
+                           "offset_mm": [-96, 0, 0], "intent": "Further back" }),
+        };
+    });
+    assert_eq!(
+        failed(&result),
+        [
+            "verify",
+            "placed 139 x 47 x 18.5 mm x1",
+            "placed 35.8 x 35.8 x 50 mm x1"
+        ]
+    );
+    h.shutdown();
+}
+
 /// ACW-147 (F-101, F-111): the right side pod is the left one mirrored, says
 /// R, and follows it. A copy of the left one has its nose on the wrong side,
 /// and a mirrored one that went its own way misses the seat.

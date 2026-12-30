@@ -4,7 +4,7 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use acw_core::gist::{Bought, bought, of_part};
+use acw_core::gist::{Bought, bought, of_part, stand_under};
 use acw_core::{ChangeSet, ProjectState};
 use serde_json::{Value, json};
 
@@ -240,4 +240,27 @@ fn a_component_nobody_can_read_goes_by_its_id() {
     let all = bought(&state, &state.params().evaluate());
     assert_eq!(listed(&all), ["component gone - 0 × 1: floor/motor 1"]);
     assert_eq!(all[0].item.component.as_ref().unwrap().category, None);
+}
+
+/// F-406: the solids of a rebuild stand under the feature that placed or
+/// copied them, so a weight is counted there.
+#[test]
+fn bought_parts_are_counted_under_the_feature_that_copies_them() {
+    let row = json!({ "type": "pattern", "id": "row", "intent": "i", "features": ["screws"],
+                      "linear": { "direction": { "axis": "X" }, "spacing": "10 mm", "count": 3 } });
+    let twin = json!({ "type": "mirror", "id": "twin", "intent": "i", "plane": { "plane": "YZ" },
+                       "features": ["screws", "row"] });
+    let features = json!([screws("screws", two_points()), row, twin]);
+    let state = applied(&ChangeSet::default().set_part("plate", part("plate", features)));
+    let values = state.params().evaluate();
+    let under = stand_under(&state, "plate", &values);
+    let counts: Vec<(&str, u32)> = under
+        .iter()
+        .map(|(feature, items)| (feature.as_str(), items.iter().map(|(_, n)| n).sum()))
+        .collect();
+    assert_eq!(counts, [("row", 4), ("screws", 2), ("twin", 6)]);
+    assert_eq!(bought(&state, &values)[0].count, 12);
+    // An M3 of 8 mm: 0.95 g for 10 mm, and 2 mm less of its thread.
+    let mass_g = under["row"][0].0.mass_g().unwrap();
+    assert!((mass_g - 0.863).abs() < 0.005, "{mass_g}");
 }

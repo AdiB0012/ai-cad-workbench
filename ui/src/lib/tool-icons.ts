@@ -61,6 +61,7 @@ export const TOOL_ICONS: Record<BarTool, ToolIcon> = {
 
   mass: { lines: `M5.5 8h9l2 8.5h-13z${circle(10, 5.3, 2)}` },
   centre: { lines: circle(10, 10, 6.5), filled: 'M10 3.5a6.5 6.5 0 0 1 6.5 6.5H10zM10 16.5A6.5 6.5 0 0 1 3.5 10H10z' },
+  balance: { lines: `M2.5 8.8h15M10 8.8l3.8 7.7H6.2zM12.6 4.4h4.2v4.4${circle(5.2, 6.2, 2.3)}M12.6 4.4v4.4` },
   strength: { lines: 'M3 3v14M3 7.5h5.5c3.5 0 6 1.3 8.5 4l-2.2 2.3c-2-1.9-3.8-2.8-6.3-2.8H3M16 1.8v5.7M14 5.6l2 2 2-2' },
   overhang: { lines: 'M2 17.5h16M4 17.5V3h12.5v4h-8v10.5', dotted: 'M12 9.6v5.7M15.5 9.6v5.7' },
   compare: { lines: 'M3.5 3.5H8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1zM12 3.5h4.5a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1zM4.7 13.5V11M6.8 13.5V8M13.2 13.5v-2.2M15.3 13.5V7' },

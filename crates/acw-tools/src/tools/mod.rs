@@ -37,6 +37,7 @@ pub mod arrange_plates;
 pub mod ask_questions;
 pub mod change_plates;
 pub mod change_variant;
+pub mod check_balance;
 pub mod check_collisions;
 pub mod check_printability;
 pub mod correct_checks;
@@ -64,6 +65,7 @@ pub mod mass_properties;
 pub mod measure;
 pub mod measure_cut;
 pub mod mirror_part;
+pub mod nudge_part;
 pub mod open_in_slicer;
 pub mod open_variant;
 pub mod open_version;
@@ -81,6 +83,7 @@ pub mod report_fit;
 pub mod score_orientations;
 pub mod set_alias;
 pub mod set_blueprint;
+pub mod set_cable;
 pub mod set_clearance;
 pub mod set_decisions;
 pub mod set_export_resolution;
@@ -188,6 +191,7 @@ catalogue! {
     // Analysis
     MassProperties => mass_properties::MassProperties,
     CheckCollisions => check_collisions::CheckCollisions,
+    CheckBalance => check_balance::CheckBalance,
     GetShoppingList => get_shopping_list::GetShoppingList,
     // Project and agent flow
     AskQuestions => ask_questions::AskQuestions,
@@ -251,6 +255,8 @@ catalogue! {
     SetInterface => set_interface::SetInterface,
     ApplyInterface => apply_interface::ApplyInterface,
     SetClearance => set_clearance::SetClearance,
+    NudgePart => nudge_part::NudgePart,
+    SetCable => set_cable::SetCable,
     // Manufacturing
     AddHole => AddHole,
     AddPin => add_pin::AddPin,

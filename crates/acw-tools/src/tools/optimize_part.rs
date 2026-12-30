@@ -72,7 +72,7 @@ impl Tool for OptimizePart {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules, Runs::Core],
         fit_critical: false,
-        summary: "Optimize a finished part for printing: lay it the best way, then make every print fix it still needs (F-505, F-506).",
+        summary: "Optimize a finished part for printing: lay it the best way, then make every print fix it still needs (F-505).",
         requirements: &["F-505", "F-506"],
         errors: &[
             ErrorCode::InvalidInput,

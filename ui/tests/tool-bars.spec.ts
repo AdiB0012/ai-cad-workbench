@@ -7,7 +7,7 @@ import { expectReason, open } from './app';
 // tool without an icon or a card fails here, however it got into its bar.
 
 /** The four modes with the number of their tools. Print prep has the three of the part on the plate, too. */
-const MODES = { design: 11, assemble: 6, print: 9, analyze: 5 };
+const MODES = { design: 11, assemble: 6, print: 9, analyze: 6 };
 
 const canvas = (page: Page) => page.getByRole('main').locator('canvas');
 /** The bar of the mode in use. The view's own bar runs from top to bottom. */

@@ -1,6 +1,7 @@
 // View state: which mode, panels and theme the window shows. It holds no
 // model data (AD-01): the model's state comes only from the core.
 import { SvelteSet } from 'svelte/reactivity';
+import type { Pushed } from './balance';
 import type { Piece } from './calibration';
 import type { Asked, CheckName, EditResult, Failure, PanelId, PieceId, PrintOf, TreeSection, WentWrong } from './core';
 import type { HistoryFilter } from './history';
@@ -44,7 +45,7 @@ export type AssembleTab = 'inspector' | 'assistant';
 /** The tabs of the panel on the right in Analyze mode (F-600). */
 export type AnalyzeTab = 'results' | 'assistant';
 /** The tools of Analyze mode (F-600), in the order of its tool bar. */
-export const ANALYZE_TOOLS = ['mass', 'centre', 'overhang', 'compare'] as const;
+export const ANALYZE_TOOLS = ['mass', 'centre', 'balance', 'overhang', 'compare'] as const;
 export type AnalyzeTool = (typeof ANALYZE_TOOLS)[number];
 /**
  * What the window brings into view: the cause of a blocker (F-906), which
@@ -174,6 +175,8 @@ export class View {
   analyzeTab = $state<AnalyzeTab>('results');
   /** The tool of Analyze mode the user picked (F-600). `toolNow` says which one shows. */
   analyzeTool = $state<AnalyzeTool>('mass');
+  /** A battery the user pushes along the car, to see what it does to the balance (F-406). */
+  pushed = $state.raw<Pushed | null>(null);
   /** The parts Compare lays side by side, by id: `null` where the user has yet to pick one. */
   compared = $state<[string | null, string | null]>([null, null]);
   /**

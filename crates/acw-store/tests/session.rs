@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use acw_core::cables::Cable;
 use acw_core::prints::{Cause, Failure, Verdict};
 use acw_core::{
     Author, Blueprint, ChangeSet, Element, FeatureFit, FitReport, Intent, Interface, MovingJoint,
@@ -679,6 +680,29 @@ fn the_skeleton_and_the_placements_are_saved_and_read_back() {
         assert!(clearance());
     }
     assert_eq!(ready(&root).transactions.state().clearance_mm(), Some(0.5));
+    {
+        // A cable comes back as it was, also one that ends nowhere (F-406).
+        let lead: Cable = serde_json::from_value(json!({
+            "from": { "place": "wheel_fl" }, "to": { "place": "gone", "item": "esc" },
+            "margin_pct": 20.0
+        }))
+        .unwrap();
+        let keep = |cable: ChangeSet| {
+            let mut opened = ready(&root);
+            let revision = opened.transactions.revision();
+            let journal = opened.session.journal();
+            opened
+                .transactions
+                .edit(Source::Hand, "Edit", cable, revision, journal)
+                .unwrap();
+            opened.session.autosave(&opened.transactions).unwrap();
+        };
+        keep(ChangeSet::default().set_cable("lead", lead.clone()));
+        let opened = ready(&root);
+        assert_eq!(opened.transactions.state().cable("lead"), Some(&lead));
+        drop(opened);
+        keep(ChangeSet::default().remove_cable("lead"));
+    }
     {
         let mut opened = ready(&root);
         let revision = opened.transactions.revision();

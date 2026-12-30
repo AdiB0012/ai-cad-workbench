@@ -67,6 +67,7 @@ use crate::tools::mass_properties::{MassMeasure, MassPropertiesInput};
 mod answers;
 mod apart;
 mod aside;
+mod balance;
 mod checks;
 mod collisions;
 pub mod guided;
@@ -81,8 +82,12 @@ pub mod swing;
 mod test_piece;
 mod vehicle;
 
-pub use apart::{AssemblyOrder, AtPlace, NoWay, OrderStep, ToolWay, Unreachable};
+pub use apart::{AssemblyOrder, AtPlace, ComesOut, NoWay, OrderStep, ToolWay, Unreachable};
 pub use aside::{Aside, Method, Question};
+pub use balance::{
+    AxleLoads, Balance, Battery, CableNow, Centre, EndNow, HOLDS_POINTS, NoWeight, Run as CableRun,
+    Sum, Uncounted, WANTED as WANTED_FRONT,
+};
 pub use checks::PartChecked;
 pub(crate) use checks::rules;
 pub(crate) use collisions::components_in;
@@ -338,6 +343,9 @@ pub struct Gate {
     kept: BTreeMap<String, Used>,
     /// How often a kept result was used.
     uses: u64,
+    /// How often a result was kept or let go. What was worked out from the
+    /// kept results holds while it stays the same.
+    turns: u64,
     /// How many results `kept` holds at most.
     room: usize,
     /// The worker checks' results, by part version, check and limits.
@@ -358,6 +366,8 @@ pub struct Gate {
     /// Where the parts go when the joints move, and what they meet there
     /// (F-113).
     passing: passing::Passing,
+    /// What the car weighed when somebody last asked (F-406).
+    weighed: balance::Weighed,
     /// The files the worker wrote for a slicer to work the print time out
     /// from, by name in the project's cache (F-510).
     files: acw_checks::Kept<checks::Failed, String>,
@@ -437,6 +447,7 @@ impl Gate {
             geometry,
             kept: BTreeMap::new(),
             uses: 0,
+            turns: 0,
             room: KEPT,
             checks: acw_checks::Kept::default(),
             ways: acw_checks::Kept::default(),
@@ -448,6 +459,7 @@ impl Gate {
             apart: apart::Dismantling::default(),
             boxes: vehicle::Boxes::default(),
             passing: passing::Passing::default(),
+            weighed: balance::Weighed::default(),
         }
     }
 
@@ -1273,6 +1285,7 @@ impl Gate {
     /// from the project's cache.
     pub fn forget(&mut self, key: &str) {
         self.kept.remove(key);
+        self.turns += 1;
     }
 
     /// The kept result under `key`, which counts as used now.
@@ -1343,6 +1356,7 @@ impl Gate {
             at: self.uses,
         };
         self.kept.insert(key.to_owned(), used);
+        self.turns += 1;
     }
 }
 

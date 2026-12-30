@@ -151,7 +151,7 @@ describe('the mass', () => {
       ['Left out', 'Supports and brim'],
     ]);
     expect(all.exact).toBe("An estimate. A slicer's answer for the same walls and infill lies within about ±15\u00a0% of it.");
-    expect(all.notes).toEqual(['Printed parts only. Screws, bearings, a motor and other bought parts are not weighed.']);
+    expect(all.notes).toEqual(['Printed parts only. Balance weighs everything, with screws, bearings, a motor and other bought parts.']);
   });
 
   it('of a part that stands in several places is given for one and for all of them', async () => {
@@ -201,7 +201,7 @@ describe('the centre of mass', () => {
     expect(results().lines.slice(0, 3)).toEqual((['X', 'Y', 'Z'] as const).map((axis, i) => [axis, `${at[i]!.toFixed(1)} mm`.replace('-0.0', '0.0')]));
     expect(results().assumes[0]).toEqual(['Measured from', "The project's origin, parts where they stand"]);
     expect(results().exact).toBe('An estimate, since each mass is one (±15\u00a0%).');
-    expect(results().notes[0]).toContain('a heavy one, such as a battery or a motor, moves the real centre');
+    expect(results().notes[0]).toContain('such as a battery or a motor, moves the real centre towards itself. Balance has bought parts in it');
     await select('wheel');
     expect(results().assumes[0]).toEqual(['Measured from', "The part's own origin, as modeled"]);
     expect(results().exact).toContain('about 3\u00a0%');

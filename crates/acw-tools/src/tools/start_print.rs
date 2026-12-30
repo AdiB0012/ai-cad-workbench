@@ -1,5 +1,5 @@
 //! `start_print@1`: the sliced job the user looks at, handed to the program
-//! that sends it to the printer (F-807, F-810; Appendix A, 2.54).
+//! that sends it to the printer (F-807, F-810; Appendix A, 2.55).
 //!
 //! Only the user starts a print. The call names the job that the print
 //! dialog shows, so what the user saw is what goes on, and a job that a
