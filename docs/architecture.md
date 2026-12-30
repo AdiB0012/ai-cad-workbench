@@ -2485,7 +2485,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - **Speed** (NF-01, NF-05). A whole car has 150 parts, 1,000 bought parts and a million triangles.
   - **One mesh, one copy.** Bodies with the same mesh share what the graphics card holds of it: a wheel that stands at four places, or a screw that is used a hundred times. Another mode shows the same meshes at other places, so nothing is sent again.
   - **Lines that are too small to see are left out.** Drawing calls take most of a frame's script, and most of them would be for the edges of small screws. So the edges of a body show only where the largest of them reaches 5 pixels, and the lines between smooth faces from 12 pixels on. A line that is not drawn cannot be picked. Bodies outside the picture are not drawn at all.
-  - **A click** looks for its face in the boxes of triangles that the labels use too, and for an edge only at the bodies near the pointer.
+  - **A click** looks for its face in the boxes of triangles that the labels use too, and for an edge only at the bodies near the pointer. It changes the selection, not the bodies. So what the window derives from all bodies in view, such as the signs of the findings, stays until other bodies show.
   - **No coarser meshes by distance and no instancing.** A frame of a whole car takes 3 to 5 ms of script without them, and a second mesh of each part would need the names of its faces too.
 - **Fallback:** if a system webview is too slow, a native wgpu viewer can replace the viewport behind the same mesh and picking interface.
 

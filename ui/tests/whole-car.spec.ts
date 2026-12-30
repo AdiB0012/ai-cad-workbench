@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { frames, open } from './app';
 
 // The window with a project as large as the app must handle (NF-07): 200
 // parts with 5,000 features, 1,000 bought parts among them, 400 parameters
@@ -77,6 +77,45 @@ test('the window answers within 100 ms (NF-05, NF-07)', async ({ page }) => {
     console.log(`NF-05 with a whole car: ${act} ${took.toFixed(1)} ms`);
     expect(took, act).toBeLessThan(100);
   }
+  expect(errors).toEqual([]);
+});
+
+test('a click on a part works out nothing again that it does not change (NF-05, NF-07)', async ({ page }) => {
+  const { errors } = await openCar(page);
+  const signs = page.locator('.label.sign');
+  await expect(signs).toHaveCount(200);
+  const done = await page.evaluateHandle(async () => {
+    const done = { hidden: 0, numbers: 0 };
+    // The mocked core writes numbers too, all of them before its patch.
+    await window.__acwMockCore!.listen('state:patch', () => (done.numbers = 0));
+    const scene = window.__acwScene!;
+    const setHidden = scene.setHidden.bind(scene);
+    scene.setHidden = (...keys) => {
+      done.hidden += 1;
+      setHidden(...keys);
+    };
+    // The text of each sign has a number in it.
+    const format = Object.getOwnPropertyDescriptor(Intl.NumberFormat.prototype, 'format')!;
+    Object.defineProperty(Intl.NumberFormat.prototype, 'format', {
+      ...format,
+      get() {
+        done.numbers += 1;
+        return format.get!.call(this);
+      },
+    });
+    return done;
+  });
+  const part = page.locator('[data-action="selection.part.part_41"]');
+  await part.click();
+  await expect(part).toHaveAttribute('aria-pressed', 'true');
+  await frames(page);
+  const { hidden, numbers } = await done.jsonValue();
+  expect(hidden).toBe(0);
+  expect(numbers).toBeLessThan(100);
+  // A part that is hidden takes its sign with it.
+  await page.locator('[data-action="part.eye.part_41"]').click();
+  await expect(signs).toHaveCount(199);
+  expect((await done.jsonValue()).hidden).toBe(1);
   expect(errors).toEqual([]);
 });
 

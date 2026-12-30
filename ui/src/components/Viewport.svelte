@@ -621,6 +621,8 @@
   let sceneShows: string = view.mode;
   let sceneTogether = view.mode === 'assemble';
   let hides = view.mode !== 'print';
+  /** The parts the scene leaves away now. */
+  let leftAway: ReadonlySet<string> = NONE;
   /** What the view was fitted to last. */
   let fittedTo: string = view.mode;
 
@@ -631,6 +633,7 @@
    */
   function followShown(current: ViewportScene, moved = false): void {
     const hidden = hiddenParts();
+    leftAway = hidden;
     current.setHidden(hiddenKeys(inScene, hidden), hiddenKeys(inGhost, hidden));
     current.setGround(sceneTogether);
     drawn = current.drawn;
@@ -1306,12 +1309,15 @@
   });
 
   // The user hid a part or shows it again. New meshes are followed above,
-  // once the scene has them.
+  // once the scene has them. Most clicks hide nothing: what hangs on the
+  // bodies in view then stays as it is, which counts with a whole car (NF-05).
   $effect(() => {
     void [[...view.hidden], standIns];
     const current = scene;
     if (!current) return;
     untrack(() => {
+      const hidden = hiddenParts();
+      if (hidden.size === leftAway.size && [...hidden].every((part) => leftAway.has(part))) return;
       followShown(current);
       stepAside(current);
     });
@@ -1734,6 +1740,12 @@
     );
     return () => removes.forEach((remove) => remove());
   });
+  /** The signs of the findings, apart from the other labels: a car has hundreds, and a click changes none of them (NF-05). */
+  const signs = $derived.by((): ViewLabel[] => {
+    // It changes with the bodies in view, so what else they hang on need not be watched.
+    void drawn;
+    return signLabels(findings, untrack(shownStands));
+  });
   const labels = $derived.by((): ViewLabel[] => {
     void drawn;
     if (!labelled) return [];
@@ -1752,7 +1764,7 @@
     const typed = ({ part, feature, size }: SizeChange) => onModel.sizes.some((own) => own.id === onModel.active && own.part === part && own.feature === feature && own.name === size);
     const sizes = sizeLabels((drafted?.sizes ?? []).filter((size) => !typed(size)), inGhost.filter((s) => !hidden.has(s.part)));
     // A label needs a face in view: hidden parts have none.
-    return [...names, ...ownSizes, ...sizes, ...signLabels(findings, shownStands())].filter(({ places }) => places.length > 0);
+    return [...names, ...ownSizes, ...sizes, ...signs].filter(({ places }) => places.length > 0);
   });
   // Each finding's sign is an action, so the palette lists it (NF-20).
   $effect.pre(() => {
