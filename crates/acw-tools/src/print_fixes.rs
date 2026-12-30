@@ -43,8 +43,9 @@ use acw_checks::acceptance::{SAME_DEG, SAME_MM, helps, is_new};
 use acw_checks::orientation::{Lying, Way};
 use acw_checks::{Check, CheckResult, Status};
 use acw_core::ProjectState;
-use acw_core::graph::RoofShape;
+use acw_core::graph::{RoofShape, SketchOn};
 use acw_core::names::{FaceName, Role, Tail};
+use acw_core::sketch_frame::SketchFrame;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -572,9 +573,23 @@ impl FindingSearch {
                 feature: id.to_string(),
                 circle: Some((text(sketch, "id")?.to_string(), name.to_string())),
                 was: circle.get("roof").cloned(),
-                toward: toward(normal_of(sketch, rebuilt)?, up)?,
+                toward: self.toward_in(sketch, rebuilt, up)?,
             })
         })?
+    }
+
+    /// Where `up` points in the frame of a sketch, as [`toward`] says it. A
+    /// tilted plane has its own axes, which no rule for a face gives.
+    fn toward_in(&self, sketch: &Value, rebuilt: &Value, up: [f64; 3]) -> Option<f64> {
+        let tilted = SketchOn::deserialize(sketch.get("on")?).ok();
+        let tilted = tilted.filter(|on| matches!(on, SketchOn::Base(on) if on.tilt.is_some()));
+        match tilted {
+            Some(on) => {
+                let frame = SketchFrame::of(&on, &self.base.params().evaluate())?;
+                angle_in([frame.x, frame.y], up)
+            }
+            None => toward(normal_of(sketch, rebuilt)?, up),
+        }
     }
 
     /// The calls that give `holes` a roof of `shape`; `None` when they have
@@ -1220,7 +1235,6 @@ fn normal_of(feature: &Value, rebuilt: &Value) -> Option<[f64; 3]> {
 /// its first axis in degrees: X projected on the plane, or Y where X stands
 /// on it (Appendix B, 4.2). `None` when the plane lies level.
 fn toward(normal: [f64; 3], up: [f64; 3]) -> Option<f64> {
-    let dot = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     let along = |axis: [f64; 3]| {
         let out = std::array::from_fn(|i| axis[i] - normal[i] * dot(axis, normal));
         let length = dot(out, out).sqrt();
@@ -1232,6 +1246,12 @@ fn toward(normal: [f64; 3], up: [f64; 3]) -> Option<f64> {
         normal[2] * x[0] - normal[0] * x[2],
         normal[0] * x[1] - normal[1] * x[0],
     ];
+    angle_in([x, y], up)
+}
+
+/// Where `up` points in the plane of the axes `x` and `y`, as an angle from
+/// the first in degrees. `None` when the plane lies level.
+fn angle_in([x, y]: [[f64; 3]; 2], up: [f64; 3]) -> Option<f64> {
     let (u, v) = (dot(up, x), dot(up, y));
     if u.hypot(v) < FLAT {
         return None;
@@ -1243,6 +1263,10 @@ fn toward(normal: [f64; 3], up: [f64; 3]) -> Option<f64> {
     } else {
         degrees + 0.0
     })
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 #[cfg(test)]

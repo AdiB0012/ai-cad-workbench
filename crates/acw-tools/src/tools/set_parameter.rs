@@ -107,7 +107,7 @@ impl Tool for SetParameter {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Create or change a named parameter with units, as a value or an expression (F-102). Everything that uses it follows.",
+        summary: "Create or change a named parameter with units, as a value or an expression. Everything that uses it follows.",
         requirements: &["F-102", "F-107", "F-119"],
         errors: &[
             ErrorCode::InvalidInput,

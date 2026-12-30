@@ -1,0 +1,435 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "floor.south",
+          "line": {
+            "from_mm": [
+              -40.0,
+              -30.0
+            ],
+            "to_mm": [
+              40.0,
+              -30.0
+            ]
+          }
+        },
+        {
+          "id": "floor.east",
+          "line": {
+            "from_mm": [
+              40.0,
+              -30.0
+            ],
+            "to_mm": [
+              40.0,
+              30.0
+            ]
+          }
+        },
+        {
+          "id": "floor.north",
+          "line": {
+            "from_mm": [
+              40.0,
+              30.0
+            ],
+            "to_mm": [
+              -40.0,
+              30.0
+            ]
+          }
+        },
+        {
+          "id": "floor.west",
+          "line": {
+            "from_mm": [
+              -40.0,
+              30.0
+            ],
+            "to_mm": [
+              -40.0,
+              -30.0
+            ]
+          }
+        }
+      ],
+      "hash": "6c90e9389808d8e9b269899a2f4267dd12deaae456d09d7eea03b28c583c2976",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 6.0,
+      "hash": "88a3a7290786192c812dc2f18600a733e6c5996327c3fa77476cf4d9e84565c4",
+      "id": "floor",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "foot.south",
+          "line": {
+            "from_mm": [
+              26.0,
+              -6.0
+            ],
+            "to_mm": [
+              34.0,
+              -6.0
+            ]
+          }
+        },
+        {
+          "id": "foot.east",
+          "line": {
+            "from_mm": [
+              34.0,
+              -6.0
+            ],
+            "to_mm": [
+              34.0,
+              6.0
+            ]
+          }
+        },
+        {
+          "id": "foot.north",
+          "line": {
+            "from_mm": [
+              34.0,
+              6.0
+            ],
+            "to_mm": [
+              26.0,
+              6.0
+            ]
+          }
+        },
+        {
+          "id": "foot.west",
+          "line": {
+            "from_mm": [
+              26.0,
+              6.0
+            ],
+            "to_mm": [
+              26.0,
+              -6.0
+            ]
+          }
+        }
+      ],
+      "hash": "d55556b312a072ed23c01fe0ea0dcf60f6dc0e8be9fbf384d9eaeeb847526abe",
+      "id": "foot_x",
+      "on": {
+        "frame": {
+          "normal": [
+            0.258819045103,
+            0.0,
+            0.965925826289
+          ],
+          "origin_mm": [
+            1.022225211,
+            0.0,
+            10.764571353
+          ],
+          "x": [
+            0.965925826289,
+            0.0,
+            -0.258819045103
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 30.0,
+      "hash": "201cc1e5e8b2348f6c56f0c831ff16855cc14ab7cb7c5b71c609f34780d1548e",
+      "id": "post_x",
+      "operation": "add",
+      "profile": "foot_x",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "foot.south",
+          "line": {
+            "from_mm": [
+              -6.0,
+              16.0
+            ],
+            "to_mm": [
+              6.0,
+              16.0
+            ]
+          }
+        },
+        {
+          "id": "foot.east",
+          "line": {
+            "from_mm": [
+              6.0,
+              16.0
+            ],
+            "to_mm": [
+              6.0,
+              24.0
+            ]
+          }
+        },
+        {
+          "id": "foot.north",
+          "line": {
+            "from_mm": [
+              6.0,
+              24.0
+            ],
+            "to_mm": [
+              -6.0,
+              24.0
+            ]
+          }
+        },
+        {
+          "id": "foot.west",
+          "line": {
+            "from_mm": [
+              -6.0,
+              24.0
+            ],
+            "to_mm": [
+              -6.0,
+              16.0
+            ]
+          }
+        }
+      ],
+      "hash": "5ef9d3ccc455c981e24f9bbac87307b82f12baacade9e0c109308c08048801e5",
+      "id": "foot_y",
+      "on": {
+        "frame": {
+          "normal": [
+            0.0,
+            0.258819045103,
+            0.965925826289
+          ],
+          "origin_mm": [
+            0.0,
+            0.681483474,
+            8.176380902
+          ],
+          "x": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 30.0,
+      "hash": "f8be559264bd4041a113589c8ad9c5a9395644eac7596f81ad1c24a17d888eaf",
+      "id": "post_y",
+      "operation": "add",
+      "profile": "foot_y",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "fin.south",
+          "line": {
+            "from_mm": [
+              -30.0,
+              3.0
+            ],
+            "to_mm": [
+              -10.0,
+              3.0
+            ]
+          }
+        },
+        {
+          "id": "fin.east",
+          "line": {
+            "from_mm": [
+              -10.0,
+              3.0
+            ],
+            "to_mm": [
+              -10.0,
+              27.0
+            ]
+          }
+        },
+        {
+          "id": "fin.north",
+          "line": {
+            "from_mm": [
+              -10.0,
+              27.0
+            ],
+            "to_mm": [
+              -30.0,
+              27.0
+            ]
+          }
+        },
+        {
+          "id": "fin.west",
+          "line": {
+            "from_mm": [
+              -30.0,
+              27.0
+            ],
+            "to_mm": [
+              -30.0,
+              3.0
+            ]
+          }
+        }
+      ],
+      "hash": "0127148160475cfca2c28abc45a3d6534b23a4b8f54250cab8be4ca654470ae0",
+      "id": "side",
+      "on": {
+        "frame": {
+          "normal": [
+            0.5,
+            -0.866025403784,
+            0.0
+          ],
+          "origin_mm": [
+            -2.679491924,
+            0.0,
+            0.0
+          ],
+          "x": [
+            0.866025403784,
+            0.5,
+            0.0
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 3.0,
+      "hash": "9573809cc17fa49053cb584cb4b0553d0d4565b9c2a4ed3cb1b2df8f3fbd61d1",
+      "id": "fin",
+      "operation": "add",
+      "profile": "side",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "fin.south",
+          "line": {
+            "from_mm": [
+              3.0,
+              3.0
+            ],
+            "to_mm": [
+              17.0,
+              3.0
+            ]
+          }
+        },
+        {
+          "id": "fin.east",
+          "line": {
+            "from_mm": [
+              17.0,
+              3.0
+            ],
+            "to_mm": [
+              17.0,
+              25.0
+            ]
+          }
+        },
+        {
+          "id": "fin.north",
+          "line": {
+            "from_mm": [
+              17.0,
+              25.0
+            ],
+            "to_mm": [
+              3.0,
+              25.0
+            ]
+          }
+        },
+        {
+          "id": "fin.west",
+          "line": {
+            "from_mm": [
+              3.0,
+              25.0
+            ],
+            "to_mm": [
+              3.0,
+              3.0
+            ]
+          }
+        }
+      ],
+      "hash": "688bdf1eaa7652388a8e5b2e849d10feec06cddc55d59677d250b77b6893f27b",
+      "id": "end",
+      "on": {
+        "frame": {
+          "normal": [
+            0.965925826289,
+            0.0,
+            0.258819045103
+          ],
+          "origin_mm": [
+            -28.705904774,
+            0.0,
+            0.170370869
+          ],
+          "x": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 3.0,
+      "hash": "ea671b7103321eec09938350036a655cd9ffbe31ba571e1e87c2fee65536778a",
+      "id": "end_fin",
+      "operation": "add",
+      "profile": "end",
+      "type": "extrude"
+    }
+  ],
+  "part": "posts"
+}

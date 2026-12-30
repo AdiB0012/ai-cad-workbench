@@ -569,6 +569,57 @@ fn the_sizes_of_a_sketch_s_shapes_become_parameters() {
     assert_ne!(model.build(), build);
 }
 
+/// How a sketch's plane leans, and where its hinge is, are sizes like any
+/// other (F-101). A shape turned as far on it is another matter.
+#[test]
+fn the_tilt_of_a_sketch_becomes_a_parameter() {
+    let graph = json!({
+        "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
+        "features": [
+            { "type": "sketch", "id": "section", "intent": "i-1",
+              "on": { "plane": "XY", "offset": "8 mm",
+                      "tilt": { "about": "Y", "angle": "30 deg", "hinge": "40 mm" } },
+              "entities": [{ "id": "r", "rect": { "centre": ["0 mm", "0 mm"], "length": "9 mm",
+                             "width": "6 mm", "angle": "30 deg" } }] },
+        ]
+    });
+    let mut model = Model::new(ChangeSet::default().set_part("plate", graph));
+    let build = model.build();
+    let sizes = sizes(&model.feature("section"));
+    let on: Vec<(&str, &str, usize)> = sizes
+        .iter()
+        .filter(|s| s.field.starts_with("on."))
+        .map(|s| (s.field.as_str(), s.value.as_str(), s.places))
+        .collect();
+    assert_eq!(
+        on,
+        [
+            ("on.offset_mm", "8 mm", 1),
+            ("on.tilt.angle_deg", "30 deg", 1),
+            ("on.tilt.hinge_mm", "40 mm", 1),
+        ]
+    );
+    for (field, name) in [("angle_deg", "bend"), ("hinge_mm", "bend_r")] {
+        model.done(
+            "make_parameter",
+            json!({ "part": "plate", "id": "section", "field": format!("on.tilt.{field}"),
+                    "name": name }),
+        );
+    }
+    assert_eq!(model.build(), build, "the model stays");
+    let section = model.feature("section");
+    assert_eq!(
+        section["on"]["tilt"],
+        json!({ "about": "Y", "angle": "bend", "hinge": "bend_r" })
+    );
+    assert_eq!(section["entities"][0]["rect"]["angle"], "30 deg");
+    model.done(
+        "set_parameter",
+        json!({ "name": "bend", "value": "45 deg" }),
+    );
+    assert_ne!(model.build(), build, "the plane turns with its parameter");
+}
+
 /// ACW-208: the ends of a slot between two points are points like a line's.
 /// What they share with another shape moves with it.
 #[test]

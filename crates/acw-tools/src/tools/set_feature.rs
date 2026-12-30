@@ -101,7 +101,7 @@ impl Tool for SetFeature {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value.",
+        summary: "Change inputs of an existing feature, suppress it or move it. Fields the call leaves out keep their value.",
         requirements: &["F-107"],
         errors: &[
             ErrorCode::InvalidInput,

@@ -5,7 +5,7 @@
 // the AI makes for the same shape: `add_sketch`, then `add_extrude`
 // (AC-23). It works nothing out: a size it holds is one the user typed.
 import type { EditCall, FeatureView, InputValue } from '../core/types';
-import { quantityValue } from '../edit/fields';
+import { AXES_IN, type BASE_PLANES, quantityValue } from '../edit/fields';
 import { readable, tidied } from '../names.svelte';
 import type { Reference } from './forms';
 
@@ -13,7 +13,7 @@ import type { Reference } from './forms';
 export const SHAPES = ['rect', 'rounded', 'circle', 'slot', 'polygon', 'wing'] as const;
 export type Shape = (typeof SHAPES)[number];
 
-export const BASE_PLANES = ['XY', 'XZ', 'YZ'] as const;
+export { BASE_PLANES } from '../edit/fields';
 
 /** What follows the shape. `sketch` leaves it as it is, for a later revolve or loft. */
 export type Then = 'extrude' | 'cut' | 'sketch';
@@ -59,6 +59,10 @@ export interface ShapeValues extends Record<SizeField, string>, Record<PointFiel
   /** A base plane, or the face picked in the view. */
   on: (typeof BASE_PLANES)[number] | 'face';
   offset_mm: string;
+  /** How far the base plane is tilted, about which of the axes in it, and where that hinge crosses the other one. */
+  tilt_deg: string;
+  about: string;
+  hinge_mm: string;
   shape: Shape;
   /** A polygon's width, and what it is measured across. */
   polygon_mm: string;
@@ -132,9 +136,12 @@ export function startShape(typed: Partial<ShapeValues>, target: ShapeTarget, fea
   const shape = typed.shape ?? 'rect';
   const asked = typed.then ?? 'extrude';
   const then = nextSteps(target.body).includes(asked) ? asked : 'extrude';
+  const on = typed.on ?? (target.face !== null || target.body !== null ? 'face' : 'XY');
+  const axes = on === 'face' ? [] : AXES_IN[on];
   return {
-    on: target.face !== null || target.body !== null ? 'face' : 'XY',
     offset_mm: '',
+    tilt_deg: '',
+    hinge_mm: '',
     length_mm: '',
     width_mm: '',
     corner_radius_mm: '',
@@ -159,6 +166,9 @@ export function startShape(typed: Partial<ShapeValues>, target: ShapeTarget, fea
     id: freeName(then, target.body, features),
     intent: reason(shape),
     ...typed,
+    on,
+    // An axis of the plane chosen before does not lie in every other one.
+    about: axes.find((axis) => axis === typed.about) ?? axes[0] ?? '',
     shape,
     then,
   };
@@ -195,6 +205,13 @@ function entityOf(values: ShapeValues, quantity: (text: string) => InputValue | 
   return { id: ENTITY, [values.shape === 'rounded' ? 'rect' : values.shape]: shape };
 }
 
+/** The base plane the shape lies on, moved and tilted as far as the user said. */
+function basePlane(values: ShapeValues, quantity: (text: string) => InputValue | null): InputValue {
+  const [offset, angle, hinge] = [values.offset_mm, values.tilt_deg, values.hinge_mm].map(quantity) as [InputValue, InputValue, InputValue];
+  const tilt = { about: values.about, angle_deg: angle, ...(hinge === null ? {} : { hinge_mm: hinge }) };
+  return { plane: values.on, ...(offset === null ? {} : { offset_mm: offset }), ...(angle === null ? {} : { tilt }) };
+}
+
 /**
  * The calls that make the shape and what follows it, with `parameters` the
  * names an expression may use, or `null` while something they need is
@@ -209,8 +226,7 @@ export function shapeCalls(values: ShapeValues, target: ShapeTarget, parameters:
   if (!entity || id === '' || intent === '' || (onFace && target.face === null)) return null;
 
   const { part, body, face } = target;
-  const offset = quantity(values.offset_mm);
-  const on: InputValue = onFace ? (face as InputValue) : { plane: values.on, ...(offset === null ? {} : { offset_mm: offset }) };
+  const on = onFace ? (face as InputValue) : basePlane(values, quantity);
   const sketch = sketchOf(id, values.then);
   const ofBody = body === null || body === MAIN_BODY ? {} : { body };
   const calls: EditCall[] = [{ tool: 'add_sketch', input: { part, id: sketch, intent, ...ofBody, on, entities: [entity] } }];

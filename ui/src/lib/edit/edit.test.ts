@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { InputValue } from '../core/types';
 import { Coalescer } from './coalesce';
-import { fieldText, fieldValue, inputAt, isScalar, propertyRows, setAt } from './fields';
+import { fieldText, fieldValue, inputAt, isScalar, propertyRows, setAt, setRow, withTilt } from './fields';
 import { expressionAt, literal, sliderRange } from './slider';
 
 describe('slider', () => {
@@ -94,6 +94,36 @@ describe('property rows', () => {
     expect(isScalar(count.value)).toBe(true);
     expect(setAt(inputs, count.path, 8)).toEqual({ polar: { axis: { axis: 'Z' }, count: 8, angle_deg: 360 } });
     expect(setAt(inputs, 'depth_mm', 3)).toEqual({ depth_mm: 3 });
+  });
+
+  it('a tilted plane shows its tilt in rows of its own (F-101)', () => {
+    const inputs: Record<string, InputValue> = {
+      id: 'section',
+      on: { plane: 'XY', offset_mm: 20, tilt: { about: 'Y', angle_deg: { expr: 'bend' }, hinge_mm: 40 } },
+      entities: [],
+    };
+    const rows = propertyRows(inputs);
+    expect(rows.map((row) => row.path)).toEqual(['on.plane', 'on.offset_mm', 'on.tilt.about', 'on.tilt.angle_deg', 'on.tilt.hinge_mm', 'entities']);
+    expect(withTilt(rows, inputs)).toEqual(rows);
+    const angle = rows[3]!;
+    expect(setRow(inputs, angle, fieldValue(angle.key!, '45'))).toEqual({ on: { plane: 'XY', offset_mm: 20, tilt: { about: 'Y', angle_deg: 45, hinge_mm: 40 } } });
+  });
+
+  it('a flat base plane has a row for its first tilt, and a face has none', () => {
+    const flat: Record<string, InputValue> = { id: 'section', on: { plane: 'YZ', offset_mm: 20 }, entities: [] };
+    const rows = withTilt(propertyRows(flat), flat);
+    expect(rows.map((row) => row.path)).toEqual(['on.plane', 'on.offset_mm', 'on.tilt.angle_deg', 'entities']);
+    expect(setRow(flat, rows[2]!, 30)).toEqual({ on: { plane: 'YZ', offset_mm: 20, tilt: { about: 'Y', angle_deg: 30 } } });
+    // The tilt has no hinge yet, so it runs through the origin, and a row moves it from there.
+    const leaning = { ...flat, ...setRow(flat, rows[2]!, 30) };
+    const tilted = withTilt(propertyRows(leaning), leaning);
+    expect(tilted.map((row) => row.path)).toEqual(['on.plane', 'on.offset_mm', 'on.tilt.about', 'on.tilt.angle_deg', 'on.tilt.hinge_mm', 'entities']);
+    expect(tilted[4]!.value).toBe(0);
+    expect(setRow(leaning, tilted[4]!, 12)).toEqual({ on: { plane: 'YZ', offset_mm: 20, tilt: { about: 'Y', angle_deg: 30, hinge_mm: 12 } } });
+    // Every other row sends what it did.
+    expect(setRow(flat, rows[1]!, 5)).toEqual({ on: { plane: 'YZ', offset_mm: 5 } });
+    const onFace: Record<string, InputValue> = { id: 'section', on: { face: 'body.end' }, entities: [] };
+    expect(withTilt(propertyRows(onFace), onFace)).toEqual(propertyRows(onFace));
   });
 
   it('a number inside a list is read by its path, and sends its whole list back', () => {

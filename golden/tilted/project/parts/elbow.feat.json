@@ -1,0 +1,296 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "tube_d"
+          },
+          "id": "skin"
+        }
+      ],
+      "id": "skin_1",
+      "intent": "e1",
+      "on": {
+        "offset": "rise",
+        "plane": "XY",
+        "tilt": {
+          "about": "Y",
+          "angle": "0 deg",
+          "hinge": "bend_r"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "tube_d"
+          },
+          "id": "skin"
+        }
+      ],
+      "id": "skin_2",
+      "intent": "e1",
+      "on": {
+        "offset": "rise",
+        "plane": "XY",
+        "tilt": {
+          "about": "Y",
+          "angle": "bend / 4",
+          "hinge": "bend_r"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "tube_d"
+          },
+          "id": "skin"
+        }
+      ],
+      "id": "skin_3",
+      "intent": "e1",
+      "on": {
+        "offset": "rise",
+        "plane": "XY",
+        "tilt": {
+          "about": "Y",
+          "angle": "bend / 2",
+          "hinge": "bend_r"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "tube_d"
+          },
+          "id": "skin"
+        }
+      ],
+      "id": "skin_4",
+      "intent": "e1",
+      "on": {
+        "offset": "rise",
+        "plane": "XY",
+        "tilt": {
+          "about": "Y",
+          "angle": "3 * bend / 4",
+          "hinge": "bend_r"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "tube_d"
+          },
+          "id": "skin"
+        }
+      ],
+      "id": "skin_5",
+      "intent": "e1",
+      "on": {
+        "offset": "rise",
+        "plane": "XY",
+        "tilt": {
+          "about": "Y",
+          "angle": "bend",
+          "hinge": "bend_r"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "id": "tube",
+      "intent": "e1",
+      "operation": "new",
+      "profiles": [
+        "skin_1",
+        "skin_2",
+        "skin_3",
+        "skin_4",
+        "skin_5"
+      ],
+      "type": "loft"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "tube_d - 2 * wall_t"
+          },
+          "id": "bore"
+        }
+      ],
+      "id": "way_1",
+      "intent": "e2",
+      "on": {
+        "offset": "rise",
+        "plane": "XY",
+        "tilt": {
+          "about": "Y",
+          "angle": "0 deg",
+          "hinge": "bend_r"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "tube_d - 2 * wall_t"
+          },
+          "id": "bore"
+        }
+      ],
+      "id": "way_2",
+      "intent": "e2",
+      "on": {
+        "offset": "rise",
+        "plane": "XY",
+        "tilt": {
+          "about": "Y",
+          "angle": "bend / 4",
+          "hinge": "bend_r"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "tube_d - 2 * wall_t"
+          },
+          "id": "bore"
+        }
+      ],
+      "id": "way_3",
+      "intent": "e2",
+      "on": {
+        "offset": "rise",
+        "plane": "XY",
+        "tilt": {
+          "about": "Y",
+          "angle": "bend / 2",
+          "hinge": "bend_r"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "tube_d - 2 * wall_t"
+          },
+          "id": "bore"
+        }
+      ],
+      "id": "way_4",
+      "intent": "e2",
+      "on": {
+        "offset": "rise",
+        "plane": "XY",
+        "tilt": {
+          "about": "Y",
+          "angle": "3 * bend / 4",
+          "hinge": "bend_r"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "tube_d - 2 * wall_t"
+          },
+          "id": "bore"
+        }
+      ],
+      "id": "way_5",
+      "intent": "e2",
+      "on": {
+        "offset": "rise",
+        "plane": "XY",
+        "tilt": {
+          "about": "Y",
+          "angle": "bend",
+          "hinge": "bend_r"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "id": "way",
+      "intent": "e2",
+      "operation": "cut",
+      "profiles": [
+        "way_1",
+        "way_2",
+        "way_3",
+        "way_4",
+        "way_5"
+      ],
+      "type": "loft"
+    }
+  ],
+  "part": "elbow",
+  "schema_version": 1
+}

@@ -50,6 +50,7 @@ from OCP.Standard import Standard_Failure
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS_Shape
 
+from acw_geometry.bounds import box_of
 from acw_geometry.collide import ITEM, Item, _built, _held, _items, _length, _solid
 from acw_geometry.query import QueryError, _is_pose, _location
 from acw_geometry.sketch import outward_normal
@@ -427,8 +428,7 @@ def _starts(shape: TopoDS_Shape, axes: gp_Ax2) -> float:
     """How far along the axis `shape` begins."""
     seen = gp_Trsf()
     seen.SetTransformation(gp_Ax3(axes))
-    box = Bnd_Box()
-    BRepBndLib.AddOptimal_s(shape.Moved(TopLoc_Location(seen)), box, False, False)
+    box = box_of([shape.Moved(TopLoc_Location(seen))])
     return max(0.0, box.CornerMin().Z())
 
 

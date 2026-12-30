@@ -354,6 +354,8 @@ fn every_size_of_a_feature_follows_or_is_kept() {
         "import.offset",
         "pattern.linear.spacing",
         "pin.at.at",
+        "sketch.on.offset",
+        "sketch.on.tilt.hinge",
         "snap_fit.at.at",
         "standard_part.at.at",
         "standard_part.offset",

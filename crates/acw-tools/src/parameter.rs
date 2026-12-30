@@ -555,7 +555,9 @@ fn collect(value: &Value, path: &str, pointer: &str, out: &mut Vec<Number>) {
                 };
                 let mut push = |path: String, pointer: String, axis, item: &Value| {
                     if let Some((value, text)) = plain(item, unit) {
-                        let field = key.clone();
+                        // How a plane leans is no turn of a shape on it.
+                        let own = path == "on.tilt.angle_deg";
+                        let field = if own { path.clone() } else { key.clone() };
                         out.push(Number {
                             path,
                             pointer,

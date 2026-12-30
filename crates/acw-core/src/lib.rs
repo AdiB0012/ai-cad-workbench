@@ -13,6 +13,7 @@
 //!   the index of which features a parameter change rebuilds.
 //! - [`graph`]: a part's feature graph as the file holds it (Appendix B).
 //! - [`shape`]: a sketch's rectangles, slots and polygons as lines and arcs.
+//! - [`sketch_frame`]: where a sketch on a base plane lies, also a tilted one.
 //! - [`spline`]: the smooth curve through a sketch's given points (F-101).
 //! - [`names`]: face names (Appendix B, section 5.1).
 //! - [`display`]: what a part or a feature is called, beside its id (D-03).
@@ -103,6 +104,7 @@ pub mod resolution;
 pub mod shape;
 pub mod shopping;
 pub mod skeleton;
+pub mod sketch_frame;
 pub mod spline;
 pub mod standard;
 pub mod state;

@@ -1,0 +1,405 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 16.0
+          },
+          "id": "skin"
+        }
+      ],
+      "hash": "979aeac1b610edc40987fefb2d05aaa514c29105e30f6f7d3e8961f4db13fccf",
+      "id": "skin_1",
+      "on": {
+        "frame": {
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "origin_mm": [
+            0.0,
+            0.0,
+            20.0
+          ],
+          "x": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 16.0
+          },
+          "id": "skin"
+        }
+      ],
+      "hash": "7893cb5c6633331562e6df38af238a920e470903ad0f82a883a7406ba8ab1e9e",
+      "id": "skin_2",
+      "on": {
+        "frame": {
+          "normal": [
+            0.382683432365,
+            0.0,
+            0.923879532511
+          ],
+          "origin_mm": [
+            3.0448187,
+            0.0,
+            35.307337295
+          ],
+          "x": [
+            0.923879532511,
+            0.0,
+            -0.382683432365
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 16.0
+          },
+          "id": "skin"
+        }
+      ],
+      "hash": "ea923659de1926de746fccbbc7e3fdc8ca097caffa71c7954a85210f2c6b56b5",
+      "id": "skin_3",
+      "on": {
+        "frame": {
+          "normal": [
+            0.707106781187,
+            0.0,
+            0.707106781187
+          ],
+          "origin_mm": [
+            11.715728753,
+            0.0,
+            48.284271247
+          ],
+          "x": [
+            0.707106781187,
+            0.0,
+            -0.707106781187
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 16.0
+          },
+          "id": "skin"
+        }
+      ],
+      "hash": "b05942cf6bb4ed1e862aef72332a7d5b2b86506d0dfd8670a95df770be8587a9",
+      "id": "skin_4",
+      "on": {
+        "frame": {
+          "normal": [
+            0.923879532511,
+            0.0,
+            0.382683432365
+          ],
+          "origin_mm": [
+            24.692662705,
+            0.0,
+            56.9551813
+          ],
+          "x": [
+            0.382683432365,
+            0.0,
+            -0.923879532511
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 16.0
+          },
+          "id": "skin"
+        }
+      ],
+      "hash": "d3975b3bc567a0ff7082b48fdca2ff2c97184b234913b10c3dfcfd4353c36fee",
+      "id": "skin_5",
+      "on": {
+        "frame": {
+          "normal": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "origin_mm": [
+            40.0,
+            0.0,
+            60.0
+          ],
+          "x": [
+            0.0,
+            0.0,
+            -1.0
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "hash": "bd17e0f1d208556d87163b1c83dddff046df442770d5fb158107eb79eb5c2ce6",
+      "id": "tube",
+      "operation": "new",
+      "profiles": [
+        "skin_1",
+        "skin_2",
+        "skin_3",
+        "skin_4",
+        "skin_5"
+      ],
+      "ruled": false,
+      "type": "loft"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 12.8
+          },
+          "id": "bore"
+        }
+      ],
+      "hash": "fffae5d62180446d73cfb5d04e1033158177486f81a10da4f27f631400197cdc",
+      "id": "way_1",
+      "on": {
+        "frame": {
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "origin_mm": [
+            0.0,
+            0.0,
+            20.0
+          ],
+          "x": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 12.8
+          },
+          "id": "bore"
+        }
+      ],
+      "hash": "eb4143d8118ba4e538295f359757e2788be4b846e235f204c475210972e8a533",
+      "id": "way_2",
+      "on": {
+        "frame": {
+          "normal": [
+            0.382683432365,
+            0.0,
+            0.923879532511
+          ],
+          "origin_mm": [
+            3.0448187,
+            0.0,
+            35.307337295
+          ],
+          "x": [
+            0.923879532511,
+            0.0,
+            -0.382683432365
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 12.8
+          },
+          "id": "bore"
+        }
+      ],
+      "hash": "e1057f4b62f20d3aa58bd42e71a2aa23ddb638790a4279f25dc453c278d5f939",
+      "id": "way_3",
+      "on": {
+        "frame": {
+          "normal": [
+            0.707106781187,
+            0.0,
+            0.707106781187
+          ],
+          "origin_mm": [
+            11.715728753,
+            0.0,
+            48.284271247
+          ],
+          "x": [
+            0.707106781187,
+            0.0,
+            -0.707106781187
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 12.8
+          },
+          "id": "bore"
+        }
+      ],
+      "hash": "b7e28620e4d656cec952bfbd6dc49bf5e7be202ebfc4787eeab8a291ab8cdd4f",
+      "id": "way_4",
+      "on": {
+        "frame": {
+          "normal": [
+            0.923879532511,
+            0.0,
+            0.382683432365
+          ],
+          "origin_mm": [
+            24.692662705,
+            0.0,
+            56.9551813
+          ],
+          "x": [
+            0.382683432365,
+            0.0,
+            -0.923879532511
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 12.8
+          },
+          "id": "bore"
+        }
+      ],
+      "hash": "b384a859cf9efa84b0db4cb5cbeadb2a0aacb70d6789b1d96a560e401c93b805",
+      "id": "way_5",
+      "on": {
+        "frame": {
+          "normal": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "origin_mm": [
+            40.0,
+            0.0,
+            60.0
+          ],
+          "x": [
+            0.0,
+            0.0,
+            -1.0
+          ]
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "hash": "c647f2c613a19411b9da1ce278f1c204f95388e576a6a051a5e376ace5b62a52",
+      "id": "way",
+      "operation": "cut",
+      "profiles": [
+        "way_1",
+        "way_2",
+        "way_3",
+        "way_4",
+        "way_5"
+      ],
+      "ruled": false,
+      "type": "loft"
+    }
+  ],
+  "part": "elbow"
+}

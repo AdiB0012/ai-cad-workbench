@@ -186,6 +186,10 @@ impl Change<'_> {
         if let Some(face) = was["on"]["face"].as_str() {
             return self.run(self.original(&FaceName::parse(face).ok()?)?);
         }
+        // A tilted plane that moves also slides along itself.
+        if was["on"]["frame"].is_object() || now["on"]["frame"].is_object() {
+            return (was["on"] == now["on"]).then_some(0.0);
+        }
         let offset = |of: &Value| of["on"]["offset_mm"].as_f64();
         Some(offset(now)? - offset(was)?)
     }

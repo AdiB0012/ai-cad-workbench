@@ -110,6 +110,15 @@ suite('values in words', () => {
     expect([fieldLabel('tip_mm'), describeOne('tip_mm', 1.3, 'cover')]).toEqual(['Width of the tip', '1.3 mm']);
   });
 
+  it('says how a plane is tilted, and names each field of it (F-101)', () => {
+    const on = { plane: 'XY', offset_mm: 20, tilt: { about: 'Y', angle_deg: 22.5, hinge_mm: { expr: 'bend_r' } } };
+    expect(describeOne('on', on, 'cover')).toBe('XY, 20 mm away, tilted 22.5° about Y, hinge at bend_r');
+    expect(describeOne('on.tilt', { about: 'X', angle_deg: 5 }, 'cover')).toBe('tilted 5° about X');
+    // With its unit as the tools name it, and without as the part's file does.
+    expect(['about', 'angle_deg', 'hinge_mm'].map((field) => fieldLabel(`on.tilt.${field}`))).toEqual(['Tilt axis', 'Tilt', 'Hinge at']);
+    expect(['on.tilt', 'on.tilt.angle', 'on.tilt.hinge'].map(fieldLabel)).toEqual(['Tilt', 'Tilt', 'Hinge at']);
+  });
+
   it('calls features by their names, and leaves faces as they are picked', () => {
     expect(describe('features', ['screw_hole', 'rib'], 'cover')).toEqual(['Screw hole', 'Rib']);
     expect(describeOne('on.face', 'floor.end', 'cover')).toBe('floor.end');

@@ -1632,6 +1632,72 @@ fn a_loft_with_a_sharp_turn_warns_and_a_calm_one_does_not() {
     assert!(mm < 0.01, "{mm}");
 }
 
+/// ACW-189, "Done when": a bent tube through five tilted sections builds
+/// without a helper block, and its parameter bends it.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_parameter_bends_a_tube_through_tilted_sections() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open_with_block(scratch.path());
+    let mut hand = |tool: &str, input: Value| {
+        let based_on = path.transactions().revision();
+        let envelope = path.hand(
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at: "2026-12-30T10:00:00Z",
+            },
+            "edit",
+            based_on,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        );
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        assert_eq!(envelope.warnings, [], "{tool}");
+        envelope
+    };
+    for (name, value) in [("bend", "90 deg"), ("bend_r", "40 mm"), ("tube_d", "16 mm")] {
+        let input = json!({ "name": name, "value": value, "intent": "A size of the pipe" });
+        hand("set_parameter", input);
+    }
+    hand("create_part", json!({ "part": "elbow" }));
+    let ring =
+        json!([{ "id": "c", "circle": { "centre_mm": [0, 0], "d_mm": { "expr": "tube_d" } } }]);
+    let ids: Vec<String> = (0..5).map(|i| format!("s{i}")).collect();
+    for (i, id) in ids.iter().enumerate() {
+        let tilt = json!({ "about": "Y", "angle_deg": { "expr": format!("{i} * bend / 4") },
+                           "hinge_mm": { "expr": "bend_r" } });
+        hand(
+            "add_sketch",
+            json!({ "part": "elbow", "id": id, "intent": "A section of the bend",
+                    "on": { "plane": "XY", "tilt": tilt }, "entities": ring }),
+        );
+    }
+    let bent = hand(
+        "add_loft",
+        json!({ "part": "elbow", "id": "tube", "intent": "The bend", "operation": "new",
+                "profiles": ids }),
+    );
+    // Pappus: the middle of the section goes round the bend.
+    let ring_mm3 = |degrees: f64| 64.0 * PI * 40.0 * degrees.to_radians();
+    let volume = |of: &Envelope| of.measure["volume_mm3"].as_f64().unwrap();
+    let off = volume(&bent) / ring_mm3(90.0) - 1.0;
+    assert!(off.abs() < 1e-3, "{off}");
+    hand(
+        "set_parameter",
+        json!({ "name": "bend", "value": "60 deg" }),
+    );
+    let bent = hand(
+        "set_feature",
+        json!({ "part": "elbow", "id": "tube", "set": { "operation": "new" } }),
+    );
+    let off = volume(&bent) / ring_mm3(60.0) - 1.0;
+    assert!(off.abs() < 1e-3, "{off}");
+}
+
 /// ACW-201, "Done when": a hole, a sketch and `place_part` work on the flat
 /// side of a smooth side pod, though the loft makes it as a spline surface.
 #[test]
