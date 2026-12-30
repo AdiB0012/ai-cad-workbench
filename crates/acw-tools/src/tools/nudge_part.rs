@@ -25,7 +25,7 @@ pub struct NudgePartInput {
 impl Validate for NudgePartInput {
     fn validate(&self) -> Result<(), Problem> {
         for (i, mm) in self.by_mm.iter().enumerate() {
-            if !(mm.abs() <= FURTHEST_MM) {
+            if mm.is_nan() || mm.abs() > FURTHEST_MM {
                 return Err(Problem::new(
                     format!("by_mm[{i}]"),
                     format!("a part goes at most {FURTHEST_MM} mm at a time"),

@@ -752,6 +752,6 @@ fn missing(
             });
         }
     }
-    all.sort_by(|a, b| a.why.cmp(&b.why));
+    all.sort_by_key(|one| one.why);
     all
 }
