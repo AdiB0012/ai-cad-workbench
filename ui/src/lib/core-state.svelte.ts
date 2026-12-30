@@ -194,7 +194,7 @@ export class CoreState {
   /** What the user decided for the whole project (F-212): the core's decisions slice. */
   decisions = $state.raw<DecisionView[]>([]);
   /** The files the user brought in, the blueprints and the project's scale (F-700, F-709, F-103): the core's imports slice. */
-  imports = $state.raw<ImportsView>({ one_to: 1, followed: false, files: [], blueprints: [] });
+  imports = $state.raw<ImportsView>({ one_to: 1, followed: false, files: [], blueprints: [], traces: [] });
   /** The layout the project started from, with its slots and rules (F-413): the core's layout slice. */
   layout = $state.raw<LayoutView | null>(null);
   history = $state.raw<History>({ undo: [], redo: [], stamp: 0, reading: false });

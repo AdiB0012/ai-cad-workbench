@@ -132,7 +132,7 @@ impl Tool for FindFaces {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Names of faces (F-106), by feature, role, surface, normal or position. Those of a bought or imported part only by its feature.",
+        summary: "Names of faces (F-106), by feature, role, surface, normal or position. A bought or imported part's only by its feature.",
         requirements: &["F-106", "F-110"],
         errors: &[
             ErrorCode::InvalidInput,

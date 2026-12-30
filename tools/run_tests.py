@@ -138,6 +138,7 @@ IGNORED = {
     "linkages": "kernel",
     "motion_check": "kernel",
     "imported_files": "kernel",
+    "traced_body": "kernel",
     "kept_versions": "kernel",
     "component_files": "kernel",
     "problem_report": "kernel",
@@ -214,9 +215,9 @@ LAYERS: tuple[Layer, ...] = (
     ),
     Layer(
         "golden",
-        "Golden projects rebuild to the recorded solids, in the worker and through the core, placed parts are compared (F-112), imported files stand at their real size (F-700), a kept version exports the same file again (F-114), every ready-made part prints over the whole range of its form, a mirrored part has the holes of its original (F-101), a part too big for its printer comes apart in pieces that fit (F-803), and at least eight of ten swaps of a component need no edit by hand (AC-07)",
+        "Golden projects rebuild to the recorded solids, in the worker and through the core, placed parts are compared (F-112), imported files stand at their real size and a body stays on the lines traced on a blueprint (F-700), a kept version exports the same file again (F-114), every ready-made part prints over the whole range of its form, a mirrored part has the holes of its original (F-101), a part too big for its printer comes apart in pieces that fit (F-803), and at least eight of ten swaps of a component need no edit by hand (AC-07)",
         COMMIT,
-        rust=("golden", "rebuild", "rebuild_time", "assembly_time", "coupon", "joint_halves", "print_checks", "print_fixes", "print_failures", "optimize", "placed_parts", "linkages", "motion_check", "imported_files", "kept_versions", "component_files", "ready_parts", "mirrored_parts", "split_parts", "component_swaps"),
+        rust=("golden", "rebuild", "rebuild_time", "assembly_time", "coupon", "joint_halves", "print_checks", "print_fixes", "print_failures", "optimize", "placed_parts", "linkages", "motion_check", "imported_files", "traced_body", "kept_versions", "component_files", "ready_parts", "mirrored_parts", "split_parts", "component_swaps"),
         python=("test_golden.py", "test_references.py", "test_rebuild_time.py"),
     ),
     Layer(

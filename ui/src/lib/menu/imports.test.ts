@@ -22,7 +22,7 @@ import {
   type ImportValues,
 } from './imports';
 
-const NOTHING: ImportsView = { one_to: 1, followed: false, files: [], blueprints: [] };
+const NOTHING: ImportsView = { one_to: 1, followed: false, files: [], blueprints: [], traces: [] };
 const OURS = { source: 'Drawn for this repository', license: 'Apache-2.0', may_share: true };
 const { motor, wheel, sideView } = MOCK_FILES;
 const picked = (file: PickedFile) => file;
@@ -158,7 +158,7 @@ describe('the blueprint form (F-700, F-704, F-103)', () => {
       const values: Partial<BlueprintValues> = { ...AXLES, name: 'side_view', from, one_to: '7', at_mm: ['12', '-4'], offset_mm: '-30', turn_deg: '15', opacity_pct: 35, locked: false };
       const blueprint = blueprintOf(values)!;
       const laid: BlueprintView = { id: 'side_view', blueprint, sheet: mockSheet(blueprint, 7) };
-      const imports: ImportsView = { one_to: 7, followed: false, files: [known(image)], blueprints: [laid] };
+      const imports: ImportsView = { one_to: 7, followed: false, files: [known(image)], blueprints: [laid], traces: [] };
       const again = startBlueprint(laid, image.file, imports);
       expect(again).toMatchObject({ ...values, unit: 'mm', full_size: true });
       expect(blueprintCalls(again, image, imports)?.calls, from).toEqual([{ tool: 'set_blueprint', input: { id: 'side_view', blueprint } }]);

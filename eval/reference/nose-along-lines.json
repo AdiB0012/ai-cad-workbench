@@ -1,0 +1,70 @@
+{
+  "replies": [
+    {
+      "text": "The part has the three lines, so a body can follow them. Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A hollow nose along the traced lines, boxy from the front axle on, with a wall of 1.2 mm and open at its end",
+            "steps": [
+              "Lay a smooth body along the upper edge, the lower edge and the side, with a boxy section at the front axle",
+              "Hollow it to a wall of 1.2 mm and leave its end open"
+            ],
+            "tools": ["add_traced_body"],
+            "assertions": [
+              {"id": "long", "kind": "size", "part": "nose", "axis": "X", "min_mm": 153, "max_mm": 155},
+              {"id": "wide", "kind": "size", "part": "nose", "axis": "Y", "min_mm": 71, "max_mm": 73}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The nose along the lines, in one step.",
+      "calls": [
+        {
+          "tool": "add_traced_body",
+          "input": {
+            "part": "nose",
+            "id": "skin",
+            "intent": "The nose, along the lines the user traced",
+            "sections": [{"id": "front_axle", "at_mm": 0, "shape": "boxy"}],
+            "wall_mm": 1.2,
+            "open": ["end"]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The nose is there. It keeps within 0.05 mm of your lines, has a wall of 1.2 mm and is open at its end. The section at the front axle is boxy, and the nose stays so to its end. It starts 0.2 mm behind the tip of the lines, since they meet there."
+    },
+    {
+      "text": "The wall gets thicker on its inside, so the outside stays on the lines.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The nose's wall is 2 mm thick, the outside stays on the lines",
+            "steps": ["Set the thickness of the nose's shell to 2 mm"],
+            "tools": ["set_feature"],
+            "assertions": [
+              {"id": "long", "kind": "size", "part": "nose", "axis": "X", "min_mm": 153, "max_mm": 155},
+              {"id": "wide", "kind": "size", "part": "nose", "axis": "Y", "min_mm": 71, "max_mm": 73}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The shell's thickness.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "nose", "id": "skin_hollow", "set": {"thickness_mm": 2}}
+        }
+      ]
+    },
+    {"text": "The wall is 2 mm thick now. The outside is the same as before."}
+  ]
+}

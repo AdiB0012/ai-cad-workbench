@@ -8,6 +8,7 @@ use acw_rules::error::Lock;
 use serde::Serialize;
 
 use crate::error::Error;
+use crate::graph::Traced;
 use crate::units::Dimension;
 
 /// What is wrong with a value. A number is written as the core reads it, in
@@ -122,6 +123,39 @@ pub enum Why {
     /// The feature lies where the interface or the component `other` does,
     /// and no reference says where that is on the other side.
     LiesWith { other: String },
+    /// A line for this edge of a body is traced in another view.
+    OtherView { needs: View },
+    /// A traced line turns round between two of its points, counted from 1
+    /// along the body.
+    TurnsRound { first: usize, second: usize },
+    /// Half the outline in the front view does not start and end in the
+    /// middle, or runs over to the other side.
+    NotFromTheMiddle,
+    /// No line says where this edge of the body runs.
+    NoLine { edge: Traced },
+    /// Several lines trace the same edge, and the call names none of them.
+    SeveralLines { edge: Traced, lines: String },
+    /// The traced lines do not run side by side anywhere.
+    NoSharedStretch,
+    /// Between the traced lines at `at` there is less than `least` mm.
+    LinesTooClose {
+        along: String,
+        at: String,
+        least: String,
+    },
+    /// The two lines for the sides lie on the same side.
+    SameSide { first: String, second: String },
+    /// A line drawn anew ends before a section of the body along it.
+    SectionBeyond { section: String },
+}
+
+/// How one looks at a body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum View {
+    Side,
+    Top,
+    Front,
 }
 
 /// What a place takes.

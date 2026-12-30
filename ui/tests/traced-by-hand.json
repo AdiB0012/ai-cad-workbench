@@ -1,0 +1,23 @@
+{
+  "lines": [
+    [
+      { "tool": "create_part", "input": { "part": "body" } },
+      { "tool": "trace_line", "input": { "part": "body", "id": "upper_edge", "intent": "The upper edge, traced on the blueprint Side view", "blueprint": "side_view", "edge": "top", "points_px": [[40, 210], [60, 190], [300, 175]] } }
+    ],
+    [{ "tool": "trace_line", "input": { "part": "body", "id": "side_edge", "intent": "One side, traced on the blueprint Top view", "blueprint": "top_view", "edge": "side", "points_px": [[40, 140], [300, 60]] } }]
+  ],
+  "body": [
+    {
+      "tool": "add_traced_body",
+      "input": {
+        "part": "body",
+        "id": "body",
+        "intent": "A smooth body along the traced lines",
+        "sections": [{ "id": "front_of_cockpit", "at_mm": 60, "shape": "boxy" }],
+        "flat_at_mm": 2,
+        "wall_mm": 1.2,
+        "open": ["under"]
+      }
+    }
+  ]
+}

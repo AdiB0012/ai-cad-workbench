@@ -25,7 +25,8 @@
   import { kindName } from '../lib/gist';
   import { nameProblem, sizeLabel, suggestName } from '../lib/edit/parameters';
   import { t } from '../lib/i18n/index.svelte';
-  import { fullName, partName } from '../lib/names.svelte';
+  import { edgeName, nearText, nearTexts } from '../lib/menu/trace';
+  import { featureName, fullName, partName } from '../lib/names.svelte';
   import { byline } from '../lib/intent';
   import { openedPart, openPart } from '../lib/project-tree';
   import { originText } from '../lib/references';
@@ -52,6 +53,15 @@
   const rows = $derived(selection ? propertyRows(selection.feature.inputs).filter((row) => imported === null || row.field !== 'file') : []);
   /** The file an import holds, as the project knows it (F-709): it stands there by the name it came with, not by its hash. */
   const imported = $derived(selection?.feature.kind === 'import' ? (core.imports.files.find((known) => known.file === selection.feature.inputs.file) ?? null) : null);
+  /** The line traced on a blueprint that the feature is (F-101). */
+  const traced = $derived(core.imports.traces.find((line) => line.part === selection?.part && line.feature === selection.feature.id) ?? null);
+  /** How near a body stays to the lines it follows: the picked one to each of its lines, or each body to the picked line. */
+  const near = $derived.by(() => {
+    if (!selection) return [];
+    const { part, feature } = selection;
+    if (traced) return traced.bodies.map((body) => ({ what: featureName(part, body.feature), text: nearText(body.off_mm) }));
+    return nearTexts(core.imports.traces, part, feature.id).map(({ line, text }) => ({ what: featureName(part, line.feature), text }));
+  });
   /** Whether a row is shown as text only: lists, and anything else the panel cannot edit as one line. */
   const fixed = (row: PropertyRow) => !selection?.feature.settable || !isScalar(row.value);
   const sizes = $derived(selection?.feature.sizes ?? []);
@@ -287,12 +297,22 @@
     {#if imported}
       <p class="bought"><span class="name">{imported.name}</span><br /><span class="note">{originText(imported)}</span></p>
     {/if}
+    {#if traced}<p class="note">{t(edgeName(traced.edge))}</p>{/if}
+    {#if near.length > 0}
+      <div class="near">
+        <span class="note">{t('trace.near')}</span>
+        <ul aria-label={t('trace.near')}>
+          {#each near as { what, text } (what)}<li><span>{what}</span> <span>{text}</span></li>{/each}
+        </ul>
+      </div>
+    {/if}
     <div class="actions">
       <ActionButton id="feature.suppress" variant="text" />
       <ActionButton id="feature.moveUp" variant="text" />
       <ActionButton id="feature.moveDown" variant="text" />
       {#if imported && !selection.feature.suppressed}<ActionButton id={`reference.body.${selection.part}.${selection.feature.id}`} variant="text" />{/if}
       {#if actions.has(swaps)}<ActionButton id={swaps} variant="text" />{/if}
+      {#if traced?.blueprint}<ActionButton id={`trace.redraw.${traced.part}.${traced.feature}`} variant="text" />{/if}
       {#if canTry(selection.feature)}<ActionButton id="testPiece.picked" variant="text" />{/if}
     </div>
     {#if !selection.feature.settable}
@@ -424,6 +444,16 @@
   }
   .label {
     font-weight: 600;
+  }
+  .near ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .near li {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
   }
   .actions {
     display: flex;

@@ -46,8 +46,7 @@ pub struct ApplyInterfaceInput {
     /// The face that meets the other part. An outline also takes a plane.
     pub on: PlaneRef,
     /// For a part that stands nowhere yet: its point at the interface's
-    /// middle. The call places it there; an attached part's origin when left
-    /// out.
+    /// middle. Default: an attached part's origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_mm: Option<[Length; 3]>,
 }

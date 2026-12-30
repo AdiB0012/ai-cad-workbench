@@ -312,7 +312,7 @@ STEP is the exchange format for exact geometry, and 3MF is the format for printi
 
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
-| F-700 | Import STEP and STL, plus images as scaled reference planes (a blueprint scaled by two known points). The user clicks the two points on the image and types how far apart they are. A blueprint has an opacity and can be locked. A file that is broken or too large gives a message and leaves the project as it was. | Must | R2 |
+| F-700 | Import STEP and STL, plus images as scaled reference planes (a blueprint scaled by two known points). The user clicks the two points on the image and types how far apart they are. A blueprint has an opacity and can be locked. The user can trace the edges of a body on blueprints, point by point, and the app builds a smooth body along the lines and shows its largest distance from them in mm. A file that is broken or too large gives a message and leaves the project as it was. | Must | R2 |
 | F-701 | Import 3MF, OBJ, DXF and SVG. | Should | R2 |
 | F-702 | Export STEP, STL and 3MF. The project pins how closely the triangles of STL and 3MF follow the true surfaces: within 0.01 mm, as every project starts, 0.05 mm or 0.1 mm. The app shows what a part comes to at each, as triangles and file size. | Must | R1 |
 | F-703 | Export DXF, SVG and glTF. | Should | R2 |
@@ -539,7 +539,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
   - Each of these is a section with its count that opens and closes. The app remembers which are closed.
   - A part is one line: its name and its status. What it is made for, its mass, its export and its print records show for the selected part only, and so do the features, each with its kind and main size, such as "Hole Ø13".
   - Components are the screws, nuts, inserts, bearings, motors and other bought parts of the whole project, each kind once with how many there are. A click selects them in the model.
-  - Each file the user brought in shows its name, its source and whether it may be passed on. A blueprint is shown, hidden, locked and changed there.
+  - Each file the user brought in shows its name, its source and whether it may be passed on. A blueprint is shown, hidden, locked and changed there, and lines are traced on it.
   - Parts and features show by their name. Without a name of its own, a part or a feature is called after its id: `motor_mount` reads "Motor mount".
   - A double-click on a name, F2 or the right-click menu renames it. That is one undo step and changes neither the geometry nor what refers to it. Two parts never share a name.
   - Exported files, print records, the checks and the assistant use the name. A print record keeps the name the part had then.

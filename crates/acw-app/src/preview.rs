@@ -18,6 +18,7 @@ use acw_core::resized::{self, Unit};
 use acw_core::{Evaluation, ProjectState, display, mirrored};
 use acw_print::Target;
 use acw_rules::mass::BodyGeometry;
+use acw_tools::geometry::guided::{self, Kept};
 use acw_tools::geometry::swing::{self, Swing};
 use acw_tools::mass::{Unweighed, Weight};
 use serde::Serialize;
@@ -25,7 +26,7 @@ use serde_json::{Map, Value, json};
 
 use crate::assembly::{ElementChange, InterfaceChange, JointChange, PlaceChange, Stood};
 use crate::checks::PartChecksView;
-use crate::imports::{BlueprintView, blueprints};
+use crate::imports::{BlueprintView, TraceView, blueprints, traces};
 use crate::layouts::RuleChange;
 use crate::plate::OnPlate;
 use crate::slicing::PartSlicing;
@@ -60,6 +61,9 @@ pub struct PreviewView {
     /// none of them (F-700). A new scale moves those of a real thing
     /// (F-103).
     pub blueprints: Option<Vec<BlueprintView>>,
+    /// All lines traced on them as the change leaves them, each with how near
+    /// the bodies stay to it, or `None` when it changes none of that.
+    pub traces: Option<Vec<TraceView>>,
     /// Each part the change adds, removes or alters, in the staged model's
     /// order, then the parts it removes.
     pub parts: Vec<PartChange>,
@@ -186,6 +190,10 @@ pub struct Measured {
     /// so too far, as [`PreviewView::swings`].
     #[serde(skip)]
     pub swings: Vec<Swing>,
+    /// How near each loft stays to the lines it follows. The window gets it
+    /// with the lines ([`crate::imports::traces`]).
+    #[serde(skip)]
+    pub kept: Vec<Kept>,
 }
 
 impl Measured {
@@ -227,6 +235,7 @@ impl Measured {
             weight: None,
             bodies: acw_tools::mass::bodies_of(result).unwrap_or_default(),
             swings: swing::swings(result),
+            kept: guided::lines(result),
         })
     }
 
@@ -432,6 +441,14 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
             let now = blueprints(staged);
             (now != blueprints(committed)).then_some(now)
         },
+        traces: {
+            let of = |side: Side<'_>| {
+                let lines = crate::imports::lines(side.model);
+                traces(side.model, &lines, |part| kept(side.measured, part))
+            };
+            let after = of(now);
+            (after != of(was)).then_some(after)
+        },
         parts,
         swings,
         sizes: size_changes(committed, staged, &ghost),
@@ -440,6 +457,11 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
         checks: Vec::new(),
         slicing: Vec::new(),
     }
+}
+
+/// How near the lofts of `part` stay to their lines.
+fn kept<'m>(measured: &'m BTreeMap<String, Measured>, part: &str) -> &'m [Kept] {
+    measured.get(part).map_or(&[], |measured| &measured.kept)
 }
 
 /// Each size of the ghost's parts that the change alters.
@@ -780,6 +802,7 @@ mod tests {
             weight: None,
             bodies: Vec::new(),
             swings: Vec::new(),
+            kept: Vec::new(),
         }
     }
 

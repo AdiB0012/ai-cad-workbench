@@ -1283,7 +1283,7 @@
         "core",
         "worker"
       ],
-      "summary": "Names of faces (F-106), by feature, role, surface, normal or position. Those of a bought or imported part only by its feature.",
+      "summary": "Names of faces (F-106), by feature, role, surface, normal or position. A bought or imported part's only by its feature.",
       "requirements": [
         "F-106",
         "F-110"
@@ -6674,6 +6674,32 @@
             "minItems": 2,
             "maxItems": 2,
             "description": "The two profiles it happens between"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at_mm": {
+                  "description": "Where that is, along the body",
+                  "type": "number"
+                },
+                "line": {
+                  "$ref": "#/$defs/id",
+                  "description": "The sketch with the line"
+                },
+                "off_mm": {
+                  "description": "The largest distance between the body and the line",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "line",
+                "off_mm",
+                "at_mm"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         }
       },
@@ -8151,7 +8177,7 @@
         "worker",
         "worker"
       ],
-      "summary": "A smooth body of our own over a model the user brought in, hollow with wall_mm: sketches, a loft and a shell. The model is only measured (F-704).",
+      "summary": "A smooth body over a model the user brought in, hollow with wall_mm: sketches, a loft and a shell. The model is only measured.",
       "requirements": [
         "F-704",
         "F-101",
@@ -8401,6 +8427,497 @@
           "to_mm": 120.0,
           "volume_change_mm3": 48210.0,
           "volume_mm3": 48210.0
+        }
+      }
+    },
+    {
+      "name": "trace_line",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user traces an edge of a body on a blueprint: a smooth line through the points clicked, at the project's scale. add_traced_body builds along the lines.",
+      "requirements": [
+        "F-700",
+        "F-101",
+        "F-103"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "blueprint": {
+            "$ref": "#/$defs/id",
+            "description": "The blueprint the points lie on."
+          },
+          "edge": {
+            "description": "The edge of a body that a line traces. top: The upper one, on a side view.; bottom: The lower one, on a side view.; side: One side, on a top view. The other is its mirror image.; other_side: The other side, where it is no mirror image.; front: Half the outline on a front view, from the middle of the top to the middle of the bottom.",
+            "enum": [
+              "top",
+              "bottom",
+              "side",
+              "other_side",
+              "front"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/id",
+            "description": "A new line, or one traced before, which is drawn anew."
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "points_px": {
+            "description": "Places on the image, in pixels from its left and top edge. Points of a line along the body may come in any order.",
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxItems": 100,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "blueprint",
+          "edge",
+          "points_px"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "edge": {
+            "description": "The edge of a body that a line traces. top: The upper one, on a side view.; bottom: The lower one, on a side view.; side: One side, on a top view. The other is its mirror image.; other_side: The other side, where it is no mirror image.; front: Half the outline on a front view, from the middle of the top to the middle of the bottom.",
+            "enum": [
+              "top",
+              "bottom",
+              "side",
+              "other_side",
+              "front"
+            ],
+            "type": "string"
+          },
+          "point_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "span_mm": {
+            "description": "From where to where the line reaches along the two axes of its plane",
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "edge",
+          "point_count",
+          "span_mm"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "blueprint": "side_view",
+          "edge": "top",
+          "id": "upper_edge",
+          "intent": "The upper edge of the nose, as the side view shows it",
+          "part": "nose",
+          "points_px": [
+            [
+              212,
+              431
+            ],
+            [
+              240,
+              402
+            ],
+            [
+              330,
+              371
+            ],
+            [
+              512,
+              340
+            ],
+            [
+              700,
+              318
+            ]
+          ]
+        },
+        "measure": {
+          "edge": "top",
+          "point_count": 5,
+          "span_mm": [
+            [
+              0.0,
+              195.2
+            ],
+            [
+              14.0,
+              59.2
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_traced_body",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "summary": "A smooth body along lines the user traced on blueprints (get_model_summary has them), hollow with wall_mm. The lines size its sections.",
+      "requirements": [
+        "F-101",
+        "F-700",
+        "F-504"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "flat_at_mm": {
+            "description": "Z of a flat underside.",
+            "type": "number"
+          },
+          "from_mm": {
+            "description": "Default: with the lines.",
+            "type": "number"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "lines": {
+            "description": "Default: all that no body follows.",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "maxItems": 5,
+            "minItems": 2,
+            "type": "array"
+          },
+          "open": {
+            "description": "Of a hollow body. Default: under, or else end.",
+            "items": {
+              "enum": [
+                "start",
+                "end",
+                "under"
+              ],
+              "type": "string"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "type": "array"
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "sections": {
+            "description": "Where the shape changes.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at_mm": {
+                  "type": "number"
+                },
+                "id": {
+                  "$ref": "#/$defs/id",
+                  "description": "Such as front_of_cockpit."
+                },
+                "shape": {
+                  "description": "Default: the body's.",
+                  "enum": [
+                    "round",
+                    "soft",
+                    "boxy"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "at_mm"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "shape": {
+            "description": "Default: the traced front view's, else soft.",
+            "enum": [
+              "round",
+              "soft",
+              "boxy"
+            ],
+            "type": "string"
+          },
+          "to_mm": {
+            "type": "number"
+          },
+          "wall_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Default: solid."
+          }
+        },
+        "required": [
+          "part",
+          "id",
+          "intent"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "along": {
+            "description": "The way it runs",
+            "enum": [
+              "X",
+              "Y",
+              "Z"
+            ],
+            "type": "string"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "body": {
+            "$ref": "#/$defs/id",
+            "description": "The new body"
+          },
+          "faces_made": {
+            "description": "Names the features made (Appendix B, 5.1)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "from_mm": {
+            "type": "number"
+          },
+          "left_out_mm": {
+            "description": "How much shorter the body is than the lines, or than asked for: where they lie too close together for a body",
+            "type": "number"
+          },
+          "lines": {
+            "description": "How near the body stays to each line",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at_mm": {
+                  "description": "Where that is, along the body",
+                  "type": "number"
+                },
+                "line": {
+                  "$ref": "#/$defs/id",
+                  "description": "The sketch with the line"
+                },
+                "off_mm": {
+                  "description": "The largest distance between the body and the line",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "line",
+                "off_mm",
+                "at_mm"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "sections": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at_mm": {
+                  "type": "number"
+                },
+                "height_mm": {
+                  "type": "number"
+                },
+                "sketch": {
+                  "$ref": "#/$defs/id",
+                  "description": "Its sketch"
+                },
+                "width_mm": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "sketch",
+                "at_mm",
+                "width_mm",
+                "height_mm"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "to_mm": {
+            "type": "number"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "volume_mm3": {
+            "description": "Volume of the part's body after the change",
+            "type": "number"
+          }
+        },
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made",
+          "lines",
+          "body",
+          "along",
+          "from_mm",
+          "to_mm",
+          "left_out_mm",
+          "sections"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "id": "skin",
+          "intent": "The nose, along the lines the user traced",
+          "part": "nose",
+          "sections": [
+            {
+              "at_mm": 4,
+              "id": "tip",
+              "shape": "round"
+            },
+            {
+              "at_mm": 180,
+              "id": "front_of_cockpit",
+              "shape": "boxy"
+            }
+          ],
+          "wall_mm": 1.2
+        },
+        "measure": {
+          "along": "X",
+          "bbox_mm": {
+            "max": [
+              200.0,
+              55.0,
+              63.0
+            ],
+            "min": [
+              4.0,
+              -55.0,
+              7.0
+            ],
+            "size": [
+              196.0,
+              110.0,
+              56.0
+            ]
+          },
+          "body": "main",
+          "faces_made": [
+            "skin.end",
+            "skin.side[skin]",
+            "skin.start",
+            "skin_hollow.inner[skin.side[skin]]",
+            "skin_hollow.inner[skin.start]"
+          ],
+          "from_mm": 4.0,
+          "left_out_mm": 4.0,
+          "lines": [
+            {
+              "at_mm": 9.4,
+              "line": "upper_edge",
+              "off_mm": 0.02
+            },
+            {
+              "at_mm": 6.1,
+              "line": "lower_edge",
+              "off_mm": 0.01
+            },
+            {
+              "at_mm": 7.8,
+              "line": "left_side",
+              "off_mm": 0.02
+            }
+          ],
+          "sections": [
+            {
+              "at_mm": 4.0,
+              "height_mm": 12.1,
+              "sketch": "skin_tip",
+              "width_mm": 24.6
+            },
+            {
+              "at_mm": 180.0,
+              "height_mm": 51.7,
+              "sketch": "skin_front_of_cockpit",
+              "width_mm": 99.8
+            },
+            {
+              "at_mm": 200.0,
+              "height_mm": 53.0,
+              "sketch": "skin_end",
+              "width_mm": 110.0
+            }
+          ],
+          "to_mm": 200.0,
+          "volume_change_mm3": 32480.0,
+          "volume_mm3": 32480.0
         }
       }
     },
@@ -10561,7 +11078,7 @@
         "additionalProperties": false,
         "properties": {
           "at_mm": {
-            "description": "For a part that stands nowhere yet: its point at the interface's middle. The call places it there; an attached part's origin when left out.",
+            "description": "For a part that stands nowhere yet: its point at the interface's middle. Default: an attached part's origin.",
             "items": {
               "$ref": "#/$defs/length_mm"
             },
