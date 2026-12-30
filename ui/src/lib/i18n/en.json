@@ -1302,7 +1302,7 @@
   "shape.tilt": "Tilt",
   "shape.about": "Tilt axis",
   "shape.hinge": "Hinge at",
-  "shape.hingeHint": "The plane leans like a door: what is drawn on the hinge stays. Left empty, it runs through the origin",
+  "shape.hingeHint": "The plane swings like a door: what is drawn on the hinge stays. Left empty, it runs through the origin",
   "shape.shape": "Shape",
   "shape.rect": "Rectangle",
   "shape.rounded": "Rounded rectangle",
