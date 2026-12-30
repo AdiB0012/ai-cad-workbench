@@ -3,7 +3,7 @@ import { about, modelToTest, notWhole, startedAt, took } from './benchmark';
 import type { BenchmarkRun, BenchmarkTask } from './core';
 import { setLocale } from './i18n/index.svelte';
 
-const task = (id: string): BenchmarkTask => ({ id, title: id, group: 'simple', why: null });
+const task = (id: string): BenchmarkTask => ({ id, title: id, group: 'simple', why: null, seconds: 12 });
 
 function run(ran: number, of: number, stopped: BenchmarkRun['stopped']): BenchmarkRun {
   const tasks = Array.from({ length: ran }, (_, n) => task(`task-${n}`));

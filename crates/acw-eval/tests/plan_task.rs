@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use acw_eval::harness::Window;
+use acw_eval::harness::{Harness, Window};
 use acw_eval::models::ModelSpec;
 use acw_eval::report::{Finding, TaskResult};
 use acw_eval::setup::Setup;
@@ -18,6 +18,21 @@ const TASK: &str = "whole-car";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval")
+}
+
+/// A harness with the reference solutions as its model, and no worker.
+fn harness(out: PathBuf) -> Harness {
+    let setup = Setup {
+        // The worker starts at its first call, and a plan makes none.
+        python: std::env::current_exe().unwrap(),
+        out,
+        model: ModelSpec::Reference,
+        window: Window::Tokens(32_768),
+        pictures: true,
+        anthropic_key: None,
+        openai_key: None,
+    };
+    setup.start().unwrap()
 }
 
 /// Runs the task with `change` made to the calls of its reference
@@ -44,18 +59,7 @@ fn run_replies(change: impl FnOnce(&mut Value, &mut Value)) -> TaskResult {
     std::fs::write(&answer, solution.to_string()).unwrap();
 
     let suite = Suite::load(dir.path()).unwrap();
-    let mut harness = Setup {
-        // The worker starts at its first call, and a plan makes none.
-        python: std::env::current_exe().unwrap(),
-        out: dir.path().join("out"),
-        model: ModelSpec::Reference,
-        window: Window::Tokens(32_768),
-        pictures: true,
-        anthropic_key: None,
-        openai_key: None,
-    }
-    .start()
-    .unwrap();
+    let mut harness = harness(dir.path().join("out"));
     let result = harness.run_task(&suite, &suite.tasks[0]);
     harness.shutdown();
     assert_eq!(result.error, None);
@@ -77,6 +81,22 @@ fn items(call: &mut Value) -> &mut Vec<Value> {
 
 fn questions(call: &mut Value) -> &mut Vec<Value> {
     call["input"]["questions"].as_array_mut().unwrap()
+}
+
+/// F-312: a task whose start the app cannot build is the app's failure. The
+/// model was never asked.
+#[test]
+fn a_task_that_the_app_cannot_set_up_is_not_the_provider_s_failure() {
+    let suite = Suite::load(&root()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = harness(dir.path().join("out"));
+    let task = suite.select(&["holes-near-edge".to_string()]).unwrap();
+    let result = harness.run_task(&suite, task[0]);
+    harness.shutdown();
+    let why = result.error.unwrap();
+    assert!(why.contains("setup step"), "{why}");
+    assert!(result.by_app && !result.passed);
+    assert_eq!(result.usage.requests, 0);
 }
 
 #[test]

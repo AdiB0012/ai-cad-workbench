@@ -504,6 +504,7 @@ mod tests {
             rounds: vec![],
             usage: acw_eval::report::Usage::default(),
             error: None,
+            by_app: false,
         };
         let car = [of(Group::Car), of(Group::Car)];
         assert_eq!(set_name(&car), "latest-car.json");

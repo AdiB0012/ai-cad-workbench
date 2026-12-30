@@ -13,9 +13,9 @@ const results = (page: Page, name = 'Results with five tasks') => card(page).get
 const calls = (page: Page, command: string) =>
   page.evaluate((name) => window.__acwMockCore?.calls.filter((c) => c.command === name).map((c) => c.args), command);
 
-const SPACER: BenchmarkTask = { id: 'spacer', title: 'A spacer', group: 'simple', why: null };
-const BLOCK: BenchmarkTask = { id: 'bearing-block', title: 'A block with a bearing', group: 'fits', why: 'wrong' };
-const LID: BenchmarkTask = { id: 'lid', title: 'A lid that fits', group: 'fits', why: null };
+const SPACER: BenchmarkTask = { id: 'spacer', title: 'A spacer', group: 'simple', why: null, seconds: 70 };
+const BLOCK: BenchmarkTask = { id: 'bearing-block', title: 'A block with a bearing', group: 'fits', why: 'wrong', seconds: 70 };
+const LID: BenchmarkTask = { id: 'lid', title: 'A lid that fits', group: 'fits', why: null, seconds: 70 };
 const TASKS = [SPACER, BLOCK, LID];
 
 /** Opens the app with Claude through an API key, and a key saved for it. */
@@ -128,6 +128,24 @@ test('results stand side by side, with their details, until they are removed', a
   await claude.getByRole('button', { name: 'Remove' }).click();
   await expect(rows).toHaveText([/^qwen3-vl:8b/]);
   expect(await calls(page, 'benchmark_remove')).toEqual([{ id: 2 }]);
+});
+
+test('a test that was stopped in its first task shows what it cost', async ({ page }) => {
+  await start(page);
+  await providers(page);
+  await card(page).getByRole('button', { name: 'Start for about $0.95' }).click();
+  await page.evaluate(() =>
+    window.__acwMockCore?.testModel((test) => {
+      test.pays(0.12);
+      test.over('user');
+    }),
+  );
+  await expect(results(page).getByRole('row', { name: /^Sonnet 5\.5/ })).toContainText('$0.12');
+  await expect(card(page)).toContainText('0 of 5 tasks ran. You stopped the test.');
+  await card(page).getByText('Details').click();
+  await expect(card(page)).not.toContainText('Every task passed.');
+  // It says nothing of the model's pace.
+  await expect(cost(page)).toContainText('This is a first guess');
 });
 
 test('the card says why a model cannot be tested', async ({ page }) => {

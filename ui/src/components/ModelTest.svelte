@@ -123,32 +123,34 @@
 {#snippet details(run: BenchmarkRun)}
   <details>
     <summary>{t('benchmark.details')}</summary>
-    <div class="parts">
-      <div>
-        <h6>{t('benchmark.byGroup')}</h6>
-        <ul>
-          {#each run.groups as of (of.group)}
-            <li>
-              {t(`benchmark.group.${of.group}`)}:
-              <span class="num">{t('benchmark.of', { count: String(of.passed), all: String(of.tasks) })}</span>
-            </li>
-          {/each}
-        </ul>
-      </div>
-      <div>
-        <h6>{t('benchmark.missed')}</h6>
-        {#if missed(run).length === 0}
-          <p class="note">{t('benchmark.allPassed')}</p>
-        {:else}
+    {#if run.tasks.length > 0}
+      <div class="parts">
+        <div>
+          <h6>{t('benchmark.byGroup')}</h6>
           <ul>
-            {#each missed(run) as task (task.id)}
-              <!-- The suite's own words, in English. -->
-              <li><span lang="en">{task.title}</span>: <span class="muted">{t(`benchmark.why.${task.why ?? 'wrong'}`)}</span></li>
+            {#each run.groups as of (of.group)}
+              <li>
+                {t(`benchmark.group.${of.group}`)}:
+                <span class="num">{t('benchmark.of', { count: String(of.passed), all: String(of.tasks) })}</span>
+              </li>
             {/each}
           </ul>
-        {/if}
+        </div>
+        <div>
+          <h6>{t('benchmark.missed')}</h6>
+          {#if missed(run).length === 0}
+            <p class="note">{t('benchmark.allPassed')}</p>
+          {:else}
+            <ul>
+              {#each missed(run) as task (task.id)}
+                <!-- The suite's own words, in English. -->
+                <li><span lang="en">{task.title}</span>: <span class="muted">{t(`benchmark.why.${task.why ?? 'wrong'}`)}</span></li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
       </div>
-    </div>
+    {/if}
     <div class="row">
       <p class="note">{t('benchmark.version', { version: run.app })}</p>
       <ActionButton id={`benchmark.remove.${run.id}`} variant="text" tone="secondary" />

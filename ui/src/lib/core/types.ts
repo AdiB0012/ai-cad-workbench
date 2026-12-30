@@ -4228,7 +4228,8 @@ export interface BenchmarkTask {
   title: string;
   group: TaskGroup;
   /** Why it did not pass; `null` for one that did. */
-  why: 'wrong' | 'way' | 'unfinished' | 'no_reply' | null;
+  why: 'wrong' | 'way' | 'unfinished' | 'no_reply' | 'not_run' | null;
+  seconds: number;
 }
 
 /** What a test of a model gave. */

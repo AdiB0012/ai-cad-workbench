@@ -336,7 +336,7 @@ fn a_paid_model_runs_only_at_the_cost_the_click_named() {
     let slice = run.benchmark_when(|slice| slice["running"].is_null());
     let kept = &slice["runs"][0];
     assert_eq!(kept["spent_usd"], json!(2.0));
-    assert_eq!(kept["stopped"], "cost");
+    assert_eq!(kept["stopped"], "budget");
     assert_eq!(server.asked(), 2);
     assert_eq!(
         slice["offers"][2]["blocked"]["code"], "budget_reached",

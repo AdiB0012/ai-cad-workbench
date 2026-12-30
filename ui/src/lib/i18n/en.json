@@ -3617,6 +3617,7 @@
   "benchmark.why.way": "the part is right, but not the way there, such as a question the model did not ask",
   "benchmark.why.unfinished": "the model came to no result",
   "benchmark.why.no_reply": "no reply came, which says nothing about the model",
+  "benchmark.why.not_run": "the app could not run the task, which says nothing about the model",
   "benchmark.group.simple": "Simple parts",
   "benchmark.group.fits": "Parts with fits",
   "benchmark.group.print_fix": "Print problems to fix",

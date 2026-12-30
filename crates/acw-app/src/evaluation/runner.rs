@@ -17,10 +17,19 @@ const FAILED_IN_A_ROW: usize = 2;
 pub enum Stopped {
     /// It cost what it may.
     Cost { spent_usd: f64, max_usd: f64 },
-    /// The provider gave no reply for this many tasks in a row.
-    NoReply { tasks: usize, why: String },
+    /// This many tasks in a row did not run. The provider gave no reply, or
+    /// the app itself failed (`by_app`).
+    NoReply {
+        tasks: usize,
+        why: String,
+        by_app: bool,
+    },
     /// It reached its end, but these tasks say nothing about the model.
-    NotRun { ids: Vec<String>, why: String },
+    NotRun {
+        ids: Vec<String>,
+        why: String,
+        by_app: bool,
+    },
     /// It was told to end ([`Harness::halted`]). The task under way is not
     /// in the results.
     Halted,
@@ -32,10 +41,10 @@ impl fmt::Display for Stopped {
             Self::Cost { spent_usd, max_usd } => {
                 write!(f, "it cost ${spent_usd:.2}, and --max-usd is ${max_usd:.2}")
             }
-            Self::NoReply { tasks, why } => {
+            Self::NoReply { tasks, why, .. } => {
                 write!(f, "{tasks} tasks in a row did not run: {why}")
             }
-            Self::NotRun { ids, why } => write!(f, "{} did not run: {why}", ids.join(", ")),
+            Self::NotRun { ids, why, .. } => write!(f, "{} did not run: {why}", ids.join(", ")),
             Self::Halted => f.write_str("it was stopped"),
         }
     }
@@ -113,15 +122,16 @@ pub fn run(
 /// Why the run should end after `results`: its cost, or a provider that
 /// does not answer.
 fn stop(results: &[TaskResult], max_usd: Option<f64>) -> Option<Stopped> {
-    let last: Vec<&str> = results
+    let last: Vec<(&str, bool)> = results
         .iter()
         .rev()
-        .map_while(|t| t.error.as_deref())
+        .map_while(|t| Some((t.error.as_deref()?, t.by_app)))
         .collect();
     if last.len() >= FAILED_IN_A_ROW {
         return Some(Stopped::NoReply {
             tasks: last.len(),
-            why: last[0].to_string(),
+            why: last[0].0.to_string(),
+            by_app: last[0].1,
         });
     }
     let spent_usd: f64 = results.iter().filter_map(|t| t.usage.cost_usd).sum();
@@ -131,17 +141,19 @@ fn stop(results: &[TaskResult], max_usd: Option<f64>) -> Option<Stopped> {
 }
 
 /// Which tasks of a run that reached its end say nothing about the model,
-/// because the provider gave no reply. Such a run gives no verdict.
+/// because the provider gave no reply or the app failed. Such a run gives no
+/// verdict.
 fn not_run(results: &[TaskResult]) -> Option<Stopped> {
     let of = || {
         results
             .iter()
-            .filter_map(|t| Some((t.id.clone(), t.error.clone()?)))
+            .filter_map(|t| Some((t.id.clone(), t.error.clone()?, t.by_app)))
     };
-    let (_, why) = of().next()?;
+    let (_, why, by_app) = of().next()?;
     Some(Stopped::NotRun {
-        ids: of().map(|(id, _)| id).collect(),
+        ids: of().map(|(id, ..)| id).collect(),
         why,
+        by_app,
     })
 }
 
@@ -163,6 +175,7 @@ mod tests {
                 ..Default::default()
             },
             error: error.map(str::to_string),
+            by_app: false,
         }
     }
 
@@ -181,5 +194,21 @@ mod tests {
         // the only one.
         assert_eq!(not_run(&paid), None);
         assert_eq!(said(not_run(&once)), "t did not run: no credit");
+    }
+
+    #[test]
+    fn a_run_tells_the_app_s_own_failure_from_a_provider_that_is_gone() {
+        let gone = result(None, Some("no credit"));
+        let mut refused = result(None, Some("setup step add_hole"));
+        refused.by_app = true;
+        let by_app = |stopped| match stopped {
+            Some(Stopped::NoReply { by_app, .. } | Stopped::NotRun { by_app, .. }) => by_app,
+            other => panic!("{other:?}"),
+        };
+        // The last one says why the run ends early.
+        assert!(by_app(stop(&[gone.clone(), refused.clone()], None)));
+        assert!(!by_app(stop(&[refused.clone(), gone.clone()], None)));
+        assert!(by_app(not_run(&[refused])));
+        assert!(!by_app(not_run(&[gone])));
     }
 }

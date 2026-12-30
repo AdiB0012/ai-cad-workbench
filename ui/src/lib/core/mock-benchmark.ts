@@ -51,16 +51,25 @@ export class MockBenchmark {
     const input = provider === 'anthropic' ? takes.cached : takes.all;
     const about = price.input_usd_per_mtok === null || price.output_usd_per_mtok === null ? null : input * price.input_usd_per_mtok + takes.output * price.output_usd_per_mtok;
     const left = facts.left(provider);
-    const last = this.runs.find((run) => run.provider === provider && run.model === facts.models[provider].model);
+    const pace = this.pace(provider, facts.models[provider].model);
     const reply = provider === 'openai_compatible' && facts.models.openai_compatible.local ? 15 : 5;
     return {
       set,
       tasks: takes.tasks - (provider === 'claude_code' ? takes.runs : 0),
       about_usd: about,
       stop_at_usd: about ? Math.min(2 * about, left ?? Infinity) : null,
-      seconds: last ? (last.usage.seconds / last.tasks.length) * takes.tasks : takes.replies * reply,
-      guess: !last,
+      seconds: pace === null ? takes.replies * reply : pace * takes.tasks,
+      guess: pace === null,
     };
+  }
+
+  /** The time of a task in the last test in which the model worked on any. */
+  private pace(provider: ModelProvider, model: string): number | null {
+    for (const run of this.runs.filter((of) => of.provider === provider && of.model === model)) {
+      const ran = run.tasks.filter((task) => task.why !== 'no_reply' && task.why !== 'not_run');
+      if (ran.length > 0) return ran.reduce((sum, task) => sum + task.seconds, 0) / ran.length;
+    }
+    return null;
   }
 
   private offers(facts: MockFacts): BenchmarkOffer[] {
@@ -114,6 +123,11 @@ export class MockBenchmark {
     if (this.running) this.running.task = task;
   }
 
+  /** Replies of the task under way cost `usd`. */
+  pays(usd: number): void {
+    if (this.running) this.running.cost_usd += usd;
+  }
+
   /** A task ended, at `cost`. */
   ends(task: BenchmarkTask, cost: number): void {
     if (!this.running) return;
@@ -125,13 +139,13 @@ export class MockBenchmark {
     this.running.task = null;
   }
 
-  /** The test is over: it joins the others unless no task ended. */
+  /** The test is over: it joins the others unless no task ended and it cost nothing. */
   over(stopped: BenchmarkRun['stopped'], error: Failure | null = null): void {
     const running = this.running;
     if (!running) return;
     this.running = null;
     this.error = error;
-    if (this.ended.length === 0) return;
+    if (this.ended.length === 0 && running.cost_usd === 0) return;
     const { provider, model, set, of, passed, cost_usd } = running;
     this.add({ started: STARTED, provider, model, set, of, passed, tasks: this.ended, spent_usd: cost_usd, stopped });
   }
@@ -142,7 +156,7 @@ export class MockBenchmark {
       const of = run.tasks.filter((task) => task.group === group);
       return { group, passed: of.filter((task) => task.why === null).length, tasks: of.length };
     });
-    const usage = { tool_calls: 12 * run.tasks.length, failed_calls: run.tasks.length, seconds: 70 * run.tasks.length };
+    const usage = { tool_calls: 12 * run.tasks.length, failed_calls: run.tasks.length, seconds: run.tasks.reduce((sum, task) => sum + task.seconds, 0) };
     this.runs.unshift({ groups, usage, app: '0.1.0', ...run, id: ++this.ids });
   }
 

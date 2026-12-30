@@ -357,6 +357,7 @@ impl Harness {
             rounds: Vec::new(),
             usage: Usage::default(),
             error: None,
+            by_app: false,
         };
         self.provider_failed = None;
         self.earlier.clear();
@@ -369,10 +370,14 @@ impl Harness {
                     rounds.len() == task.rounds.len() && rounds.iter().all(|r| r.passed);
                 result.rounds = rounds;
             }
-            Err(error) => result.error = Some(acw_tools::log::redact_text(&error)),
+            Err(error) => {
+                result.error = Some(acw_tools::log::redact_text(&error));
+                result.by_app = true;
+            }
         }
         if let Some(why) = self.provider_failed.take() {
             result.error = Some(acw_tools::log::redact_text(&why));
+            result.by_app = false;
         }
         let chat = self.whole_chat();
         usage.failed_calls = failed_calls(&chat);

@@ -129,6 +129,7 @@ mod tests {
                 ..Usage::default()
             },
             error: None,
+            by_app: false,
         };
         let run = RunResult::new("reference".into(), "t".into(), None, true, None, vec![task]);
         let costs = costs(&run);

@@ -170,6 +170,9 @@ pub struct TaskResult {
     /// Why the task says nothing about the model: a setup step the app
     /// refused, or a provider that gave no reply. It counts as failed.
     pub error: Option<String>,
+    /// The error is the app's own: the provider did not fail.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_app: bool,
 }
 
 /// A group's share of the passed tasks.
@@ -582,6 +585,7 @@ mod tests {
                 ..Usage::default()
             },
             error: None,
+            by_app: false,
         }
     }
 

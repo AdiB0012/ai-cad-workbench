@@ -162,13 +162,21 @@ pub struct Gave {
 }
 
 /// One task of a test.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskLine {
     pub id: String,
     pub title: String,
     pub group: Group,
     /// Why it did not pass; `None` for one that did.
     pub why: Option<Why>,
+    pub seconds: f64,
+}
+
+impl TaskLine {
+    /// Whether the model worked on it, so its time says how fast that is.
+    fn ran(&self) -> bool {
+        !matches!(self.why, Some(Why::NoReply | Why::NotRun))
+    }
 }
 
 /// Why a task did not pass.
@@ -184,6 +192,8 @@ pub enum Why {
     Unfinished,
     /// The provider gave no reply, so the task says nothing about the model.
     NoReply,
+    /// The app could not run the task, so it says nothing about the model.
+    NotRun,
 }
 
 /// Why a test is not whole.
@@ -644,15 +654,14 @@ impl Benchmark {
         }
     }
 
-    /// How long the model took in its last test for each reply of the
-    /// reference solutions to its tasks: a model that takes more steps than
-    /// they do, or fewer, will do so again.
+    /// How long the model took for each reply of the reference solutions to
+    /// the tasks it worked on, in the last test with any: a model that takes
+    /// more steps than they do, or fewer, will do so again.
     fn pace(&self, installed: &Installed, kind: ProviderKind, model: &str) -> Option<f64> {
         let of_model = |kept: &&Kept| kept.provider == kind.name() && kept.model == model;
-        let gave = &self.runs.iter().find(of_model)?.gave;
-        let known = |task: &TaskLine| Some(installed.needs.0.get(&task.id)?.replies);
-        let replies: u64 = gave.tasks.iter().filter_map(known).sum();
-        (replies > 0).then(|| gave.usage.seconds / replies as f64)
+        let known = |id: &str| Some(installed.needs.0.get(id)?.replies);
+        let mut tests = self.runs.iter().filter(of_model);
+        tests.find_map(|kept| kept.gave.pace(known))
     }
 
     /// Starts the test that the user's click asks for, once it is what the
@@ -809,10 +818,12 @@ impl Benchmark {
                 let spent = &mut running.kept.gave.spent_usd;
                 *spent += running.price.cost_usd(usage);
                 let spent = *spent;
-                if running.stop_at_usd.is_some_and(|most| spent >= most) {
-                    running.stop(Stop::Cost);
-                } else if !budget_left {
+                // What the budget has left can be the limit of the test too:
+                // then the budget is the reason.
+                if !budget_left {
                     running.stop(Stop::Budget);
+                } else if running.stop_at_usd.is_some_and(|most| spent >= most) {
+                    running.stop(Stop::Cost);
                 }
             }
             Heard::Ended(result) => {
@@ -823,7 +834,8 @@ impl Benchmark {
         }
     }
 
-    /// The test is over: it joins the others, unless not one task ended.
+    /// The test is over: it joins the others, unless no task ended and it
+    /// cost nothing.
     fn over(&mut self, over: Result<Option<Stopped>, Failure>, library: Result<&Library, &str>) {
         let Some(mut running) = self.running.take() else {
             return;
@@ -831,18 +843,29 @@ impl Benchmark {
         running.kept.gave.stopped = match &over {
             Ok(None) => None,
             Ok(Some(Stopped::Halted)) => running.why.or(Some(Stop::AppClosed)),
+            Err(_)
+            | Ok(Some(
+                Stopped::NoReply { by_app: true, .. } | Stopped::NotRun { by_app: true, .. },
+            )) => Some(Stop::Failed),
             Ok(Some(Stopped::NoReply { .. } | Stopped::NotRun { .. })) => Some(Stop::NoReply),
             Ok(Some(Stopped::Cost { .. })) => Some(Stop::Cost),
-            Err(_) => Some(Stop::Failed),
         };
         self.error = match over {
             Err(why) => Some(why),
-            Ok(Some(Stopped::NoReply { why, .. } | Stopped::NotRun { why, .. })) => {
-                Some(Failure::new("benchmark_no_reply", why))
+            Ok(Some(
+                Stopped::NoReply { why, by_app, .. } | Stopped::NotRun { why, by_app, .. },
+            )) => {
+                let code = if by_app {
+                    "benchmark_failed"
+                } else {
+                    "benchmark_no_reply"
+                };
+                Some(Failure::new(code, why))
             }
             Ok(_) => None,
         };
-        if running.kept.gave.tasks.is_empty() {
+        let gave = &running.kept.gave;
+        if gave.tasks.is_empty() && gave.spent_usd == 0.0 {
             return;
         }
         self.library_error = running.kept.keep(library).err();
@@ -899,18 +922,15 @@ impl Running {
     /// The time for the tasks that did not end yet: by the pace of those that
     /// did, and by the offer before the first one.
     fn seconds_left(&self) -> f64 {
-        let all: u64 = self.replies.iter().map(|(_, replies)| replies).sum();
-        let done = |id: &String| self.kept.gave.tasks.iter().any(|task| task.id == *id);
-        let past: u64 = self
-            .replies
-            .iter()
-            .filter(|(id, _)| done(id))
-            .map(|(_, replies)| replies)
-            .sum();
-        if past == 0 {
-            return self.seconds;
-        }
-        self.kept.gave.usage.seconds * all.saturating_sub(past) as f64 / past as f64
+        let gave = &self.kept.gave;
+        let sum = |left: bool| -> u64 {
+            let ended = |id: &String| gave.tasks.iter().any(|task| task.id == *id);
+            let of = self.replies.iter().filter(|(id, _)| !left || !ended(id));
+            of.map(|(_, replies)| replies).sum()
+        };
+        let known = |id: &str| Some(self.replies.iter().find(|(of, _)| of == id)?.1);
+        let pace = gave.pace(known);
+        pace.unwrap_or_else(|| self.seconds / sum(false).max(1) as f64) * sum(true) as f64
     }
 }
 
@@ -969,8 +989,19 @@ impl Gave {
             title: result.title.clone(),
             group: result.group,
             why: why(result),
+            seconds: result.usage.seconds,
         });
         self.usage.add(&result.usage);
+    }
+
+    /// How long the model took for a reply, by the replies that `known` gives
+    /// for a task's id; `None` until it worked on one of them.
+    fn pace(&self, known: impl Fn(&str) -> Option<u64>) -> Option<f64> {
+        let ran = self.tasks.iter().filter(|task| task.ran());
+        let (replies, seconds) = ran
+            .filter_map(|task| Some((known(&task.id)?, task.seconds)))
+            .fold((0, 0.0), |all, task| (all.0 + task.0, all.1 + task.1));
+        (replies > 0).then(|| seconds / replies as f64)
     }
 
     fn passed(&self) -> usize {
@@ -984,7 +1015,11 @@ fn why(result: &TaskResult) -> Option<Why> {
         return None;
     }
     if result.error.is_some() {
-        return Some(Why::NoReply);
+        return Some(if result.by_app {
+            Why::NotRun
+        } else {
+            Why::NoReply
+        });
     }
     let round = result.rounds.iter().find(|round| !round.passed);
     Some(match round {
@@ -1114,6 +1149,18 @@ mod tests {
     }
 
     /// The result of the task `id`, which took ten replies in 100 s.
+    /// A task that did not run, by the app's fault or for want of a reply.
+    fn not_run(id: &str, by_app: bool) -> Heard {
+        let Heard::Ended(mut result) = ended(id, false) else {
+            unreachable!();
+        };
+        result.rounds.clear();
+        result.usage.seconds = 0.8;
+        result.error = Some("refused".into());
+        result.by_app = by_app;
+        Heard::Ended(result)
+    }
+
     fn ended(id: &str, passed: bool) -> Heard {
         Heard::Ended(Box::new(TaskResult {
             id: id.into(),
@@ -1140,6 +1187,7 @@ mod tests {
                 ..Usage::default()
             },
             error: None,
+            by_app: false,
         }))
     }
 
@@ -1394,13 +1442,21 @@ mod tests {
         assert_eq!(run(halted(), &Benchmark::stop), (Some(Stop::User), None));
         // Nobody told it to stop but the app's end.
         assert_eq!(run(halted(), &nothing), (Some(Stop::AppClosed), None));
-        let gone = Stopped::NoReply {
-            tasks: 2,
-            why: "no credit".into(),
+        let gone = |by_app| {
+            Ok(Some(Stopped::NoReply {
+                tasks: 2,
+                why: "no credit".into(),
+                by_app,
+            }))
         };
         assert_eq!(
-            run(Ok(Some(gone)), &nothing),
+            run(gone(false), &nothing),
             (Some(Stop::NoReply), Some("benchmark_no_reply"))
+        );
+        assert_eq!(
+            run(gone(true), &nothing),
+            (Some(Stop::Failed), Some("benchmark_failed")),
+            "the app's own failure is not the model's"
         );
         let broken = Err(Failure::new("benchmark_failed", "no worker"));
         assert_eq!(
@@ -1444,6 +1500,67 @@ mod tests {
         assert_eq!(benchmark.view(known.facts()).running.unwrap().done, 0);
     }
 
+    /// What was paid for shows, with the reason: a budget that has less left
+    /// than the test may cost is the limit of the test and its reason.
+    #[test]
+    fn a_test_that_cost_something_is_kept_though_no_task_ended() {
+        let library = Library::in_memory().unwrap();
+        let (mut benchmark, known) = (benchmark(), Known::new());
+        let mut asked = click(&offer(&benchmark, &known, "anthropic"), TaskSet::Short);
+        asked.stop_at_usd = Some(0.05);
+        let order = begin(&mut benchmark, &known, &asked).unwrap();
+        let reply = Heard::Replied(ReplyUsage {
+            output_tokens: 10_000,
+            ..ReplyUsage::default()
+        });
+        benchmark.heard(order.id, reply, false, Ok(&library));
+        let over = Heard::Over(Ok(Some(Stopped::Halted)));
+        benchmark.heard(order.id, over, true, Ok(&library));
+        let view = benchmark.view(known.facts());
+        let run = &view.runs[0];
+        assert_eq!((run.gave.tasks.len(), run.gave.of), (0, 5));
+        assert_eq!(run.gave.stopped, Some(Stop::Budget));
+        assert!((run.gave.spent_usd - 0.1).abs() < 1e-9);
+        assert_eq!(library.benchmark_runs().unwrap().len(), 1);
+        assert!(offer(&benchmark, &known, "anthropic").sets[0].guess);
+    }
+
+    #[test]
+    fn a_task_that_did_not_run_says_nothing_of_the_model_s_pace() {
+        let library = Library::in_memory().unwrap();
+        let (mut benchmark, known) = (benchmark(), Known::new());
+        let seconds = |benchmark: &Benchmark| {
+            let set = offer(benchmark, &known, "claude_code").sets[1].clone();
+            (set.seconds, set.guess)
+        };
+        let guess = seconds(&benchmark);
+        let asked = click(&offer(&benchmark, &known, "claude_code"), TaskSet::Short);
+        let test = |benchmark: &mut Benchmark, tasks: [Heard; 2]| {
+            let order = begin(benchmark, &known, &asked).unwrap();
+            for heard in tasks.into_iter().chain([Heard::Over(Ok(None))]) {
+                benchmark.heard(order.id, heard, true, Ok(&library));
+            }
+        };
+        let gone = || {
+            [
+                not_run("plate-two-holes", false),
+                not_run("insert-block", true),
+            ]
+        };
+        test(&mut benchmark, gone());
+        assert_eq!(seconds(&benchmark), guess);
+        let one = [
+            ended("plate-two-holes", true),
+            not_run("insert-block", false),
+        ];
+        test(&mut benchmark, one);
+        let measured = seconds(&benchmark);
+        assert!(!measured.1);
+        // One that did not run hides no earlier test.
+        test(&mut benchmark, gone());
+        assert_eq!(seconds(&benchmark), measured);
+    }
+
     #[test]
     fn a_test_the_library_cannot_keep_stays_until_the_app_ends() {
         let (mut benchmark, known) = (benchmark(), Known::new());
@@ -1475,6 +1592,10 @@ mod tests {
             with(&|r| r.error = Some("no credit".into())),
             Some(Why::NoReply)
         );
+        let Heard::Ended(refused) = not_run("t", true) else {
+            unreachable!()
+        };
+        assert_eq!(why(&refused), Some(Why::NotRun));
         assert_eq!(
             with(&|r| r.rounds[0].ended = "no plan".into()),
             Some(Why::Unfinished)
