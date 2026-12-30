@@ -1,0 +1,562 @@
+{
+  "adapter-slots": {
+    "replies": 8,
+    "input_tokens": 179388,
+    "cache_read_tokens": 166258,
+    "cache_write_tokens": 13130,
+    "output_tokens": 1087
+  },
+  "always-m3": {
+    "replies": 11,
+    "input_tokens": 196029,
+    "cache_read_tokens": 185429,
+    "cache_write_tokens": 10600,
+    "output_tokens": 1258
+  },
+  "around-three-components": {
+    "replies": 11,
+    "input_tokens": 272380,
+    "cache_read_tokens": 244747,
+    "cache_write_tokens": 27633,
+    "output_tokens": 2492
+  },
+  "battery-for-the-split": {
+    "replies": 9,
+    "input_tokens": 196346,
+    "cache_read_tokens": 189273,
+    "cache_write_tokens": 7073,
+    "output_tokens": 672
+  },
+  "battery-too-long": {
+    "replies": 8,
+    "input_tokens": 123157,
+    "cache_read_tokens": 115145,
+    "cache_write_tokens": 8012,
+    "output_tokens": 1297
+  },
+  "battery-tray": {
+    "replies": 9,
+    "input_tokens": 187579,
+    "cache_read_tokens": 174029,
+    "cache_write_tokens": 13550,
+    "output_tokens": 980
+  },
+  "bearing-block": {
+    "replies": 8,
+    "input_tokens": 179923,
+    "cache_read_tokens": 166457,
+    "cache_write_tokens": 13466,
+    "output_tokens": 906
+  },
+  "boss-removed": {
+    "replies": 5,
+    "input_tokens": 110869,
+    "cache_read_tokens": 106095,
+    "cache_write_tokens": 4774,
+    "output_tokens": 413
+  },
+  "bracket-ready-to-print": {
+    "replies": 4,
+    "input_tokens": 84372,
+    "cache_read_tokens": 80387,
+    "cache_write_tokens": 3985,
+    "output_tokens": 354
+  },
+  "cable-cover": {
+    "replies": 8,
+    "input_tokens": 179374,
+    "cache_read_tokens": 166233,
+    "cache_write_tokens": 13141,
+    "output_tokens": 1072
+  },
+  "captive-nut-strap": {
+    "replies": 8,
+    "input_tokens": 180217,
+    "cache_read_tokens": 166647,
+    "cache_write_tokens": 13570,
+    "output_tokens": 1024
+  },
+  "car-floor": {
+    "replies": 13,
+    "input_tokens": 349422,
+    "cache_read_tokens": 272891,
+    "cache_write_tokens": 76531,
+    "output_tokens": 2853
+  },
+  "car-front-wing": {
+    "replies": 12,
+    "input_tokens": 282820,
+    "cache_read_tokens": 256152,
+    "cache_write_tokens": 26668,
+    "output_tokens": 1481
+  },
+  "car-in-another-scale": {
+    "replies": 4,
+    "input_tokens": 91218,
+    "cache_read_tokens": 83090,
+    "cache_write_tokens": 8128,
+    "output_tokens": 809
+  },
+  "car-motor-bracket": {
+    "replies": 12,
+    "input_tokens": 295169,
+    "cache_read_tokens": 262621,
+    "cache_write_tokens": 32548,
+    "output_tokens": 2047
+  },
+  "car-nose-cone": {
+    "replies": 12,
+    "input_tokens": 282668,
+    "cache_read_tokens": 256122,
+    "cache_write_tokens": 26546,
+    "output_tokens": 1780
+  },
+  "car-nose-to-bulkhead": {
+    "replies": 12,
+    "input_tokens": 262447,
+    "cache_read_tokens": 236749,
+    "cache_write_tokens": 25698,
+    "output_tokens": 1553
+  },
+  "car-on-its-wheels": {
+    "replies": 7,
+    "input_tokens": 157750,
+    "cache_read_tokens": 143217,
+    "cache_write_tokens": 14533,
+    "output_tokens": 1817
+  },
+  "car-rear-wing": {
+    "replies": 11,
+    "input_tokens": 278577,
+    "cache_read_tokens": 237691,
+    "cache_write_tokens": 40886,
+    "output_tokens": 2756
+  },
+  "car-side-pod": {
+    "replies": 12,
+    "input_tokens": 288137,
+    "cache_read_tokens": 258691,
+    "cache_write_tokens": 29446,
+    "output_tokens": 1936
+  },
+  "car-upright": {
+    "replies": 12,
+    "input_tokens": 298641,
+    "cache_read_tokens": 264507,
+    "cache_write_tokens": 34134,
+    "output_tokens": 2502
+  },
+  "car-wheel": {
+    "replies": 15,
+    "input_tokens": 381374,
+    "cache_read_tokens": 350787,
+    "cache_write_tokens": 30587,
+    "output_tokens": 1876
+  },
+  "car-wing-profile": {
+    "replies": 12,
+    "input_tokens": 273673,
+    "cache_read_tokens": 251444,
+    "cache_write_tokens": 22229,
+    "output_tokens": 1135
+  },
+  "car-wishbone": {
+    "replies": 12,
+    "input_tokens": 288533,
+    "cache_read_tokens": 259053,
+    "cache_write_tokens": 29480,
+    "output_tokens": 1584
+  },
+  "conflicting-dimensions": {
+    "replies": 9,
+    "input_tokens": 184517,
+    "cache_read_tokens": 133928,
+    "cache_write_tokens": 50589,
+    "output_tokens": 907
+  },
+  "decks-on-spacers": {
+    "replies": 7,
+    "input_tokens": 164924,
+    "cache_read_tokens": 147444,
+    "cache_write_tokens": 17480,
+    "output_tokens": 2164
+  },
+  "dovetail-slide": {
+    "replies": 9,
+    "input_tokens": 213296,
+    "cache_read_tokens": 195012,
+    "cache_write_tokens": 18284,
+    "output_tokens": 1197
+  },
+  "duct-elbow": {
+    "replies": 10,
+    "input_tokens": 240522,
+    "cache_read_tokens": 222418,
+    "cache_write_tokens": 18104,
+    "output_tokens": 1901
+  },
+  "edited-plan": {
+    "replies": 8,
+    "input_tokens": 175701,
+    "cache_read_tokens": 164260,
+    "cache_write_tokens": 11441,
+    "output_tokens": 797
+  },
+  "export-plate": {
+    "replies": 4,
+    "input_tokens": 31037,
+    "cache_read_tokens": 30156,
+    "cache_write_tokens": 881,
+    "output_tokens": 103
+  },
+  "filament-by-need": {
+    "replies": 10,
+    "input_tokens": 204118,
+    "cache_read_tokens": 187523,
+    "cache_write_tokens": 16595,
+    "output_tokens": 1220
+  },
+  "first-mount": {
+    "replies": 8,
+    "input_tokens": 188109,
+    "cache_read_tokens": 170702,
+    "cache_write_tokens": 17407,
+    "output_tokens": 1583
+  },
+  "floor-in-two": {
+    "replies": 9,
+    "input_tokens": 213626,
+    "cache_read_tokens": 195617,
+    "cache_write_tokens": 18009,
+    "output_tokens": 1182
+  },
+  "follow-the-layout": {
+    "replies": 7,
+    "input_tokens": 158663,
+    "cache_read_tokens": 144569,
+    "cache_write_tokens": 14094,
+    "output_tokens": 619
+  },
+  "gear-pair": {
+    "replies": 8,
+    "input_tokens": 192762,
+    "cache_read_tokens": 169613,
+    "cache_write_tokens": 23149,
+    "output_tokens": 1187
+  },
+  "holder-that-broke": {
+    "replies": 5,
+    "input_tokens": 95591,
+    "cache_read_tokens": 89423,
+    "cache_write_tokens": 6168,
+    "output_tokens": 419
+  },
+  "holes-near-edge": {
+    "replies": 8,
+    "input_tokens": 172917,
+    "cache_read_tokens": 162872,
+    "cache_write_tokens": 10045,
+    "output_tokens": 585
+  },
+  "hood-over-a-model": {
+    "replies": 8,
+    "input_tokens": 173532,
+    "cache_read_tokens": 163082,
+    "cache_write_tokens": 10450,
+    "output_tokens": 607
+  },
+  "insert-block": {
+    "replies": 8,
+    "input_tokens": 177062,
+    "cache_read_tokens": 164969,
+    "cache_write_tokens": 12093,
+    "output_tokens": 780
+  },
+  "ledge-overhang": {
+    "replies": 9,
+    "input_tokens": 200892,
+    "cache_read_tokens": 190045,
+    "cache_write_tokens": 10847,
+    "output_tokens": 709
+  },
+  "marked-feet": {
+    "replies": 9,
+    "input_tokens": 219518,
+    "cache_read_tokens": 197355,
+    "cache_write_tokens": 22163,
+    "output_tokens": 1459
+  },
+  "missing-dimensions": {
+    "replies": 9,
+    "input_tokens": 186382,
+    "cache_read_tokens": 173205,
+    "cache_write_tokens": 13177,
+    "output_tokens": 992
+  },
+  "motor-from-library": {
+    "replies": 9,
+    "input_tokens": 193043,
+    "cache_read_tokens": 176850,
+    "cache_write_tokens": 16193,
+    "output_tokens": 1204
+  },
+  "motor-hits-battery": {
+    "replies": 4,
+    "input_tokens": 66614,
+    "cache_read_tokens": 64125,
+    "cache_write_tokens": 2489,
+    "output_tokens": 452
+  },
+  "motor-mount": {
+    "replies": 9,
+    "input_tokens": 207326,
+    "cache_read_tokens": 193735,
+    "cache_write_tokens": 13591,
+    "output_tokens": 965
+  },
+  "motor-swap": {
+    "replies": 9,
+    "input_tokens": 184281,
+    "cache_read_tokens": 172398,
+    "cache_write_tokens": 11883,
+    "output_tokens": 776
+  },
+  "nose-along-lines": {
+    "replies": 8,
+    "input_tokens": 174093,
+    "cache_read_tokens": 163329,
+    "cache_write_tokens": 10764,
+    "output_tokens": 567
+  },
+  "nose-without-a-place": {
+    "replies": 2,
+    "input_tokens": 16026,
+    "cache_read_tokens": 15327,
+    "cache_write_tokens": 699,
+    "output_tokens": 76
+  },
+  "open-box": {
+    "replies": 8,
+    "input_tokens": 174539,
+    "cache_read_tokens": 163648,
+    "cache_write_tokens": 10891,
+    "output_tokens": 658
+  },
+  "pin-joint": {
+    "replies": 9,
+    "input_tokens": 214781,
+    "cache_read_tokens": 194611,
+    "cache_write_tokens": 20170,
+    "output_tokens": 1200
+  },
+  "plate-two-holes": {
+    "replies": 8,
+    "input_tokens": 177387,
+    "cache_read_tokens": 165228,
+    "cache_write_tokens": 12159,
+    "output_tokens": 1069
+  },
+  "plate-with-sliders": {
+    "replies": 8,
+    "input_tokens": 181292,
+    "cache_read_tokens": 167145,
+    "cache_write_tokens": 14147,
+    "output_tokens": 1272
+  },
+  "rail-too-long": {
+    "replies": 4,
+    "input_tokens": 85065,
+    "cache_read_tokens": 80769,
+    "cache_write_tokens": 4296,
+    "output_tokens": 427
+  },
+  "right-pod-after-the-left": {
+    "replies": 8,
+    "input_tokens": 175586,
+    "cache_read_tokens": 163006,
+    "cache_write_tokens": 12580,
+    "output_tokens": 667
+  },
+  "rounded-bottom": {
+    "replies": 4,
+    "input_tokens": 84624,
+    "cache_read_tokens": 80499,
+    "cache_write_tokens": 4125,
+    "output_tokens": 377
+  },
+  "rover-built-alone": {
+    "replies": 17,
+    "input_tokens": 367141,
+    "cache_read_tokens": 332526,
+    "cache_write_tokens": 34615,
+    "output_tokens": 2798
+  },
+  "screw-under-its-part": {
+    "replies": 6,
+    "input_tokens": 103085,
+    "cache_read_tokens": 96981,
+    "cache_write_tokens": 6104,
+    "output_tokens": 487
+  },
+  "screwed-on-deck": {
+    "replies": 9,
+    "input_tokens": 228002,
+    "cache_read_tokens": 201814,
+    "cache_write_tokens": 26188,
+    "output_tokens": 1954
+  },
+  "sensor-bracket": {
+    "replies": 10,
+    "input_tokens": 239976,
+    "cache_read_tokens": 223585,
+    "cache_write_tokens": 16391,
+    "output_tokens": 938
+  },
+  "servo-mount": {
+    "replies": 9,
+    "input_tokens": 189217,
+    "cache_read_tokens": 174818,
+    "cache_write_tokens": 14399,
+    "output_tokens": 733
+  },
+  "shock-in-a-frame": {
+    "replies": 10,
+    "input_tokens": 225385,
+    "cache_read_tokens": 206149,
+    "cache_write_tokens": 19236,
+    "output_tokens": 1434
+  },
+  "shorter-wheelbase": {
+    "replies": 4,
+    "input_tokens": 87453,
+    "cache_read_tokens": 82157,
+    "cache_write_tokens": 5296,
+    "output_tokens": 669
+  },
+  "smooth-bottle": {
+    "replies": 9,
+    "input_tokens": 207184,
+    "cache_read_tokens": 192809,
+    "cache_write_tokens": 14375,
+    "output_tokens": 1002
+  },
+  "snap-clip": {
+    "replies": 9,
+    "input_tokens": 214603,
+    "cache_read_tokens": 195643,
+    "cache_write_tokens": 18960,
+    "output_tokens": 1279
+  },
+  "steering-from-the-lock": {
+    "replies": 8,
+    "input_tokens": 183312,
+    "cache_read_tokens": 168096,
+    "cache_write_tokens": 15216,
+    "output_tokens": 978
+  },
+  "strap-over-holes": {
+    "replies": 5,
+    "input_tokens": 93842,
+    "cache_read_tokens": 89020,
+    "cache_write_tokens": 4822,
+    "output_tokens": 577
+  },
+  "tapped-standoff": {
+    "replies": 8,
+    "input_tokens": 178102,
+    "cache_read_tokens": 165494,
+    "cache_write_tokens": 12608,
+    "output_tokens": 848
+  },
+  "thicker-face": {
+    "replies": 4,
+    "input_tokens": 83896,
+    "cache_read_tokens": 80170,
+    "cache_write_tokens": 3726,
+    "output_tokens": 259
+  },
+  "tiny-rib": {
+    "replies": 4,
+    "input_tokens": 84062,
+    "cache_read_tokens": 80196,
+    "cache_write_tokens": 3866,
+    "output_tokens": 293
+  },
+  "tray-in-pieces": {
+    "replies": 8,
+    "input_tokens": 182992,
+    "cache_read_tokens": 163375,
+    "cache_write_tokens": 19617,
+    "output_tokens": 630
+  },
+  "upright-for-the-steering": {
+    "replies": 9,
+    "input_tokens": 201008,
+    "cache_read_tokens": 180845,
+    "cache_write_tokens": 20163,
+    "output_tokens": 752
+  },
+  "wall-too-thin": {
+    "replies": 5,
+    "input_tokens": 109679,
+    "cache_read_tokens": 105444,
+    "cache_write_tokens": 4235,
+    "output_tokens": 482
+  },
+  "what-to-buy": {
+    "replies": 2,
+    "input_tokens": 16078,
+    "cache_read_tokens": 15293,
+    "cache_write_tokens": 785,
+    "output_tokens": 79
+  },
+  "wheel-hits-chassis": {
+    "replies": 6,
+    "input_tokens": 105783,
+    "cache_read_tokens": 98216,
+    "cache_write_tokens": 7567,
+    "output_tokens": 491
+  },
+  "wheel-hits-the-post": {
+    "replies": 5,
+    "input_tokens": 74615,
+    "cache_read_tokens": 71384,
+    "cache_write_tokens": 3231,
+    "output_tokens": 350
+  },
+  "wheel-hub": {
+    "replies": 9,
+    "input_tokens": 206667,
+    "cache_read_tokens": 192627,
+    "cache_write_tokens": 14040,
+    "output_tokens": 969
+  },
+  "wheel-that-steers": {
+    "replies": 9,
+    "input_tokens": 220018,
+    "cache_read_tokens": 198957,
+    "cache_write_tokens": 21061,
+    "output_tokens": 2051
+  },
+  "whole-car": {
+    "replies": 2,
+    "input_tokens": 16179,
+    "cache_read_tokens": 14798,
+    "cache_write_tokens": 1381,
+    "output_tokens": 653
+  },
+  "why-this-hole": {
+    "replies": 4,
+    "input_tokens": 32415,
+    "cache_read_tokens": 30682,
+    "cache_write_tokens": 1733,
+    "output_tokens": 221
+  },
+  "wrong-hole-distance": {
+    "replies": 10,
+    "input_tokens": 201173,
+    "cache_read_tokens": 184353,
+    "cache_write_tokens": 16820,
+    "output_tokens": 1185
+  }
+}

@@ -9,8 +9,9 @@ use std::net::TcpListener;
 use std::path::Path;
 
 use acw_eval::Error;
-use acw_eval::harness::{Harness, Setup, Window};
+use acw_eval::harness::Window;
 use acw_eval::models::ModelSpec;
+use acw_eval::setup::Setup;
 use acw_eval::task::Suite;
 
 fn setup(out: &Path, model: &str) -> Setup {
@@ -72,26 +73,26 @@ fn each_kind_of_model_connects() {
         dir.path(),
         "openai-compatible:qwen3-vl:8b@http://127.0.0.1:9/v1",
     );
-    Harness::start(&local).unwrap().shutdown();
+    local.start().unwrap().shutdown();
     let sized = Setup {
         window: Window::Tokens(32_768),
         ..local
     };
-    let harness = Harness::start(&sized).unwrap();
+    let harness = sized.start().unwrap();
     assert_eq!(harness.window_tokens(), Some(32_768));
     harness.shutdown();
     let claude = Setup {
         anthropic_key: Some("a-made-up-key".into()),
         ..setup(dir.path(), "anthropic:claude-sonnet-5-5")
     };
-    Harness::start(&claude).unwrap().shutdown();
+    claude.start().unwrap().shutdown();
 }
 
 #[test]
 fn claude_without_a_key_does_not_start() {
     let dir = tempfile::tempdir().unwrap();
     let claude = setup(dir.path(), "anthropic:claude-sonnet-5-5");
-    let Err(Error::Setup(why)) = Harness::start(&claude) else {
+    let Err(Error::Setup(why)) = claude.start() else {
         panic!("it started");
     };
     assert!(why.contains("ACW_LIVE_ANTHROPIC_KEY"), "{why}");
@@ -104,7 +105,7 @@ fn a_provider_that_refuses_is_not_the_model_s_failure() {
     let dir = tempfile::tempdir().unwrap();
     let server = refusing("402 Payment Required", "the credit is used up");
     let model = format!("openai-compatible:m@{server}");
-    let mut harness = Harness::start(&setup(dir.path(), &model)).unwrap();
+    let mut harness = setup(dir.path(), &model).start().unwrap();
     let suite = Suite::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval")).unwrap();
     let tasks = suite.select(&["open-box".to_string()]).unwrap();
     let result = harness.run_task(&suite, tasks[0]);
@@ -130,7 +131,7 @@ fn a_broken_tool_call_is_asked_for_again_as_in_the_app() {
         "invalid character ':' after array element",
     );
     let model = format!("openai-compatible:m@{server}");
-    let mut harness = Harness::start(&setup(dir.path(), &model)).unwrap();
+    let mut harness = setup(dir.path(), &model).start().unwrap();
     let suite = Suite::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval")).unwrap();
     let tasks = suite.select(&["open-box".to_string()]).unwrap();
     let result = harness.run_task(&suite, tasks[0]);

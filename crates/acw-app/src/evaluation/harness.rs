@@ -4,7 +4,7 @@
 //! [`Harness`] holds the app's [`Workbench`] with the real geometry worker,
 //! a library and settings folder of its own, and the model under test. It
 //! streams each reply as the window's turn driver does
-//! (`acw_app::commands::Bench`), and after each change builds the view and
+//! (`crate::commands::Bench`), and after each change builds the view and
 //! the print checks as the app does in the background, so each turn starts
 //! from what a user's would.
 //!
@@ -24,33 +24,31 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::chat::{ChatView, MessageView};
+use crate::clock;
+use crate::geometry::{WorkerGeometry, with_app_cache, worker_spec};
+use crate::models::{CapabilityValue, ClaudeCodeFound};
+use crate::run::{Chosen, RunView, StageView};
+use crate::selection::Target;
+use crate::settings::{AppSettings, ModelSettings, ProviderKind};
+use crate::turn::Halt;
+use crate::workbench::{ChatTurn, Failure, Workbench};
 use acw_agent::language;
 use acw_agent::run::{RunLimits, StageState};
 use acw_agent::{Cause, Limit, Outcome};
-use acw_app::chat::{ChatView, MessageView};
-use acw_app::clock;
-use acw_app::geometry::{WorkerGeometry, with_app_cache, worker_spec};
-use acw_app::models::{CapabilityValue, ClaudeCodeFound};
-use acw_app::run::{Chosen, RunView, StageView};
-use acw_app::selection::Target;
-use acw_app::settings::AppSettings;
-use acw_app::workbench::{ChatTurn, Failure, Workbench};
 use acw_core::reference::Format;
 use acw_gateway::{ChatRequest, GatewayError, Part, Piece, Price, Provider};
-use acw_net::{Keychain, Net, Secret};
+use acw_net::{Keychain, Net};
 use acw_print::open::Roots;
 use acw_store::{Library, layout};
 use acw_tools::verify::{Status, Verdict};
 use acw_workers::Supervisor;
 use serde_json::Value;
 
-use crate::Error;
-use crate::hidden;
-use crate::models::{Estimating, MemoryKeys, ModelSpec, Playing, PromptCache};
-use crate::report::{self, Finding, RoundResult, TaskResult, Usage};
-use crate::task::{
-    Alone, PlanEdit, Questions, Reference, Round, Selection, Suite, Task, WentWrong,
-};
+use super::Error;
+use super::hidden;
+use super::report::{self, Finding, RoundResult, TaskResult, Usage};
+use super::task::{Alone, PlanEdit, Questions, Round, Selection, Suite, Task, WentWrong};
 
 /// How long the worker may take for one call: the first waits for the
 /// kernel to load.
@@ -68,23 +66,48 @@ const MORE_FOR_A_RUN: usize = 6;
 /// The undo step a round's Accept makes.
 const ACCEPT_LABEL: &str = "Assistant: evaluation task";
 
-/// Where the runner finds keys and folders.
-#[derive(Debug, Clone)]
+/// What gives a task its model, by the task's id.
+pub type Play = Arc<dyn Fn(&Suite, &str) -> Result<Arc<dyn Provider>, Error> + Send + Sync>;
+
+/// The model under test.
+#[derive(Clone)]
+pub enum Subject {
+    /// A model of its own for each task, such as its reference solution. It
+    /// costs nothing and nothing is asked what it can do.
+    Played(Play),
+    /// The model that `models` pick, with its price and what the user set of
+    /// it by hand, connected as the app connects it (F-300).
+    Model {
+        models: ModelSettings,
+        /// Where its key is, read at the moment of use (F-306).
+        keychain: Keychain,
+    },
+}
+
+/// Hears of each reply: its tokens, and what they cost where the price is
+/// known.
+pub type OnReply = Box<dyn FnMut(acw_gateway::Usage, Option<f64>) + Send>;
+
+/// What a harness is started with.
 pub struct Setup {
     /// The worker's Python, as `ACW_PYTHON` names it for a debug build.
     pub python: PathBuf,
+    /// Variables that the worker does not see, such as a key's.
+    pub hidden_env: Vec<String>,
     /// The run's folder: the projects, transcripts and app folders go in
     /// it.
     pub out: PathBuf,
-    pub model: ModelSpec,
+    pub subject: Subject,
+    /// The egress guard: every request goes through it, so that local-only
+    /// mode and the connection log cover the run (AD-08).
+    pub net: Arc<Net>,
     pub window: Window,
     /// Whether the model gets pictures of what it built, as the switch in
     /// the app's Settings says (F-206).
     pub pictures: bool,
-    /// The Anthropic key, for `anthropic:` models.
-    pub anthropic_key: Option<String>,
-    /// A key for an OpenAI-compatible server that takes one.
-    pub openai_key: Option<String>,
+    /// Held to end the run: the reply and the worker's call under way stop.
+    pub halt: Halt,
+    pub on_reply: Option<OnReply>,
 }
 
 /// Which context window the turns go by (F-307): the ACW-48 comparison
@@ -108,7 +131,9 @@ pub struct Harness {
     supervisor: Arc<Supervisor>,
     wb: Workbench,
     out: PathBuf,
-    model: ModelSpec,
+    subject: Subject,
+    halt: Halt,
+    on_reply: Option<OnReply>,
     /// What the model's tokens cost, for the report.
     price: Option<Price>,
     /// The context window the turns go by, once known.
@@ -117,8 +142,6 @@ pub struct Harness {
     provider_failed: Option<String>,
     /// The task's conversations before the one that is open.
     earlier: Vec<ChatView>,
-    /// What a prompt cache would hold of the reference solutions' requests.
-    cache: Arc<PromptCache>,
     /// The files the stand-in for the user's slicer was started with.
     slicer: Arc<Mutex<Vec<PathBuf>>>,
     /// The components of the task's own in the library, by id.
@@ -128,7 +151,7 @@ pub struct Harness {
 impl Harness {
     /// Starts the worker and the app's workbench in `setup.out`, and
     /// connects the model.
-    pub fn start(setup: &Setup) -> Result<Self, Error> {
+    pub fn start(setup: Setup) -> Result<Self, Error> {
         let app = setup.out.join("app");
         for folder in ["settings", "library", "cache"] {
             let path = app.join(folder);
@@ -151,31 +174,31 @@ impl Harness {
             let mut spec =
                 with_app_cache(worker_spec(setup.python.clone(), None), &app.join("cache"));
             spec.call_limit = WORKER_CALL;
-            spec.hidden_env = [
-                crate::models::ANTHROPIC_KEY_VAR,
-                crate::models::OPENAI_KEY_VAR,
-            ]
-            .map(str::to_string)
-            .to_vec();
+            spec.hidden_env.clone_from(&setup.hidden_env);
             Arc::new(Supervisor::new([spec]))
         };
         let mut wb = Workbench::new();
         let (geometry, handle) = (Arc::clone(&supervisor), runtime.handle().clone());
+        let halt = setup.halt.clone();
         wb.set_geometry(Arc::new(move |project: &Path| {
             Box::new(
                 WorkerGeometry::new(Arc::clone(&geometry), handle.clone())
+                    .with_halt(halt.clone())
                     .with_meshes(&layout::mesh_dir(project))
                     .with_exports(project),
             )
         }));
         let library = app.join("library").join(acw_store::library::FILE_NAME);
         wb.set_library(Library::open(&library).map_err(Failure::from));
-        let net = Net::new(false, clock::now)
-            .map_err(|e| Error::Setup(format!("the network client did not start: {e}")))?;
+        let models = match &setup.subject {
+            Subject::Played(_) => ModelSettings::default(),
+            Subject::Model { models, .. } => models.clone(),
+        };
         wb.set_net(
-            Some(Arc::new(net)),
+            Some(setup.net),
             Some(app.join("settings")),
             AppSettings {
+                models,
                 looks_at_pictures: setup.pictures,
                 ..AppSettings::default()
             },
@@ -186,81 +209,48 @@ impl Harness {
             runtime,
             supervisor,
             wb,
-            out: setup.out.clone(),
-            model: setup.model.clone(),
+            out: setup.out,
+            subject: setup.subject,
+            halt: setup.halt,
+            on_reply: setup.on_reply,
             price: None,
             window_tokens: None,
             provider_failed: None,
             earlier: Vec::new(),
-            cache: Arc::default(),
             slicer,
             saved: Vec::new(),
         };
-        harness.connect(setup)?;
+        harness.connect(setup.window)?;
         Ok(harness)
     }
 
-    /// Connects the model as the app's settings would, and sets its
-    /// context window (F-300, F-302).
-    fn connect(&mut self, setup: &Setup) -> Result<(), Error> {
-        let keys = Keychain::with_store(Arc::new(MemoryKeys::default()));
-        let save = |provider: &str, key: &Option<String>, required: bool| -> Result<(), Error> {
-            match key {
-                Some(key) => {
-                    let secret = Secret::new(key)
-                        .map_err(|e| Error::Setup(format!("the {provider} key: {e}")))?;
-                    keys.save(provider, &secret)
-                        .map_err(|e| Error::Setup(format!("the {provider} key: {e}")))
-                }
-                None if required => Err(Error::Setup(format!(
-                    "no key for {provider}: set {}",
-                    crate::models::ANTHROPIC_KEY_VAR
-                ))),
-                None => Ok(()),
-            }
+    /// Connects the model as the app does, and sets its context window
+    /// (F-300, F-302).
+    fn connect(&mut self, window: Window) -> Result<(), Error> {
+        let (models, keychain) = match &self.subject {
+            Subject::Played(_) => return self.size_played(window),
+            Subject::Model { models, keychain } => (models.clone(), keychain.clone()),
         };
-        let (provider, model, base_url) = match &setup.model {
-            ModelSpec::Reference => return self.size_reference(setup.window),
-            ModelSpec::Anthropic { model } => {
-                save(acw_gateway::anthropic::PROVIDER, &setup.anthropic_key, true)?;
-                self.price = acw_gateway::price::claude(model);
-                (acw_gateway::anthropic::PROVIDER, model.clone(), None)
+        let kind = models
+            .provider
+            .ok_or_else(|| Error::Setup("no model is picked".into()))?;
+        self.price = crate::turn::price_of(&models);
+        if kind == ProviderKind::ClaudeCode {
+            let program = (self.wb.claude_code_finder())();
+            if program.is_none() {
+                return Err(Error::Setup(
+                    "Claude Code is not installed where the app looks for it".into(),
+                ));
             }
-            ModelSpec::OpenaiCompatible { model, base_url } => {
-                save(acw_gateway::openai::PROVIDER, &setup.openai_key, false)?;
-                // A server on this computer costs nothing per token; the
-                // price of another is unknown (architecture, "Guardrails").
-                self.price = acw_net::endpoint(base_url)
-                    .is_ok_and(|e| e.this_computer)
-                    .then_some(Price::FREE);
-                (
-                    acw_gateway::openai::PROVIDER,
-                    model.clone(),
-                    Some(base_url.clone()),
-                )
-            }
-            ModelSpec::ClaudeCode { model } => {
-                // Claude on the plan costs nothing per token (AD-22).
-                self.price = Some(Price::FREE);
-                let program = (self.wb.claude_code_finder())();
-                if program.is_none() {
-                    return Err(Error::Setup(
-                        "Claude Code is not installed where the app looks for it".into(),
-                    ));
-                }
-                self.wb.claude_code_checked(ClaudeCodeFound {
-                    looked: true,
-                    program,
-                    status: None,
-                });
-                (acw_gateway::claude_code::PROVIDER, model.clone(), None)
-            }
-        };
-        self.wb.start_models(keys);
-        self.wb
-            .set_model(provider, &model, base_url.as_deref())
-            .map_err(|f| Error::Setup(format!("the model did not connect: {}", f.detail)))?;
-        match setup.window {
+            self.wb.claude_code_checked(ClaudeCodeFound {
+                looked: true,
+                program,
+                status: None,
+            });
+        }
+        self.wb.start_models(keychain);
+        let provider = kind.name();
+        match window {
             Window::Unknown => {}
             Window::Detected => {
                 let wanted = self
@@ -270,9 +260,9 @@ impl Harness {
                 if let Some((settings, kind, net, keychain)) = wanted {
                     let found = self
                         .runtime
-                        .block_on(acw_app::models::load(&settings, kind, net, keychain));
+                        .block_on(crate::models::load(&settings, kind, net, keychain));
                     if let Err(f) = &found {
-                        acw_app::report::line(&format!(
+                        crate::report::line(&format!(
                             "the model's capabilities were not detected, the run goes by \
                              what the app assumes: {}",
                             f.detail
@@ -305,18 +295,18 @@ impl Harness {
         Ok(())
     }
 
-    /// Gives the reference model a window, set by hand as in Settings, so a
-    /// free run shows that the suite's builds fit it (F-307). The scripted
-    /// model stands in for a server on this computer, which nothing asks.
-    /// Without a number of tokens its window stays unknown.
-    fn size_reference(&mut self, window: Window) -> Result<(), Error> {
+    /// Gives a model that is played a window, set by hand as in Settings, so
+    /// a free run shows that the suite's builds fit it (F-307). It stands in
+    /// for a server on this computer, which nothing asks. Without a number
+    /// of tokens its window stays unknown.
+    fn size_played(&mut self, window: Window) -> Result<(), Error> {
         let Window::Tokens(tokens) = window else {
             return Ok(());
         };
         let provider = acw_gateway::openai::PROVIDER;
         let nowhere = "http://127.0.0.1:9/v1";
         self.wb
-            .set_model(provider, "reference", Some(nowhere))
+            .set_model(provider, "played", Some(nowhere))
             .and_then(|()| {
                 self.wb.set_capability(
                     provider,
@@ -346,8 +336,13 @@ impl Harness {
         self.runtime.block_on(self.supervisor.shutdown());
     }
 
-    /// Runs `task` in a new project of its own, with its reference
-    /// solution playing the model when the run is of the reference.
+    /// Whether the run was told to end: what a task gave until then says
+    /// nothing about the model.
+    pub fn halted(&self) -> bool {
+        self.halt.held()
+    }
+
+    /// Runs `task` in a new project of its own.
     pub fn run_task(&mut self, suite: &Suite, task: &Task) -> TaskResult {
         let started = Instant::now();
         let mut usage = Usage {
@@ -416,9 +411,8 @@ impl Harness {
         task: &Task,
         usage: &mut Usage,
     ) -> Result<Vec<RoundResult>, String> {
-        if self.model == ModelSpec::Reference {
-            let reference = suite.reference(&task.id).map_err(|e| e.to_string())?;
-            let model = reference_model(&reference, &self.cache);
+        if let Subject::Played(play) = &self.subject {
+            let model = play(suite, &task.id).map_err(|e| e.to_string())?;
             self.wb.set_provider(Some(model));
         }
         let folder = self.out.join("projects").join(&task.id);
@@ -448,7 +442,7 @@ impl Harness {
             rounds.push(result);
             // A round that did not get to its end leaves nothing for the
             // next one to go on from.
-            if !done {
+            if !done || self.halted() {
                 break;
             }
         }
@@ -617,6 +611,10 @@ impl Harness {
         };
         let most = MAX_ACTIONS + round.run.as_ref().map_or(0, |_| MORE_FOR_A_RUN);
         for _ in 0..most {
+            if self.halted() {
+                trace.ended = Some("the run was stopped".into());
+                break;
+            }
             let at = clock::now();
             let started = match &action {
                 Action::Send(text) => self.wb.chat_send(text, &at).map(Some),
@@ -855,6 +853,7 @@ impl Harness {
                     answer.unwrap_or_default(),
                     &self.supervisor,
                     self.runtime.handle(),
+                    &self.halt,
                 ),
                 Err(f) => vec![Finding::fail(
                     "saved",
@@ -945,8 +944,12 @@ impl Harness {
             usage.requests += 1;
             if let Some(used) = outcome.usage() {
                 usage.count(used);
-                if let (Some(price), Some(cost)) = (self.price, usage.cost_usd.as_mut()) {
-                    *cost += price.cost_usd(used);
+                let cost = self.price.map(|price| price.cost_usd(used));
+                if let (Some(cost), Some(sum)) = (cost, usage.cost_usd.as_mut()) {
+                    *sum += cost;
+                }
+                if let Some(on_reply) = &mut self.on_reply {
+                    on_reply(used, cost);
                 }
             }
             if let Outcome::Ended(reply) = &outcome {
@@ -965,14 +968,14 @@ impl Harness {
             match (going_on, failed) {
                 (Some(reply), failed) => {
                     if let Some(err) = failed {
-                        acw_app::report::line(&format!(
+                        crate::report::line(&format!(
                             "{} Next try in {} s.",
                             acw_tools::log::redact_text(&err.to_string()),
                             reply.wait.as_secs()
                         ));
                     }
                     let left = deadline.saturating_duration_since(Instant::now());
-                    std::thread::sleep(reply.wait.min(left));
+                    self.pause(reply.wait.min(left));
                     next = Some((reply.id, reply.request));
                 }
                 (None, Some(err)) if !by_the_model(&err) && !self.outgrew() => {
@@ -991,7 +994,16 @@ impl Harness {
         limit.is_some_and(|reached| reached.limit == "context")
     }
 
-    /// One reply, with what it said, ended early at the turn's deadline.
+    /// Waits for `wait`, or until the run is told to end.
+    fn pause(&self, wait: Duration) {
+        // Either end of the wait is fine.
+        let _ = self
+            .runtime
+            .block_on(async { tokio::time::timeout(wait, self.halt.until_held()).await });
+    }
+
+    /// One reply, with what it said, ended early at the turn's deadline or
+    /// with the run.
     fn reply(
         &self,
         provider: &Arc<dyn Provider>,
@@ -1006,11 +1018,15 @@ impl Harness {
                     said.push_str(text);
                 }
             };
-            let outcome = match tokio::time::timeout(left, provider.chat(request, &mut sink)).await
-            {
-                Ok(Ok(reply)) => Outcome::Ended(reply),
-                Ok(Err(err)) => Outcome::Failed(err),
-                Err(_) => Outcome::Stopped(Cause::Limit(Limit::Time)),
+            let reply = tokio::time::timeout(left, provider.chat(request, &mut sink));
+            let outcome = tokio::select! {
+                biased;
+                () = self.halt.until_held() => Outcome::Stopped(Cause::User),
+                reply = reply => match reply {
+                    Ok(Ok(reply)) => Outcome::Ended(reply),
+                    Ok(Err(err)) => Outcome::Failed(err),
+                    Err(_) => Outcome::Stopped(Cause::Limit(Limit::Time)),
+                },
             };
             (outcome, said)
         })
@@ -1040,7 +1056,7 @@ impl Harness {
         if std::fs::create_dir_all(&folder).is_ok() {
             let path = folder.join(format!("{id}.json"));
             if let Err(err) = std::fs::write(&path, acw_tools::log::redact_text(&text)) {
-                acw_app::report::line(&format!("{}: {err}", path.display()));
+                crate::report::line(&format!("{}: {err}", path.display()));
             }
         }
     }
@@ -1083,15 +1099,6 @@ fn stand_in_slicer(wb: &Workbench, app: &Path) -> Result<Arc<Mutex<Vec<PathBuf>>
         }),
     );
     Ok(started)
-}
-
-/// The scripted model that plays a reference solution, reporting the
-/// tokens a real model's replies would take.
-pub fn reference_model(reference: &Reference, cache: &Arc<PromptCache>) -> Arc<dyn Provider> {
-    Arc::new(Estimating::new(
-        Playing::new(&reference.replies),
-        Arc::clone(cache),
-    ))
 }
 
 /// Whether a failed reply is the model's own doing: it declined to answer,
@@ -1602,8 +1609,8 @@ fn failed_calls(chat: &ChatView) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::task::{Axis, SizeBounds};
     use super::*;
-    use crate::task::{Axis, SizeBounds};
     use serde_json::json;
 
     #[test]

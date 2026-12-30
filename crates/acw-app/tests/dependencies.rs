@@ -496,7 +496,18 @@ fn every_crate_and_installer_names_the_license() {
     }
 
     let config: Value = serde_json::from_str(&read("crates/acw-app/tauri.conf.json")).unwrap();
-    for path in ["LICENSE", "NOTICE", "licenses/"] {
+    let shipped = [
+        "LICENSE",
+        "NOTICE",
+        "licenses/",
+        // F-312: the tasks a model is tested with, and what they take.
+        "eval/needs.json",
+        "eval/tasks/",
+        "eval/setup/",
+        "eval/files/",
+        "eval/library/",
+    ];
+    for path in shipped {
         assert!(root().join(path).exists(), "{path} is missing");
         assert_eq!(
             config["bundle"]["resources"][format!("../../{path}")],

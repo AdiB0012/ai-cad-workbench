@@ -20,6 +20,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::error::Error;
 
+pub mod benchmarks;
 pub mod chats;
 pub mod decisions;
 pub mod ledger;
@@ -103,6 +104,17 @@ pub const MIGRATIONS: &[&str] = &[
     // time. One that is not here came with a project from somewhere else.
     "CREATE TABLE own_decisions (
         sha256 TEXT PRIMARY KEY NOT NULL
+    ) STRICT;",
+    // Version 9 (ACW-142, F-312): how good each model was at the tasks of
+    // the evaluation suite, one row for each run. `started` is RFC 3339 in
+    // UTC, `provider` the adapter's name and `result` what the run gave, as
+    // JSON that `acw-app` writes.
+    "CREATE TABLE benchmark_runs (
+        id INTEGER PRIMARY KEY NOT NULL,
+        started TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        result TEXT NOT NULL
     ) STRICT;",
 ];
 
@@ -612,7 +624,7 @@ mod tests {
         let path = dir.path().join(FILE_NAME);
         {
             let conn = Connection::open(&path).unwrap();
-            conn.execute_batch("CREATE TABLE later (x TEXT); PRAGMA user_version = 9;")
+            conn.execute_batch("CREATE TABLE later (x TEXT); PRAGMA user_version = 10;")
                 .unwrap();
         }
         let err = Library::open(&path).unwrap_err();
@@ -620,7 +632,7 @@ mod tests {
             matches!(
                 err,
                 Error::UnsupportedVersion {
-                    found: 9,
+                    found: 10,
                     supported,
                     ..
                 } if supported == schema_version()

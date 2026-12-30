@@ -13,9 +13,10 @@
 
 use std::path::{Path, PathBuf};
 
-use acw_eval::harness::{Harness, Setup, Window};
+use acw_eval::harness::{Harness, Window};
 use acw_eval::models::ModelSpec;
 use acw_eval::report::TaskResult;
+use acw_eval::setup::Setup;
 use acw_eval::task::{Call, Group, Reference, ReferenceReply, Suite};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -29,7 +30,7 @@ fn harness(out: &Path) -> Harness {
 }
 
 fn harness_with(out: &Path, window: Window) -> Harness {
-    Harness::start(&setup(out, window)).unwrap()
+    setup(out, window).start().unwrap()
 }
 
 fn setup(out: &Path, window: Window) -> Setup {
@@ -508,10 +509,11 @@ fn a_mistake_that_only_a_picture_shows_is_repaired_with_the_pictures_alone() {
     );
 
     let dir = TempDir::new().unwrap();
-    let mut without = Harness::start(&Setup {
+    let mut without = Setup {
         pictures: false,
         ..setup(dir.path(), Window::Unknown)
-    })
+    }
+    .start()
     .unwrap();
     let mut first = task;
     first.rounds.truncate(1);

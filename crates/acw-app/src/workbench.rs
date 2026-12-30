@@ -196,6 +196,9 @@ pub struct Slices {
     /// What the assistant's replies cost, per provider and project, with
     /// the budgets and prices (F-305).
     pub costs: crate::costs::CostsView,
+    /// How good the user's models are at the evaluation tasks: what a test
+    /// takes, the one under way, and what the others gave (F-312).
+    pub benchmark: crate::benchmark::BenchmarkView,
     /// What the open project and its parts can be made for (F-800).
     pub targets: TargetChoices,
     /// Each part's print checks against its target, in the model's order
@@ -1200,6 +1203,8 @@ pub struct Workbench {
     own: Own,
     /// What the assistant's replies cost (F-305).
     costs: crate::costs::Costs,
+    /// The tests of the user's models (F-312).
+    benchmark: crate::benchmark::Benchmark,
     /// What `set_target` pins from: the printers, materials and calibrated
     /// fit tables above, shared with the open project's tools (F-800).
     catalog: SharedCatalog,
@@ -1392,6 +1397,7 @@ impl Workbench {
             component_files: Files::default(),
             own: Own::default(),
             costs: crate::costs::Costs::default(),
+            benchmark: crate::benchmark::Benchmark::default(),
             catalog: SharedCatalog::default(),
             layouts: OwnLayouts::default(),
             programs: Programs::default(),
@@ -1574,6 +1580,8 @@ impl Workbench {
         self.own.ask_again();
         // ACW-96: and the projects opened last.
         self.recent.load(self.materials.shared_library());
+        // F-312: and how good the user's models were.
+        self.benchmark.load(self.materials.shared_library());
         self.fits.library_error = library_error;
         self.show_fits();
         self.restock();
@@ -1793,6 +1801,78 @@ impl Workbench {
         self.settings = settings;
         self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
         saved
+    }
+
+    /// Takes in the evaluation tasks that came with the app, or why it has
+    /// none (F-312).
+    pub fn set_benchmark_tasks(&mut self, installed: Result<crate::benchmark::Installed, Failure>) {
+        self.benchmark.set_installed(installed);
+    }
+
+    /// What a test of a model goes by.
+    fn benchmark_facts(&self) -> crate::benchmark::Facts<'_> {
+        crate::benchmark::Facts {
+            models: &self.settings.models,
+            keys: &self.keys,
+            claude_code: &self.claude_code,
+            local_only: self.settings.local_only,
+            costs: &self.costs,
+        }
+    }
+
+    /// Starts the test of a model that the user's click asks for (F-312).
+    /// The caller runs the order on a thread of its own.
+    pub fn benchmark_begin(
+        &mut self,
+        asked: &crate::benchmark::Asked,
+        at: &str,
+    ) -> Result<crate::benchmark::Order, Failure> {
+        self.refresh_costs(at);
+        let mut benchmark = std::mem::take(&mut self.benchmark);
+        let order = benchmark.begin(
+            asked,
+            self.benchmark_facts(),
+            self.net.clone(),
+            self.model_keychain.clone(),
+            at,
+        );
+        self.benchmark = benchmark;
+        order
+    }
+
+    /// Takes in what the test `order` tells. A reply goes into the ledger as
+    /// the assistant's do (F-305).
+    pub fn benchmark_heard(&mut self, order: u64, heard: crate::benchmark::Heard, at: &str) {
+        let mut budget_left = true;
+        if let crate::benchmark::Heard::Replied(usage) = &heard
+            && let Some((kind, model, price)) = self.benchmark.bill(order)
+        {
+            let row = acw_store::LedgerRow {
+                at: at.to_owned(),
+                provider: kind.name().to_owned(),
+                model: model.to_owned(),
+                project: crate::benchmark::LEDGER_NAME.to_owned(),
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                cost_usd: Some(price.cost_usd(*usage)),
+            };
+            let project = self.project_folder();
+            self.costs
+                .record(self.materials.shared_library(), row, project.as_deref());
+            budget_left = self.benchmark_facts().left_usd(kind) != Some(0.0);
+        }
+        self.benchmark
+            .heard(order, heard, budget_left, self.materials.shared_library());
+    }
+
+    /// Stops the test under way (F-312).
+    pub fn benchmark_stop(&mut self) {
+        self.benchmark.stop();
+    }
+
+    /// Removes what the test `id` gave.
+    pub fn benchmark_remove(&mut self, id: i64) -> Result<(), Failure> {
+        self.benchmark.remove(id, self.materials.shared_library())
     }
 
     /// Whether a new month began since the costs were added up (F-305).
@@ -5290,6 +5370,7 @@ impl Workbench {
         slices.costs = self
             .costs
             .view(&self.settings.models, self.project_folder().as_deref());
+        slices.benchmark = self.benchmark.view(self.benchmark_facts());
         slices.first_run = crate::first_run::view(&self.settings);
         slices.slicer = self.programs.view();
         slices.slicing = SlicingView::new(
@@ -5399,6 +5480,7 @@ impl Workbench {
                     optimize: self.optimizing.as_ref().map(Optimizing::view),
                     fits: crate::calibration::FitsView::default(),
                     costs: crate::costs::CostsView::default(),
+                    benchmark: crate::benchmark::BenchmarkView::default(),
                     targets: TargetChoices::of(
                         &self.catalog.read().unwrap_or_else(PoisonError::into_inner),
                         state,
@@ -7239,6 +7321,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         components,
         component_files,
         costs,
+        benchmark,
         targets,
         checks,
         collisions,

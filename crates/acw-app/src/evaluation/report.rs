@@ -8,8 +8,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
-use crate::task::Group;
+use super::Error;
+use super::task::Group;
 
 /// The version of the results file. A file of another version is not
 /// compared with.

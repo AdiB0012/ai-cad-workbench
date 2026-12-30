@@ -13,22 +13,10 @@
 
 use std::fmt::Write as _;
 
-use acw_gateway::Price;
+use acw_app::evaluation::estimate::{COUNTED, MORE_REPLIES, Need};
 use acw_gateway::anthropic::MODELS;
 
 use crate::report::RunResult;
-
-/// How many tokens Claude counts for one the context builder estimates. The
-/// live check of 2026-12-21 sent Act's tool list: Claude Sonnet 5.5 counted
-/// 17,532 tokens, and the estimate for its 36,620 bytes is about 12,500.
-pub const COUNTED: f64 = 1.4;
-
-/// How many times the reference run's requests a real model is taken to
-/// send: it reads the model before it builds, thinks, takes smaller steps
-/// and repairs failed calls. It held for the 20 tasks of R1: planned at
-/// about $2.40 on Claude Sonnet 5.5, the two runs of 2026-12-23 cost $2.63
-/// and $2.42. The harder tasks may take more; their first run will show it.
-pub const MORE_REPLIES: f64 = 2.0;
 
 /// The cost of one run on one model.
 #[derive(Debug, Clone, PartialEq)]
@@ -42,28 +30,17 @@ pub struct Cost {
 }
 
 /// The cost of a run like `reference` on each Claude model of the app's
-/// menu, at its list price (`acw_gateway::price`). Each request is far
-/// below a long-prompt threshold, so the base prices apply.
+/// menu, at its list price (`acw_gateway::price`).
 pub fn costs(reference: &RunResult) -> Vec<Cost> {
-    let u = &reference.usage;
-    let tokens = acw_gateway::Usage {
-        input_tokens: u.input_tokens,
-        cache_read_tokens: u.cache_read_tokens,
-        cache_write_tokens: u.cache_write_tokens,
-        output_tokens: u.output_tokens,
-    };
+    let need = Need::of(&reference.usage);
     MODELS
         .iter()
         .filter_map(|(id, _)| {
-            let price = Price {
-                long_prompt: None,
-                ..acw_gateway::price::claude(id)?
-            };
-            let least = COUNTED * price.cost_usd(tokens);
+            let price = acw_gateway::price::claude(id)?;
             Some(Cost {
                 model: id,
-                least_usd: least,
-                planning_usd: least * MORE_REPLIES,
+                least_usd: need.least_usd(price),
+                planning_usd: need.planning_usd(price),
             })
         })
         .collect()

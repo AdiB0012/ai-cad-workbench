@@ -33,11 +33,12 @@ use acw_tools::{CommandPath, CoreExecutor, Jointed, Placed, Registry, Shown};
 use acw_workers::Supervisor;
 use serde_json::{Value, json};
 
-use acw_app::geometry::WorkerGeometry;
-use acw_app::lifecycle;
+use crate::geometry::WorkerGeometry;
+use crate::lifecycle;
+use crate::turn::Halt;
 
-use crate::report::Finding;
-use crate::task::{
+use super::report::Finding;
+use super::task::{
     Asks, Axis, Before, Check, FileFormat, HoleKind, HoleSort, PartName, Phrases, Settled, Wanted,
     Way, Wordings,
 };
@@ -161,13 +162,15 @@ fn sort(kind: HoleKind, size: &Option<String>, diameter_mm: Option<f64>) -> Stri
 }
 
 /// Measures `checks` on the project saved in `root`, and on the model's
-/// last `answer` in the round.
+/// last `answer` in the round. While `halt` is held the worker measures
+/// nothing more.
 pub fn measure(
     checks: &[Check],
     root: &Path,
     answer: &str,
     supervisor: &Arc<Supervisor>,
     runtime: &tokio::runtime::Handle,
+    halt: &Halt,
 ) -> Vec<Finding> {
     let state = match Project::open(root).and_then(|p| load_state(&p)) {
         Ok(state) => state,
@@ -180,6 +183,7 @@ pub fn measure(
     };
     let path_of = |state: &ProjectState| {
         let geometry = WorkerGeometry::new(Arc::clone(supervisor), runtime.clone())
+            .with_halt(halt.clone())
             .with_meshes(&layout::mesh_dir(root));
         CommandPath::new(
             Registry::new(),
@@ -2094,8 +2098,8 @@ mod tests {
     use acw_core::assembly::Pose;
     use acw_core::decisions::Decision;
 
+    use super::super::task::Wanted;
     use super::{Line, answered, is_wall_of, leaves_open, remembered, said, sentences, words};
-    use crate::task::Wanted;
 
     fn ways(ways: &[&str]) -> Vec<String> {
         ways.iter().map(ToString::to_string).collect()

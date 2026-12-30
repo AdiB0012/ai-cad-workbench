@@ -18,7 +18,7 @@ use acw_rules::component::edit::Draft;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Error;
+use super::Error;
 
 /// One task.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -1051,6 +1051,18 @@ pub struct Reference {
     pub replies: Vec<ReferenceReply>,
 }
 
+/// The tasks of a short run, the easy ones first: a part whose sizes are all
+/// given, a request that leaves every size open, holes that the fit table
+/// sizes, a finding of the print checks, and a car that is put together. A
+/// model that cannot do these does no better in the whole suite.
+pub const SHORT: [&str; 5] = [
+    "plate-two-holes",
+    "missing-dimensions",
+    "insert-block",
+    "holes-near-edge",
+    "car-on-its-wheels",
+];
+
 /// The suite's folder: `tasks/`, `reference/`, `setup/`, `files/` and
 /// `library/`.
 #[derive(Debug, Clone)]
@@ -1064,6 +1076,16 @@ impl Suite {
     /// checks that each one is complete: its id, its setup and reference
     /// files, and its rounds.
     pub fn load(root: &Path) -> Result<Self, Error> {
+        let suite = Self::installed(root)?;
+        for task in &suite.tasks {
+            suite.reference(&task.id)?;
+        }
+        Ok(suite)
+    }
+
+    /// The suite as the installed app holds it: no reference solution is
+    /// with it, since only the command line plays them.
+    pub fn installed(root: &Path) -> Result<Self, Error> {
         let folder = root.join("tasks");
         let entries = std::fs::read_dir(&folder).map_err(|e| Error::io(&folder, &e))?;
         let mut tasks = Vec::new();
@@ -1198,7 +1220,6 @@ impl Suite {
         for name in &task.library {
             self.component(name)?;
         }
-        self.reference(&task.id)?;
         Ok(())
     }
 
@@ -1248,6 +1269,11 @@ impl Suite {
                     .ok_or_else(|| Error::Usage(format!("there is no task {id:?}")))
             })
             .collect()
+    }
+
+    /// The tasks of a short run ([`SHORT`]), in that order.
+    pub fn short(&self) -> Result<Vec<&Task>, Error> {
+        self.select(&SHORT.map(str::to_string))
     }
 
     /// The tasks of `groups`. When it is empty, every task but those of a

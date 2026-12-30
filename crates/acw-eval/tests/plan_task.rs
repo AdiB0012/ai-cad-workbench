@@ -7,9 +7,10 @@
 
 use std::path::{Path, PathBuf};
 
-use acw_eval::harness::{Harness, Setup, Window};
+use acw_eval::harness::Window;
 use acw_eval::models::ModelSpec;
 use acw_eval::report::{Finding, TaskResult};
+use acw_eval::setup::Setup;
 use acw_eval::task::Suite;
 use serde_json::{Value, json};
 
@@ -43,7 +44,7 @@ fn run_replies(change: impl FnOnce(&mut Value, &mut Value)) -> TaskResult {
     std::fs::write(&answer, solution.to_string()).unwrap();
 
     let suite = Suite::load(dir.path()).unwrap();
-    let mut harness = Harness::start(&Setup {
+    let mut harness = Setup {
         // The worker starts at its first call, and a plan makes none.
         python: std::env::current_exe().unwrap(),
         out: dir.path().join("out"),
@@ -52,7 +53,8 @@ fn run_replies(change: impl FnOnce(&mut Value, &mut Value)) -> TaskResult {
         pictures: true,
         anthropic_key: None,
         openai_key: None,
-    })
+    }
+    .start()
     .unwrap();
     let result = harness.run_task(&suite, &suite.tasks[0]);
     harness.shutdown();
