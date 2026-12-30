@@ -1577,7 +1577,7 @@ fn a_wrong_mount_fails_the_check_that_names_the_mistake() {
             input,
         };
         let calls = &mut a.replies[2].calls;
-        calls.truncate(1);
+        calls.clear();
         calls.push(call(
             "add_component",
             json!({

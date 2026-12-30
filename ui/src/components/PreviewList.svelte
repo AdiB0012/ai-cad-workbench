@@ -12,6 +12,7 @@
   import { alsoAffected, previewRows, type PreviewRow } from '../lib/preview';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
+  import ChangeRows from './ChangeRows.svelte';
 
   let {
     title,
@@ -58,21 +59,7 @@
       {#if title === undefined}<span class="state">{t('preview.notApplied')}</span>{/if}
     </header>
     {#if rows.length > 0}
-      <dl aria-label={t('preview.list')}>
-        {#each rows as row, i (i)}
-          <div class="row" class:warning={row.warning}>
-            <dt>{row.label}</dt>
-            <dd>
-              {#if row.before !== null}<span class="before">{row.before}</span>{/if}
-              {#if row.before !== null && row.after !== null}
-                <span class="arrow" aria-hidden="true">→</span><span class="sr">{t('preview.to')}</span>
-              {/if}
-              {#if row.after !== null}<b class="after">{row.after}</b>{/if}
-              {#if row.note}<span class="note">{row.note}</span>{/if}
-            </dd>
-          </div>
-        {/each}
-      </dl>
+      <div class="rows"><ChangeRows {rows} label={t('preview.list')} /></div>
     {:else}
       <p class="empty">{empty ?? t('preview.none')}</p>
     {/if}
@@ -122,45 +109,8 @@
     margin: 0;
     padding: 8px 12px;
   }
-  dl {
-    margin: 0;
+  .rows {
     padding: 8px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-variant-numeric: tabular-nums;
-  }
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0 12px;
-  }
-  dt {
-    color: var(--muted);
-    overflow-wrap: anywhere;
-  }
-  dd {
-    margin: 0 0 0 auto;
-    text-align: right;
-    overflow-wrap: anywhere;
-  }
-  .arrow {
-    margin: 0 4px;
-    color: var(--muted);
-  }
-  .after {
-    font-weight: 600;
-    color: var(--accent);
-  }
-  .warning dt,
-  .warning .after {
-    color: var(--warn);
-  }
-  .note {
-    margin-left: 6px;
-    font-size: 12px;
-    color: var(--muted);
   }
   /* A band under the values, as the mockup draws it. */
   .also {
@@ -189,13 +139,5 @@
     margin-top: 5px;
     border-radius: 50%;
     background: var(--warn);
-  }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 </style>

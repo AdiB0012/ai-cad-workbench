@@ -124,7 +124,8 @@ fn check(
     state: &ProjectState,
     gate: &mut Gate,
 ) -> (Status, Option<String>) {
-    came(measured(part, feature, of, state, gate))
+    let at = &mut AtHoles::default();
+    came(measured(part, feature, of, state, gate, at))
 }
 
 /// A judgement as a check has it. The outer error is a measurement that did
@@ -132,7 +133,10 @@ fn check(
 fn came(judged: Judged) -> (Status, Option<String>) {
     match judged {
         Ok(Ok(note)) => (Status::Passed, note),
-        Ok(Err(why)) => (Status::Failed, Some(why)),
+        Ok(Err(wrong)) => {
+            let why: Vec<String> = wrong.iter().map(Wrong::to_string).collect();
+            (Status::Failed, Some(why.join("; ")))
+        }
         Err(err) => (
             match err.code {
                 ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded => Status::Unchecked,
@@ -145,16 +149,180 @@ fn came(judged: Judged) -> (Status, Option<String>) {
 
 /// What the kernel found at a component, judged: a note on one that is held,
 /// or why it is not. The outer error is a measurement that did not come.
-type Judged = Result<Result<Option<String>, String>, ToolError>;
+type Judged = Result<Result<Option<String>, Vec<Wrong>>, ToolError>;
 
-/// What the kernel found at the component, judged.
-fn measured(part: &str, feature: &str, of: &str, state: &ProjectState, gate: &mut Gate) -> Judged {
+/// One reason why a component is not held where it stands.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Wrong {
+    /// The part's hole stands `mm` beside the mounting hole.
+    HoleOff {
+        hole: String,
+        thread: String,
+        mm: f64,
+    },
+    /// The screw ends in the part, which is `wall_mm` thick there.
+    HoleShallow {
+        hole: String,
+        thread: String,
+        mm: f64,
+        wall_mm: f64,
+    },
+    /// The hole is `mm` wide, and the screw is wider.
+    HoleNarrow {
+        hole: String,
+        thread: String,
+        mm: f64,
+    },
+    /// One screw alone, at `hole`, lets it turn.
+    OneScrew { hole: String, of: usize },
+    /// No screw holds it. The part starts `far_mm` below its mounting face,
+    /// where that is why.
+    NoScrew { far_mm: Option<f64> },
+    /// So much of the part is where a piece of the component is.
+    InTheWay { piece: &'static str, mm3: f64 },
+    /// What it takes to say so is missing.
+    Unknown(String),
+}
+
+impl std::fmt::Display for Wrong {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::HoleOff {
+                hole,
+                thread,
+                mm: off,
+            } => write!(
+                f,
+                "the hole at {hole} is {} off its {thread} hole",
+                mm(*off)
+            ),
+            Self::HoleShallow {
+                hole,
+                thread,
+                mm: deep,
+                wall_mm,
+            } => write!(
+                f,
+                "an {thread} screw goes only {} into the hole at {hole}, and the part is {} thick \
+                 there",
+                mm(*deep),
+                mm(*wall_mm)
+            ),
+            Self::HoleNarrow {
+                hole,
+                thread,
+                mm: wide,
+            } => write!(
+                f,
+                "the hole at {hole} is {} wide, too narrow for its {thread} screw",
+                mm(*wide)
+            ),
+            Self::OneScrew { hole, of } => write!(
+                f,
+                "only {hole} of its {of} mounting holes has a hole in the part, and one screw \
+                 lets it turn"
+            ),
+            Self::NoScrew { far_mm: Some(gap) } => write!(
+                f,
+                "no screw holds it: the part starts {} below its mounting face",
+                mm(*gap)
+            ),
+            Self::NoScrew { far_mm: None } => {
+                f.write_str("no screw holds it: no hole of the part goes with its mounting holes")
+            }
+            Self::InTheWay { piece, mm3 } => {
+                let stands = PIECES.iter().find(|(name, _)| name == piece);
+                let stands = stands.map_or("component goes", |(_, stands)| stands);
+                write!(f, "{mm3:.1} mm³ of the part are where the {stands}")
+            }
+            Self::Unknown(why) => f.write_str(why),
+        }
+    }
+}
+
+/// The pieces of a component, as the worker names them, in a sentence.
+const PIECES: [(&str, &str); 8] = [
+    ("body", "body goes"),
+    ("ears", "ears go"),
+    ("boss", "boss goes"),
+    ("shaft", "shaft goes"),
+    ("shaft_far", "shaft at its far end goes"),
+    ("housing", "housing goes"),
+    ("spring", "spring goes"),
+    ("rod", "rod goes"),
+];
+
+/// How a component is held somewhere: what is wrong with it, and what the
+/// part has at each of its mounting holes.
+#[derive(Debug, Default)]
+pub(crate) struct Held {
+    pub wrong: Vec<Wrong>,
+    pub at: AtHoles,
+}
+
+/// What the part has at each mounting hole, by the hole's id.
+#[derive(Debug, Default)]
+pub(crate) struct AtHoles {
+    /// How far it reaches below the mounting face, where it lies over the
+    /// hole.
+    pub under_mm: BTreeMap<String, f64>,
+    /// How much of it is left beside its own hole there, up to an edge or to
+    /// another hole. None where it has no hole there.
+    pub left_mm: BTreeMap<String, Option<f64>>,
+}
+
+/// How the component `of` that `feature` of `part` places is held there.
+pub(crate) fn held_in(
+    part: &str,
+    feature: &str,
+    of: &str,
+    state: &ProjectState,
+    gate: &mut Gate,
+) -> Result<Held, ToolError> {
+    let mut at = AtHoles::default();
+    let judged = measured(part, feature, of, state, gate, &mut at)?;
+    Ok(Held {
+        wrong: judged.err().unwrap_or_default(),
+        at,
+    })
+}
+
+/// How the component that stands at `place` by itself is held by the parts
+/// round it.
+pub(crate) fn held_there(
+    place: &str,
+    carried: Carried<'_>,
+    state: &ProjectState,
+    gate: &mut Gate,
+) -> Result<Held, ToolError> {
+    let mut at = AtHoles::default();
+    let (_, judged) = held_at(place, carried, None, state, gate, &mut at);
+    Ok(Held {
+        wrong: judged?.err().unwrap_or_default(),
+        at,
+    })
+}
+
+/// What the kernel found at the component, judged. `at` gets what the part
+/// has at each mounting hole.
+fn measured(
+    part: &str,
+    feature: &str,
+    of: &str,
+    state: &ProjectState,
+    gate: &mut Gate,
+    at: &mut AtHoles,
+) -> Judged {
     let spec = spec(state, of)?;
     let screws = screws(spec.mounting_holes())?;
     let asked = json!({ "what": "mounting", "component": feature, "pins_mm": pins(&screws) });
     let found = gate.query(state, part, asked)?;
-    let met = Met::read(&found["mounting"]);
-    Ok(met.and_then(|met| judge(&spec, feature, &screws, &met)))
+    let met = match Met::read(&found["mounting"]) {
+        Ok(met) => met,
+        Err(why) => return Ok(Err(vec![Wrong::Unknown(why)])),
+    };
+    met.at(at);
+    Ok(judge(&spec, feature, &screws, &met))
 }
 
 fn spec(state: &ProjectState, of: &str) -> Result<Spec, ToolError> {
@@ -194,7 +362,8 @@ pub(crate) fn beside(
     let mut checks = Vec::new();
     for (place, held, carried) in alone {
         let holder = held_by.get(place).copied();
-        let (parts, judged) = held_at(place, carried, holder, state, gate);
+        let at = &mut AtHoles::default();
+        let (parts, judged) = held_at(place, carried, holder, state, gate, at);
         let of_build = touched.contains(place) || parts.iter().any(|at| touched.contains(at));
         if !(of_build || holder.is_some() || named.contains(held.part.as_str())) {
             continue;
@@ -205,7 +374,7 @@ pub(crate) fn beside(
             && before.placement(place) == Some(held)
             && let Some(was) = carried::carried(before, &held.part)
             && was.component == carried.component
-            && came(held_at(place, was, holder, before, gate).1) == (status, detail.clone())
+            && came(held_at(place, was, holder, before, gate, at).1) == (status, detail.clone())
         {
             status = Status::Passed;
             detail = detail.map(|why| format!("as before this build: {why}"));
@@ -221,26 +390,29 @@ pub(crate) fn beside(
 }
 
 /// The places of the parts round the component at `place`, and how they hold
-/// it. `holder` is the part the plan has hold it.
+/// it. `holder` is the part the plan has hold it. `at` gets what they have at
+/// each mounting hole.
 fn held_at(
     place: &str,
     carried: Carried<'_>,
     holder: Option<&str>,
     state: &ProjectState,
     gate: &mut Gate,
+    at: &mut AtHoles,
 ) -> (Vec<String>, Judged) {
     let mut round = Vec::new();
     let judged = (|| {
+        let unknown = |why: String| Ok(Err(vec![Wrong::Unknown(why)]));
         let values = state.params().evaluate();
         let spec = spec(state, carried.component)?;
         let spec = match acw_core::component::at_length(spec, carried.length, &values) {
             Ok(spec) => spec,
-            Err(why) => return Ok(Err(why)),
+            Err(why) => return unknown(why),
         };
         let screws = screws(spec.mounting_holes())?;
         let stands: BTreeMap<String, Placed> = gate.places(state).into_iter().collect();
         let Some(Placed::At(here)) = stands.get(place) else {
-            return Ok(Err("it stands nowhere".to_string()));
+            return unknown("it stands nowhere".to_string());
         };
         let solid = spec
             .solid()
@@ -269,7 +441,7 @@ fn held_at(
             let found = gate.query(state, &held.part, asked)?;
             let found = match Met::read(&found["mounting"]) {
                 Ok(found) => found,
-                Err(why) => return Ok(Err(why)),
+                Err(why) => return unknown(why),
             };
             under |= found
                 .holes
@@ -282,9 +454,9 @@ fn held_at(
                 .iter()
                 .any(|at| state.placement(at).is_some_and(|held| held.part == holder))
         {
-            return Ok(Err(format!(
+            return unknown(format!(
                 "the plan has {holder} hold it, and {holder} stands nowhere"
-            )));
+            ));
         }
         if !under && holder.is_none() && !screws.is_empty() {
             let sizes = component::unmeasured(&spec, place);
@@ -295,6 +467,7 @@ fn held_at(
         // What stands in its room, the collision check measures with the fits
         // it knows.
         met.in_the_way_mm3.clear();
+        met.at(at);
         Ok(judge(&spec, place, &screws, &met))
     })();
     (round, judged)
@@ -359,6 +532,18 @@ impl Met {
             .map_err(|err| format!("the measurement of its holes cannot be read: {err}"))
     }
 
+    /// Puts into `at` what the part has at each hole.
+    fn at(&self, at: &mut AtHoles) {
+        for hole in &self.holes {
+            let gap = hole.gap_mm.unwrap_or(0.0);
+            if let Some(wall) = hole.wall_mm.filter(|_| gap <= GAP_MM) {
+                at.under_mm.insert(hole.id.clone(), gap + wall);
+            }
+            let left = hole.near.as_ref().and_then(|near| near.left_mm);
+            at.left_mm.insert(hole.id.clone(), left);
+        }
+    }
+
     /// What two parts have at the same component: each of its holes as the
     /// part has it that holds the screw best.
     fn join(&mut self, other: Self, screws: &[Screw]) {
@@ -399,6 +584,8 @@ struct Near {
     at_mm: [f64; 2],
     off_mm: f64,
     d_mm: f64,
+    /// How much of the part is left beside it, where that is least.
+    left_mm: Option<f64>,
 }
 
 /// What the kernel's answer means for `spec`, placed by `feature`: what to
@@ -408,7 +595,7 @@ fn judge(
     feature: &str,
     screws: &[Screw],
     found: &Met,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Vec<Wrong>> {
     let here = &found.holes;
     let nothing = Found::default();
     let met: Vec<(&Screw, &Found, Hole)> = screws
@@ -448,50 +635,32 @@ fn judge(
         }
     }
     if wrong.is_empty() && open.len() == 1 && screws.len() > 1 && !spec.lies() {
-        wrong.push(format!(
-            "only {} of its {} mounting holes has a hole in the part, and one screw lets it turn",
-            open[0],
-            screws.len()
-        ));
+        wrong.push(Wrong::OneScrew {
+            hole: open[0].to_string(),
+            of: screws.len(),
+        });
     }
     let screwed = matches!(
         spec.category,
         Category::MotorBrushless | Category::MotorBrushed | Category::Servo
     );
     if wrong.is_empty() && open.is_empty() && !screws.is_empty() && screwed {
-        let far = here
+        let far_mm = here
             .iter()
             .filter_map(|found| found.gap_mm)
             .filter(|gap| *gap > GAP_MM)
             .min_by(f64::total_cmp);
-        wrong.push(match far {
-            Some(gap) => format!(
-                "no screw holds it: the part starts {} below its mounting face",
-                mm(gap)
-            ),
-            None => "no screw holds it: no hole of the part goes with its mounting holes".into(),
-        });
+        wrong.push(Wrong::NoScrew { far_mm });
     }
-    for (name, stands) in [
-        ("body", "body goes"),
-        ("ears", "ears go"),
-        ("boss", "boss goes"),
-        ("shaft", "shaft goes"),
-        ("shaft_far", "shaft at its far end goes"),
-        ("housing", "housing goes"),
-        ("spring", "spring goes"),
-        ("rod", "rod goes"),
-    ] {
-        if let Some(volume) = found.in_the_way_mm3.get(name)
-            && *volume > ROOM_MM3
+    for (piece, _) in PIECES {
+        if let Some(mm3) = found.in_the_way_mm3.get(piece).copied()
+            && mm3 > ROOM_MM3
         {
-            wrong.push(format!(
-                "{volume:.1} mm³ of the part are where the {stands}"
-            ));
+            wrong.push(Wrong::InTheWay { piece, mm3 });
         }
     }
     if !wrong.is_empty() {
-        return Err(wrong.join("; "));
+        return Err(wrong);
     }
     let holes = if screws.is_empty() || without.is_empty() {
         None
@@ -523,7 +692,7 @@ enum Hole {
     /// A hole that takes the screw.
     Open,
     /// A hole made for it that does not.
-    Wrong(String),
+    Wrong(Wrong),
     /// None.
     Unused,
 }
@@ -559,7 +728,7 @@ fn hole(screw: &Screw, found: &Found) -> Hole {
         return if through { Hole::Open } else { Hole::Unused };
     };
     let Screw { hole, d_mm, .. } = screw;
-    let (id, thread) = (&hole.id, &hole.thread);
+    let (id, thread) = (hole.id.clone(), hole.thread.clone());
     let play = |wide: f64| ((wide - d_mm) / 2.0).max(0.0);
     // The screw moves within the component's own hole, and within the
     // part's where it runs through it; a thread, an insert or a nut in the
@@ -567,10 +736,11 @@ fn hole(screw: &Screw, found: &Found) -> Hole {
     let lets =
         AXIS_MM + hole.diameter_mm.map_or(0.0, play) + if through { play(near.d_mm) } else { 0.0 };
     if near.off_mm > lets {
-        return Hole::Wrong(format!(
-            "the hole at {id} is {} off its {thread} hole",
-            mm(near.off_mm)
-        ));
+        return Hole::Wrong(Wrong::HoleOff {
+            hole: id,
+            thread,
+            mm: near.off_mm,
+        });
     }
     let Some(deep) = found.open_mm else {
         return Hole::Open;
@@ -579,16 +749,18 @@ fn hole(screw: &Screw, found: &Found) -> Hole {
         return Hole::Open;
     }
     Hole::Wrong(if deep > AXIS_MM {
-        format!(
-            "an {thread} screw goes only {} into the hole at {id}, and the part is {} thick there",
-            mm(deep),
-            mm(wall)
-        )
+        Wrong::HoleShallow {
+            hole: id,
+            thread,
+            mm: deep,
+            wall_mm: wall,
+        }
     } else {
-        format!(
-            "the hole at {id} is {} wide, too narrow for its {thread} screw",
-            mm(near.d_mm)
-        )
+        Wrong::HoleNarrow {
+            hole: id,
+            thread,
+            mm: near.d_mm,
+        }
     })
 }
 

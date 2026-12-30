@@ -313,7 +313,7 @@ function registerLastGo(actions: Actions, core: CoreState, view: View, part: Par
     title: () => 'printFailure.findOf',
     params,
     enabled: () => nothingWaits(core),
-    why: () => (nothingWaits(core) ? null : 'printFailure.whyBusy'),
+    why: () => (nothingWaits(core) ? null : 'ask.whyBusy'),
     run: () => void core.fixPrint(print.id),
   });
   return [says, answers];

@@ -55,9 +55,9 @@
   <div class="body ask">
     <!-- Where the photo goes stands above the button that sends it. -->
     {#if chat.model === null}
-      <p class="muted">{t('printFailure.whyNoModel')}</p>
+      <p class="muted">{t('ask.whyNoModel')}</p>
     {:else if chat.program !== null}
-      <p class="muted">{t('printFailure.whyProgram')}</p>
+      <p class="muted">{t('ask.whyProgram')}</p>
     {:else if sendable}
       <p class="muted">{chat.abilities.images ? photoGoes(core.models) : t('printFailure.noImages')}</p>
     {/if}

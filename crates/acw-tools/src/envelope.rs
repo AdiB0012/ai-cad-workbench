@@ -4,6 +4,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::error::ToolError;
+use crate::swap::SwapAt;
 
 /// A warning that does not stop the call, such as `FIT_UNCALIBRATED`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -16,6 +17,10 @@ pub struct Warning {
     /// The face name the warning is about, as for an error.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
+    /// How far something is off, in mm, where one length says it: how much
+    /// too long a screw is, or how wide a hole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mm: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -27,6 +32,7 @@ impl Warning {
             part: None,
             feature: None,
             reference: None,
+            mm: None,
             message: None,
         }
     }
@@ -43,6 +49,11 @@ impl Warning {
 
     pub fn at_reference(mut self, reference: impl Into<String>) -> Self {
         self.reference = Some(reference.into());
+        self
+    }
+
+    pub fn of(mut self, mm: f64) -> Self {
+        self.mm = Some((mm * 100.0).round() / 100.0);
         self
     }
 
@@ -88,6 +99,10 @@ pub struct Outcome {
     /// their field names.
     pub measure: Map<String, Value>,
     pub warnings: Vec<Warning>,
+    /// What went along with a component put in the place of another, a line
+    /// each: a parameter, or a feature as `part/feature`, and what it has
+    /// now (F-405).
+    pub followed: Vec<String>,
     /// The parts the call changes or reads.
     pub affected: Vec<String>,
     /// Set when the measurements come from the rebuild: the command path
@@ -100,6 +115,10 @@ pub struct Outcome {
     /// Set to a moving joint's name when the measurements say where it is, for
     /// the same reason.
     pub measure_joint: Option<String>,
+    /// Set when the call put one component in the place of another: what of
+    /// the project no longer fits is measured on the rebuilt parts, so the
+    /// command path says it (F-405).
+    pub swapped: Option<SwapAt>,
     /// The part the call lays on a face: the command path refuses the change
     /// when the part cannot lie there (F-506).
     pub lays: Option<String>,
@@ -134,7 +153,8 @@ impl Outcome {
 }
 
 /// The envelope: `ok`, `change`, `measure`, `warnings`, `affected`, `moves`
-/// when the change moves parts, and `error` when `ok` is false.
+/// when the change moves parts, `followed` when it swaps a component, and
+/// `error` when `ok` is false.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Envelope {
     pub ok: bool,
@@ -148,6 +168,10 @@ pub struct Envelope {
     /// none is rebuilt for it, and none gets a new version (F-119, AD-14).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<Moved>,
+    /// What followed a component that another one took the place of, see
+    /// [`Outcome::followed`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub followed: Vec<String>,
     /// The parts of `affected` that the change rebuilds: the others keep
     /// their shape, such as one that only moves with its interface. The
     /// window says so before Apply (F-119); not part of the result a model
@@ -168,6 +192,9 @@ pub struct Envelope {
     /// of the result a caller sees.
     #[serde(skip)]
     pub measure_joint: Option<String>,
+    /// The component the call swapped, see [`Outcome::swapped`].
+    #[serde(skip)]
+    pub swapped: Option<SwapAt>,
     /// The part the call lays on a face, see [`Outcome::lays`].
     #[serde(skip)]
     pub lays: Option<String>,
@@ -195,11 +222,13 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                     warnings: outcome.warnings,
                     affected,
                     moves: Vec::new(),
+                    followed: outcome.followed,
                     rebuilt: Vec::new(),
                     error: None,
                     measure_from: outcome.measure_from,
                     measure_place: outcome.measure_place,
                     measure_joint: outcome.measure_joint,
+                    swapped: outcome.swapped,
                     lays: outcome.lays,
                     as_kept: outcome.as_kept,
                     quotes_outside_text: outcome.quotes_outside_text,
@@ -214,10 +243,12 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                 quotes_outside_text: error.quotes_outside_text,
                 error: Some(error),
                 moves: Vec::new(),
+                followed: Vec::new(),
                 rebuilt: Vec::new(),
                 measure_from: None,
                 measure_place: None,
                 measure_joint: None,
+                swapped: None,
                 lays: None,
                 as_kept: false,
             },

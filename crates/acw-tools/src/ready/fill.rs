@@ -891,7 +891,7 @@ pub(crate) fn plain(number: f64) -> String {
 /// Whether `part` has the parameters a part made from `recipe` gets. A part
 /// keeps no word of where it came from: its parameters say it, and one that
 /// lost them is a part like any other.
-fn made_like(model: &ProjectState, part: &str, recipe: &Recipe) -> bool {
+pub(crate) fn made_like(model: &ProjectState, part: &str, recipe: &Recipe) -> bool {
     recipe
         .parameters()
         .all(|id| model.params().source(&format!("{part}_{id}")).is_some())

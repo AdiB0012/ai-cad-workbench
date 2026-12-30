@@ -311,6 +311,21 @@ def test_a_mount_drilled_at_the_component_takes_every_screw() -> None:
         assert at["near"]["off_mm"] == pytest.approx(0.0, abs=1e-6)
 
 
+def test_what_is_left_of_the_part_beside_a_hole() -> None:
+    def beside(y: float, *more: dict[str, Any]) -> float:
+        """What is left beside the hole at (0, 8) in a plate that ends at `y`."""
+        ends = [sketch("outline", rect("e", -40, -20, 40, y)), extrude("plate", "outline", 6.0)]
+        left: float = meets(MOTOR, screws(MOTOR), *more, on=ends)["holes"]["m2"]["near"]["left_mm"]
+        return left
+
+    assert beside(10.2) == pytest.approx(0.5)
+    assert beside(9.5) == 0.0
+    # Another hole is an edge too: the next screw's, and a bore.
+    assert beside(20.0) == pytest.approx(8.0 * math.sqrt(2.0) - 3.4)
+    middle = hole("bore", [("a", 0.0, 0.0)], 12.0, on="plate.end")
+    assert beside(20.0, middle) == pytest.approx(0.3)
+
+
 def test_a_hole_to_the_side_or_too_narrow_stops_the_screw() -> None:
     aside = meets(MOTOR, screws(MOTOR, moved=0.8))["holes"]["m1"]
     assert aside["open_mm"] == pytest.approx(0.0)
@@ -460,6 +475,8 @@ def test_a_slot_holds_a_screw_and_a_rounded_corner_is_no_hole() -> None:
     along = cut(slot(5.7, 10.3))
     assert "open_mm" not in along
     assert along["near"]["off_mm"] == pytest.approx(2.3)
+    # Its long sides are 18.3 mm from the tray's edges, and its ends more.
+    assert along["near"]["left_mm"] == pytest.approx(18.3)
     # The slot ends before the screw, so the end nearest to it is named.
     short = cut(slot(3.0, 6.0))
     assert short["open_mm"] == pytest.approx(0.0)

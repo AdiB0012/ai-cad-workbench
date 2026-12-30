@@ -88,8 +88,8 @@ impl Executor for LibraryExecutor {
                 set_target(input, model, &catalog)
             }
             Call::SetFeature(input) => {
-                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
-                crate::edit::set_feature(input, ctx, model, catalog.components())
+                let set = crate::edit::set_feature(input, ctx, model, &self.components())?;
+                crate::swap::follow(set, input.part.as_str(), ctx, model, self)
             }
             Call::FindComponents(input) => {
                 let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
@@ -100,8 +100,8 @@ impl Executor for LibraryExecutor {
                 crate::component::add(input, ctx, model, catalog.components())
             }
             Call::PlacePart(input) => {
-                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
-                crate::assembly::place_part(input, ctx, model, catalog.components())
+                let placed = crate::assembly::place_part(input, ctx, model, &self.components())?;
+                crate::swap::follow(placed, input.part.as_str(), ctx, model, self)
             }
             Call::StartLayout(input) => {
                 let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);

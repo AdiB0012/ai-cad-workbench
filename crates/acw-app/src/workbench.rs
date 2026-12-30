@@ -92,6 +92,7 @@ use acw_tools::scale::ToScale;
 use acw_tools::shopping::ShoppingList;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::steering::{Steering, steerings};
+use acw_tools::swap::others::Others;
 use acw_tools::test_piece::Asked;
 use acw_tools::tools::add_ready_part::Language;
 use acw_tools::tools::split_part::CutAt;
@@ -885,6 +886,20 @@ struct Open {
     log: SessionLog,
     /// What the slices last said of the model alone.
     of_model: Mutex<Option<Arc<OfModel>>>,
+    /// The user's last edit, while it is one that swapped a component
+    /// (F-405).
+    swapped: Option<Swapped>,
+}
+
+/// One bought component that the user put in the place of another (F-405).
+struct Swapped {
+    at: acw_tools::swap::SwapAt,
+    /// What followed it by itself, and what no longer fits.
+    followed: Vec<String>,
+    warnings: Vec<Warning>,
+    /// The revision the edit made. After another change the measurements may
+    /// say what is no longer so.
+    revision: u64,
 }
 
 /// What the slices say of the model alone, whatever its rebuilds and checks
@@ -982,6 +997,7 @@ impl Open {
             session: opened.session,
             log,
             of_model: Mutex::default(),
+            swapped: None,
         }
     }
 
@@ -3147,11 +3163,65 @@ impl Workbench {
         if !refused(&envelope) {
             self.no_longer_missing(&brought);
         }
+        if let Some(at) = envelope.swapped.take().filter(|_| !refused(&envelope)) {
+            let open = self.open_mut()?;
+            open.swapped = Some(Swapped {
+                at,
+                followed: envelope.followed.clone(),
+                warnings: envelope.warnings.clone(),
+                revision: open.path.transactions().revision(),
+            });
+        }
         if let Some(kept) = kept_before {
             let warning = self.keep_after(kept, refused(&envelope));
             envelope.warnings.extend(warning);
         }
         Ok(envelope.into())
+    }
+
+    /// What the component that the feature `id` of `part` places can be
+    /// swapped for (F-405): the others of its kind in the library, with the
+    /// user's own, each with what it has otherwise.
+    pub fn component_swaps(&self, part: &str, id: &str) -> Result<Others, Failure> {
+        let Phase::Open(open) = &self.phase else {
+            return Err(no_project());
+        };
+        let library = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+        let model = open.path.transactions().state();
+        acw_tools::swap::others::others(model, part, id, library.components())
+            .map_err(|err| Failure::new("no_component", err.message.clone()))
+    }
+
+    /// Asks the assistant to repair what the user's last swap of a component
+    /// left, in their words `text` (F-405). It gets what the app found when it
+    /// made the swap. The turn runs as a message's does.
+    pub fn chat_ask_swap(&mut self, text: &str, at: &str) -> Result<ChatTurn, Failure> {
+        self.nothing_waits()?;
+        // The question is for the app's own model, as a failed print's is.
+        if self.program_at_work().is_some() {
+            return Err(Failure::new(
+                "program_at_work",
+                "a program from outside is at work in the conversation",
+            ));
+        }
+        let open = self.open_mut()?;
+        let revision = open.path.transactions().revision();
+        let swapped = open.swapped.as_ref();
+        let Some(swapped) = swapped.filter(|swapped| swapped.revision == revision) else {
+            return Err(Failure::new(
+                "no_swap",
+                "the last change of the model swapped no component",
+            ));
+        };
+        let facts = acw_agent::swap::facts(&swapped.at, &swapped.followed, &swapped.warnings);
+        let whole = acw_agent::Selected {
+            part: swapped.at.part.clone(),
+            kind: "part".into(),
+            reference: None,
+        };
+        self.chat_start(at, false, |chat, _| {
+            chat.ask(text, facts, None, vec![whole])
+        })
     }
 
     /// Corrects the fit table of `part`'s printer and material from what

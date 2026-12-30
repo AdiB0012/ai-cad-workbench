@@ -1,10 +1,11 @@
-# Another motor in a mount that is there (F-404, F-407). The user gives no
-# size of it. The library does not know its shaft, so the hole that hangs on
-# the old one's shaft needs another place before the motor can change.
+# Another motor in a mount that is there (F-405). The user gives no size of
+# it. One swap does it: the screw holes follow the new motor, and the hole that
+# hangs on the old one's shaft stays in the middle, as the library does not
+# know the new one's.
 id = "motor-swap"
 group = "components"
 title = "A mount changes to another motor of the library, then gets thicker"
-covers = ["F-402", "F-404", "F-407", "F-503"]
+covers = ["F-402", "F-404", "F-405", "F-407", "F-503"]
 setup = "mount-with-motor"
 
 [[round]]

@@ -8,6 +8,7 @@ import type { MessageKey } from '../i18n/index.svelte';
 import type { Apart } from '../joints/choice';
 import type { JointPick, JointStart, Piece } from '../joints/pieces';
 import type { ReadyPart } from '../ready';
+import type { Placed } from '../swap';
 import type { View } from '../view.svelte';
 import { measure, type Line, type Picked } from '../viewport/measure';
 import type { JointWish } from './cuts';
@@ -16,7 +17,7 @@ import type { Reference, Target, ToolForm } from './forms';
 import type { ShownFrom } from './imports';
 
 /** The forms that open beside the view. */
-export type BarForm = DesignTool | 'ready' | 'over' | 'mirrored' | 'trace' | 'traced' | 'cuts';
+export type BarForm = DesignTool | 'ready' | 'over' | 'mirrored' | 'trace' | 'traced' | 'cuts' | 'swap';
 
 /** An open menu: about the selection or the picked feature, at a point of the window. */
 export interface OpenMenu {
@@ -123,7 +124,7 @@ export class EditMenu {
   turned: ((part: string) => boolean) | null = null;
   /** Whether a piece's face is flat; the viewport sets it too. */
   flat: ((piece: Piece) => boolean) | null = null;
-  /** The form that is open beside the view: that of a button of the Design tool bar, that of a ready-made part (ACW-150), the one that builds a body over an imported model (F-704), the one of a mirrored part (F-101), one of the two that shape a body from blueprints, or the one that moves the cuts of a part (F-803). */
+  /** The form that is open beside the view: that of a button of the Design tool bar, that of a ready-made part (ACW-150), the one that builds a body over an imported model (F-704), the one of a mirrored part (F-101), one of the two that shape a body from blueprints, the one that moves the cuts of a part (F-803), or the one that swaps a component (F-405). */
   bar = $state<BarForm | null>(null);
   /** The ready-made part its form is for. */
   ready = $state<ReadyPart>('motor_mount');
@@ -131,6 +132,8 @@ export class EditMenu {
   over = $state.raw<{ part: string; feature: string } | null>(null);
   /** The part its form mirrors, and the mirror image it changes, or `null` for a new one. */
   mirror = $state.raw<{ of: string; image: string | null } | null>(null);
+  /** The component its form puts another one in the place of: the part that holds it, and its feature there. */
+  swap = $state.raw<Placed | null>(null);
   /** The blueprint its form traces a line on, and the line it draws anew, by its part and its sketch, or `null` for a new one (F-101). */
   trace = $state.raw<{ blueprint: string; line: { part: string; feature: string } | null } | null>(null);
   /** The part whose traced lines its form lays a body along. */

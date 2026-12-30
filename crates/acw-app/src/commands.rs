@@ -18,6 +18,7 @@ use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Mode, Outcome, RunLimits};
 use acw_core::motion::Asked;
 use acw_gateway::Provider;
 use acw_tools::on_model::ModelSize;
+use acw_tools::swap::others::Others;
 use acw_tools::timeline::Page;
 use acw_tools::tools::add_ready_part::Language;
 use base64::Engine as _;
@@ -2241,6 +2242,18 @@ pub async fn chat_ask_print<R: Runtime>(
     bench.start_turn(&app, start).await
 }
 
+/// Asks the assistant to repair what the last swap of a component left, in the
+/// words `text` (F-405). It gets what followed and what no longer fits.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_ask_swap<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    text: String,
+) -> Result<Applied, Failure> {
+    let start = move |wb: &mut Workbench, at: &str| wb.chat_ask_swap(&text, at);
+    bench.start_turn(&app, start).await
+}
+
 /// Answers the model's questions, one answer each in their order; `null`
 /// takes the question's default (F-203). The turn plans from them and
 /// streams like a message's.
@@ -3274,6 +3287,21 @@ pub async fn components_save<R: Runtime>(
         id,
         revision: applied.revision,
     })
+}
+
+/// What the component that the feature `id` of `part` places can be swapped
+/// for, with the differences (F-405). It waits for the workbench, so it runs
+/// on a blocking thread (NF-05).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn component_swaps(
+    bench: State<'_, Bench>,
+    part: String,
+    id: String,
+) -> Result<Others, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || bench.read(|wb| wb.component_swaps(&part, &id)))
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
 }
 
 /// Removes the user's edit of a built-in component, or a component the user

@@ -18,6 +18,7 @@
   import { partName } from '../lib/names.svelte';
   import { causeName, question, reasons, sourceLine } from '../lib/print-failure';
   import { plainMessage, reasonText } from '../lib/refusal';
+  import { whyNotAsk } from '../lib/ask';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import FailedPrint from './FailedPrint.svelte';
@@ -45,11 +46,8 @@
 
   /** Why the assistant cannot be asked about the print now (F-907). */
   function cannotAsk(): MessageKey | null {
-    if (core.chat.model === null) return 'printFailure.whyNoModel';
-    // F-310: what the user says now goes to the program, and the photo with it.
-    if (core.chat.program !== null) return 'printFailure.whyProgram';
-    if (view.searching) return 'printFailure.whySearching';
-    return core.pending === 0 && core.pendingChange === null && core.chat.turn === null ? null : 'printFailure.whyBusy';
+    const why = whyNotAsk(core);
+    return view.searching && (why === null || why === 'ask.whyBusy') ? 'printFailure.whySearching' : why;
   }
 
   /** Sends what the card says to the assistant, and the photo only with `photo`. */

@@ -64,6 +64,7 @@
   import { elsewhere, markedJoint } from '../lib/moving';
   import { wayDrawing, wayLine, wayShown } from '../lib/on-the-way';
   import { selectionLabel } from '../lib/selection-label';
+  import { swappable } from '../lib/swap';
   import { splitCard } from '../lib/split-actions';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
@@ -85,6 +86,7 @@
   import CutPlanes from './CutPlanes.svelte';
   import CutsForm from './CutsForm.svelte';
   import MirrorForm from './MirrorForm.svelte';
+  import SwapForm from './SwapForm.svelte';
   import TracedBodyForm from './TracedBodyForm.svelte';
   import TraceForm from './TraceForm.svelte';
   import ReadyPartForm from './ReadyPartForm.svelte';
@@ -160,6 +162,16 @@
   });
   $effect(() => {
     if (menu.bar === 'mirrored' && !mirrored && !menu.sending) menu.bar = null;
+  });
+
+  /** The component the open form swaps. It can go meanwhile as well. */
+  const swapping = $derived.by(() => {
+    const held = core.parts.find((part) => part.id === menu.swap?.part);
+    const feature = held && swappable(held).find((one) => one.id === menu.swap?.feature);
+    return feature ? { part: held.id, feature } : null;
+  });
+  $effect(() => {
+    if (menu.bar === 'swap' && !swapping && !menu.sending) menu.bar = null;
   });
 
   /** The blueprint the open form traces a line on, with the line it draws anew. The blueprint can go meanwhile, and the form with it. */
@@ -2061,6 +2073,8 @@
           {#if bodyPart}{#key bodyPart}<TracedBodyForm part={bodyPart} />{/key}{/if}
         {:else if menu.bar === 'mirrored'}
           {#if mirrored}{#key `${mirrored.of.id}.${mirrored.image?.id}`}<MirrorForm of={mirrored.of} image={mirrored.image} />{/key}{/if}
+        {:else if menu.bar === 'swap'}
+          {#if swapping}{#key `${swapping.part}.${swapping.feature.id}`}<SwapForm part={swapping.part} feature={swapping.feature} />{/key}{/if}
         {:else if menu.bar === 'cuts'}
           {#if sliced}{#key sliced.id}<CutsForm part={sliced} box={slicedBox} />{/key}{/if}
         {:else}

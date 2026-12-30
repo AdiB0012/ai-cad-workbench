@@ -77,8 +77,9 @@ pub enum HoleAt {
 }
 
 // What a component is mounted by (Appendix B, 5.3): its mounting holes as
-// its spec places them, the axis of its shaft, or one eye of a shock, whose
-// two ends hang on two parts. The field `at` says so.
+// its spec places them, the axis of its shaft, its middle while nobody knows
+// the shaft, or one eye of a shock, whose two ends hang on two parts. The
+// field `at` says so.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub enum MountItem {
@@ -87,6 +88,8 @@ pub enum MountItem {
     Holes,
     #[serde(rename = "shaft")]
     Shaft,
+    #[serde(rename = "middle")]
+    Middle,
     #[serde(rename = "m1")]
     First,
     #[serde(rename = "m2")]

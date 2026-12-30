@@ -580,6 +580,9 @@ impl CommandPath {
                 }
             }
         }
+        if let Some(at) = &envelope.swapped {
+            warnings.extend(crate::swap::misfits(before, after, at, gate));
+        }
         Ok(warnings)
     }
 
