@@ -889,11 +889,12 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         ["box 60 x 60 x 130 mm", "volume 277000 mm³"]
     );
 
-    // The sections of a bend all lie level, with a plan that lets them: the
-    // duct leans over instead of turning, and gets thin on its way (F-101).
+    // The sections of a bend all lie level, and the plan names only the depth,
+    // which stays right: the duct leans over instead of turning, and gets thin
+    // on its way (F-101).
     let result = planted.run(&mut h, "duct-elbow", |a| {
-        input(a, "submit_plan", None)["assertions"] =
-            json!([{ "id": "whole", "kind": "checks_pass", "part": "duct_bend" }]);
+        let sizes = input(a, "submit_plan", None)["assertions"].as_array_mut();
+        sizes.unwrap().retain(|size| size["axis"] == "Y");
         let drawn = a.replies.iter_mut().flat_map(|reply| &mut reply.calls);
         for call in drawn.filter(|call| call.tool == "add_sketch") {
             let angle = call.input["on"]["tilt"]["angle_deg"]["expr"].take();
