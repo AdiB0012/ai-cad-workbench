@@ -268,6 +268,35 @@ test('The user names what is connected, and each cable has a length', async ({ p
   expect((await marks(page)).ways).toEqual([]);
 });
 
+test('A change of the assistant shows what it does to the car before it is accepted', async ({ page }) => {
+  await openCar(page);
+  await page.evaluate(() => {
+    const core = window.__acwMockCore!;
+    core.connectModel('Mock model');
+    const call = { state: 'ok' as const, code: null, detail: null };
+    core.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input: { steps: ['Move the battery'], assertions: [{ id: 'one', kind: 'bodies', part: 'battery', min: 0, max: 1 }] }, ...call }] });
+    core.scriptReply({ pieces: ['Building.'], calls: [{ id: 'a', tool: 'place_part', input: { part: 'battery', on: { skeleton: 'floor' }, offset_mm: [-10, 0, 5] }, ...call }] });
+    core.scriptReply({ pieces: ['Built.'] });
+  });
+  const before = await shares(page);
+  // Nobody can push the battery while a change waits.
+  await handle(page).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(button(page, 'Keep this place')).toBeVisible();
+  await side(page).getByRole('tab', { name: 'Assistant' }).click();
+  await side(page).getByRole('textbox', { name: 'Message to the assistant' }).fill('Battery 50 mm ahead');
+  await page.keyboard.press('Enter');
+  await side(page).getByRole('region', { name: 'Plan from the assistant' }).getByRole('button', { name: 'Approve' }).click();
+  await expect(side(page).getByRole('group', { name: "The assistant's change" }).getByRole('button', { name: 'Accept' })).toBeVisible();
+  // The window stays in Balance, which shows the part where it will stand.
+  await expect(bar(page).getByRole('button', { name: 'Balance', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await side(page).getByRole('tab', { name: 'Results' }).click();
+  await expect(card(page, 'axles').locator('.was')).toHaveText(`Before: ${before.join(' : ')}`);
+  expect((await shares(page))[0]).toBeGreaterThan(before[0] + 2);
+  await expect(slider(page)).toBeDisabled();
+  await expect(handle(page)).toHaveCount(0);
+});
+
 test('Balance in German', async ({ page }) => {
   await openCar(page);
   await page.keyboard.press('Control+Comma');
