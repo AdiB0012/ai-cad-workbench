@@ -32,6 +32,7 @@ import numpy as np
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d
 from OCP.BRepGProp import BRepGProp_Face
 from OCP.GCPnts import GCPnts_AbscissaPoint
+from OCP.GeomAbs import GeomAbs_Line
 from OCP.gp import gp_Dir, gp_Pnt, gp_Vec
 from OCP.TopAbs import TopAbs_REVERSED
 from OCP.TopoDS import TopoDS_Edge, TopoDS_Face
@@ -76,6 +77,11 @@ PAST = 1.5
 # A part with more points than this along its inside edges spreads them out, so
 # they take no longer than the rays from its walls.
 MAX_POINTS = 1_000
+# Where an edge is looked at to tell whether a neck may start from it at all, as
+# shares of it. A curved one runs up in some places and level in others, so it
+# takes more: a whole circle runs up on two quarters of it.
+PLACES = (0.5, 0.02, 0.98)
+CURVE_PLACES = (*PLACES, *(k / 16 for k in range(1, 16) if k != 8))
 # What a length or a cosine may be off by rounding.
 TINY = 1e-9
 
@@ -298,7 +304,7 @@ class _Edge:
 
 
 def _inside_edges(faces: list[TopoDS_Face], left_out: set[int]) -> list[_Edge]:
-    """The edges a neck may start from, by their middle and both ends."""
+    """The edges a neck may start from."""
     found = []
     # A face with many edges takes long to look up, so each is once.
     sides = [(face, BRepGProp_Face(face)) for face in faces]
@@ -306,7 +312,8 @@ def _inside_edges(faces: list[TopoDS_Face], left_out: set[int]) -> list[_Edge]:
         if i == j or i in left_out or j in left_out:
             continue
         one = _Edge(edge, (i, j), [sides[i], sides[j]])
-        places = (one.place(share) for share in (0.5, 0.02, 0.98))
+        shares = PLACES if one.curve.GetType() == GeomAbs_Line else CURVE_PLACES
+        places = (one.place(share) for share in shares)
         if any(place is not None and _look(place) is not None for place in places):
             found.append(one)
     return found

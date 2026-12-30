@@ -361,7 +361,7 @@ def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
                 if across is None or across.Dot(direction) < facing_min or -across.Dot(outward) < facing_min:
                     continue
                 rays.append((far, [(names[i], (b, i)), (names[i_hit], (b, i_hit))]))
-        for neck in necks(faces, teeth, spacing, facing_min, meet.first, leaving.at):
+        for neck in necks(faces, teeth, SAMPLE_SPACING_MM, facing_min, meet.first, leaving.at):
             if body.letter_sides.keys() & {names[i] for i in neck.beside} & {names[i] for i in neck.across}:
                 continue
             rays.append((neck.thickness, [(names[i], (b, i)) for i in (*neck.beside, *neck.across)]))

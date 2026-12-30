@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from acw_geometry import grooves
+from acw_geometry import checks, grooves
 from test_checks import lean, outline, standing, walls
 from test_profiles import revolve
 from test_rebuild import extrude, rect, sketch
@@ -106,6 +106,31 @@ def test_a_groove_that_gets_deeper_is_measured_at_its_deepest() -> None:
     # foot, what 5 degrees take off that.
     answer = walls([*wall(), *groove("cut", -90, 30, 1.5, deeper_deg=5.0)])
     assert answer["min_wall"]["thinnest_mm"] == pytest.approx(1.5 - lean(5, 10), abs=0.003)
+
+
+@pytest.mark.parametrize(("plane", "axis"), [("XZ", "X"), ("XY", "X"), ("XY", "Y"), ("YZ", "Y"), ("XZ", "Z")])
+@pytest.mark.parametrize("angle", [360.0, 100.0])
+def test_a_groove_round_a_tube_is_measured_wherever_its_circle_starts(plane: str, axis: str,
+                                                                      angle: float) -> None:
+    # The circle starts at the top or the bottom of a lying tube, where it runs
+    # level, or at its side. 100 degrees of it always reach a side.
+    points = [(x, y + 20) for x, y in notched(0.3, 30)]
+    if axis != plane[0]:
+        points = [(y, x) for x, y in points]
+    tube = revolve("tube", "s", {"axis": axis, "reverse": False}, angle)
+    answer = walls([sketch("s", outline("w", points), plane=plane), tube])
+    assert answer["smallest_feature"]["thinnest_mm"] == pytest.approx(0.3, abs=0.002)
+    assert answer["smallest_feature"]["faces"] == ["tube.side[w0]", "tube.side[w3]", "tube.side[w4]"]
+
+
+def test_a_groove_in_a_large_part_is_measured_as_closely(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The points on a large part's walls lie far apart, those along its grooves
+    # do not: the thinnest place is at the side of this tube alone.
+    monkeypatch.setattr(checks, "MAX_SAMPLES", 300)
+    points = [(x, y + 5) for x, y in notched(0.3, 30)]
+    answer = walls([sketch("s", outline("w", points), plane="XZ"),
+                    revolve("tube", "s", {"axis": "X", "reverse": False}, 150.0)])
+    assert answer["min_wall"]["thinnest_mm"] == pytest.approx(0.3, abs=0.002)
 
 
 def test_a_groove_round_a_shaft_is_measured_across_it() -> None:
