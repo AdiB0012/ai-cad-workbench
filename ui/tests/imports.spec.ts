@@ -1,11 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { CommandName, EditCall, Failure, PickedFile } from '../src/lib/core/types';
+import { MOCK_FILES } from '../src/lib/core/mock-imports';
+import type { CommandName, EditCall, Failure, PickedDrawing, PickedFile } from '../src/lib/core/types';
 import { frames, historyRows, open, said } from './app';
 
-// Files the user brings in (F-700, F-704, F-709, F-103; docs/architecture.md,
-// "Files brought in"): a STEP or STL file as a reference in a part, and an
-// image laid as a blueprint at its true size, by the Design tool bar's
-// Import. The core reads the real files in
+// Files the user brings in (F-700, F-701, F-704, F-709, F-103;
+// docs/architecture.md, "Files brought in"): a model as a reference in a part,
+// the outlines of a drawing as a sketch, and an image laid as a blueprint at
+// its true size, by the Design tool bar's Import. The core reads the real files in
 // crates/acw-app/tests/imported_files.rs.
 
 /** Those of the mock, which are the golden project's (`mock-imports.ts`). */
@@ -15,6 +16,7 @@ const MOTOR: PickedFile = {
   bytes: 28_079,
   size_px: null,
   model: { size_mm: [28, 28, 38], solids: 1, faces: 14, triangles: 1_204 },
+  drawing: null,
   restored: false,
 };
 const WHEEL: PickedFile = {
@@ -23,6 +25,7 @@ const WHEEL: PickedFile = {
   bytes: 24_484,
   size_px: null,
   model: { size_mm: [0.66, 0.3, 0.66], solids: 0, faces: 4, triangles: 488 },
+  drawing: null,
   restored: false,
 };
 const SIDE_VIEW: PickedFile = {
@@ -31,13 +34,19 @@ const SIDE_VIEW: PickedFile = {
   bytes: 7_031,
   size_px: [900, 300],
   model: null,
+  drawing: null,
   restored: false,
 };
+
+/** A club's badge whose unit is half a millimetre, with two open lines and a text, and a carbon plate in millimetres. */
+const BADGE = structuredClone(MOCK_FILES.badge) as unknown as PickedFile & { drawing: PickedDrawing };
+const PLATE = structuredClone(MOCK_FILES.plate) as unknown as PickedFile & { drawing: PickedDrawing };
 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Project', exact: true });
 const canvas = (page: Page) => page.getByRole('main').locator('canvas');
 const tools = (page: Page) => page.getByRole('toolbar', { name: 'Design tools' });
 const model = (page: Page) => page.getByRole('dialog', { name: 'Import a model', exact: true });
+const outlines = (page: Page) => page.getByRole('dialog', { name: 'Import outlines', exact: true });
 const lay = (page: Page) => page.getByRole('dialog', { name: 'Lay an image as a blueprint', exact: true });
 const change = (page: Page) => page.getByRole('dialog', { name: 'Change the blueprint', exact: true });
 const files = (page: Page) => panel(page).getByRole('list', { name: 'Imported files' });
@@ -77,12 +86,15 @@ const placeOf = (page: Page, px: [number, number], id?: string) =>
     [px, id] as const,
   );
 
-/** Clicks the pixel `px` of the image that shows. */
-async function clickPx(page: Page, px: [number, number]) {
+/** Clicks the point `at` of the model. */
+async function clickAt(page: Page, at: [number, number, number]) {
   await frames(page);
-  const [x, y] = await page.evaluate((at) => window.__acwScene!.screenPoint(at), await placeOf(page, px));
+  const [x, y] = await page.evaluate((p) => window.__acwScene!.screenPoint(p), at);
   await canvas(page).click({ position: { x, y } });
 }
+
+/** Clicks the pixel `px` of the image that shows. */
+const clickPx = async (page: Page, px: [number, number]) => clickAt(page, await placeOf(page, px));
 
 test('a STEP file comes in as a reference at its size, in one undo step (F-700, F-709)', async ({ page }) => {
   const { errors } = await start(page);
@@ -172,6 +184,85 @@ test('a part that only holds a file needs no printer either (F-704)', async ({ p
   await expect(page.locator('section[data-part="motor_mount"]')).toContainText('made for no printer yet');
   await expect(page.locator('section[data-part="reference"]')).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('a badge from an SVG file is engraved into the picked face, as wide as typed (F-701, F-107)', async ({ page }) => {
+  const { errors } = await start(page);
+  await bring(page, BADGE);
+  const form = outlines(page);
+  await expect(form).toContainText('badge.svg');
+  await expect(form).toContainText('Outlines: 6');
+  await expect(form.getByRole('img', { name: 'The outlines in the file' })).toBeVisible();
+  // What stays out is named, with what helps.
+  const missing = form.getByRole('region', { name: 'Not as drawn' });
+  await expect(missing.locator('li')).toHaveText([/^Open lines: 2\. .*Stroke to Path/, /^Texts: 1\. .*Object to Path/]);
+  // The file says how large it is, and the width is ready to be typed over.
+  const width = form.getByLabel('Width');
+  await expect(width).toBeFocused();
+  await expect(width).toHaveValue('30');
+  await page.keyboard.type('20');
+  await expect(form).toContainText('20 × 20 mm in the model');
+  // Without a face picked there is nowhere to engrave it.
+  await form.getByLabel('Part').selectOption('Motor mount');
+  await expect(form).toContainText('Pick a flat face in the view.');
+  await expect(form.getByRole('button', { name: 'Add' })).toBeDisabled();
+  await clickAt(page, [15, 12, 5]);
+  await expect(form.getByLabel('Depth')).toHaveValue('0.6');
+  await expect(form.getByRole('button', { name: 'Add' })).toBeEnabled();
+  await form.getByLabel('Leave out the outline round everything else').check();
+  await expect(form.locator('path.out')).toHaveAttribute('d', /^M /);
+  await expect(width).toHaveValue('20');
+  await form.getByRole('button', { name: 'Add' }).click();
+  await expect(form).toHaveCount(0);
+
+  const calls = await lastCalls(page);
+  expect(calls.map(({ tool }) => tool)).toEqual(['keep_reference', 'add_drawing', 'add_extrude']);
+  expect(calls[1]!.input).toMatchObject({ part: 'motor_mount', file: BADGE.file, width_mm: 20, frame: false });
+  expect(calls[2]!.input).toMatchObject({ profile: 'drawing_1_sketch', distance_mm: 0.6, operation: 'cut', direction: 'reverse' });
+  // The file is listed with its part, and the sketch says what it holds.
+  await expect(file(page, 'badge.svg')).toContainText('In Motor mount');
+  await feature(page, 'motor_mount.drawing_1_sketch').click();
+  await expect(page.getByText('outlines from a drawing, 20 mm wide')).toBeVisible();
+  // One step brings it all, and one takes it back.
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(feature(page, 'motor_mount.drawing_1')).toHaveCount(0);
+  await expect(file(page, 'badge.svg')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('a carbon plate from a DXF file becomes a part of its own at its size (F-701)', async ({ page }) => {
+  const { errors } = await start(page);
+  await bring(page, { ...PLATE, drawing: { ...PLATE.drawing, unit_mm: null } });
+  const form = outlines(page);
+  await expect(form.getByLabel('Width')).toHaveValue('92');
+  await expect(form).toContainText('92 × 48 mm in the model');
+  await expect(form).toContainText('The file does not name its unit.');
+  await expect(form.getByLabel('Part')).toHaveValue('');
+  // How thick it is, only the user knows.
+  await expect(form.getByRole('button', { name: 'Add' })).toBeDisabled();
+  await form.getByLabel('Height').fill('2');
+  await expect(form.getByRole('button', { name: 'Add' })).toBeEnabled();
+  await form.getByLabel('Height').press('Enter');
+  await expect(form).toHaveCount(0);
+  expect((await lastCalls(page)).map(({ tool }) => tool)).toEqual(['create_part', 'keep_reference', 'add_drawing', 'add_extrude']);
+  // A part to print, unlike one that only holds a file.
+  await expect(panel(page).locator('li[data-part="plate"]')).not.toContainText('Imported');
+  const sizes = () => page.evaluate(() => window.__acwScene!.boxes().map(({ min, max }) => max.map((v, i) => Math.round(v - min[i]!)).join(' × ')));
+  await expect.poll(sizes).toContain('92 × 48 × 2');
+  expect(errors).toEqual([]);
+});
+
+test('a drawing without a closed outline says what to do in the drawing program (F-701)', async ({ page }) => {
+  await start(page);
+  await bring(page, { ...BADGE, drawing: { ...BADGE.drawing, size: [0, 0], inside: null, curves: 0, loops: [] } });
+  await expect(outlines(page)).toContainText('The file holds no closed outline the app can use.');
+  await expect(outlines(page)).toContainText('Join the ends in your drawing program.');
+  await expect(outlines(page).getByLabel('Width')).toHaveCount(0);
+  await expect(outlines(page).getByRole('button', { name: 'Add' })).toBeDisabled();
+  // Another file takes its place in the same window.
+  await page.evaluate((next) => window.__acwMockCore?.pickImport(next), MOTOR);
+  await outlines(page).getByRole('button', { name: 'Another file…' }).click();
+  await expect(model(page)).toContainText('motor.step');
 });
 
 test('a file that cannot come in says so, and leaves the project as it was (F-700)', async ({ page }) => {

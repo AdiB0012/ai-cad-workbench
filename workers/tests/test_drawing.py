@@ -209,6 +209,8 @@ def test_the_outline_round_all_others_can_be_left_out() -> None:
     assert (with_it["size"], with_it["inside"]) == ([100, 100], [70, 30])
     without = used(frame, *inner, frame=False)
     assert (without["size"], len(without["loops"])) == ([70, 30], 2)
+    # It comes first, wherever it stands in the file.
+    assert used(*inner, frame)["loops"][0] == with_it["loops"][0]
     # Where none lies round all others, there is nothing to leave out.
     assert used(*inner)["inside"] is None
     assert len(used(*inner, frame=False)["loops"]) == 2

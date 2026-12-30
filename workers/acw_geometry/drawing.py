@@ -88,7 +88,8 @@ def outlines(raw: Raw, *, frame: bool = True) -> dict[str, Any]:
 
     `size` is how wide and how high the used outlines are, in units of the
     file, and `inside` the same without the outline round all others, when
-    there is one. Every place is relative to the middle of that box.
+    there is one: it is the first then. Every place is relative to the middle
+    of that box.
     """
     left = Counter(raw.left)
     size = _size(raw.strands)
@@ -107,7 +108,9 @@ def outlines(raw: Raw, *, frame: bool = True) -> dict[str, Any]:
         loops = [loops[n] for n in edges(loops)]
     outer = [n for n, others in enumerate(around(loops)) if not others]
     framed = len(outer) == 1 and len(loops) > 1
-    within = [loop for n, loop in enumerate(loops) if n != outer[0]] if framed else []
+    if framed:  # The outline round all others comes first.
+        loops.insert(0, loops.pop(outer[0]))
+    within = loops[1:] if framed else []
     used = loops if frame or not framed else within
     box = _box(used)
     middle = complex((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)

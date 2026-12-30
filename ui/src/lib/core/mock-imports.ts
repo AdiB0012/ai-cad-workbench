@@ -1,7 +1,7 @@
 // The files the mocked core's project brought in (F-700, F-704, F-709,
 // F-103): what `acw-tools/src/references.rs`, `acw-core/src/blueprint.rs` and
 // `acw-app/src/imports.rs` do, as far as the window can tell.
-import type { Blueprint, BlueprintView, FeatureView, ImportsView, ParameterView, PartView, PickedFile, PickedModel, ReferenceFile, Sheet, Vec3 } from './types';
+import type { Blueprint, BlueprintView, FeatureView, ImportsView, InputValue, ParameterView, PartView, PickedDrawing, PickedFile, PickedModel, ReferenceFile, Sheet, Vec3 } from './types';
 import { followers, resolve } from './mock-model';
 import { mockTraces, type Along, type Traced } from './mock-trace';
 
@@ -19,7 +19,7 @@ export interface Brought {
 
 export const NOTHING_BROUGHT: Brought = { one_to: 1, files: {}, blueprints: {} };
 
-/** Files a user may pick in a test, those of the golden project `imports`: a motor as STEP, a wheel as STL whose numbers are metres, and a car's side view. */
+/** Files a user may pick in a test, those of the golden projects `imports` and `drawings`: a motor as STEP, a wheel as STL whose numbers are metres, a car's side view, a club's badge as SVG and a carbon plate as DXF. */
 export const MOCK_FILES = {
   motor: {
     file: '4c13b192e9de9955e5f04619261cccd9a6e08049841d82848c9001b374e4111b.step',
@@ -27,6 +27,7 @@ export const MOCK_FILES = {
     bytes: 28_079,
     size_px: null,
     model: { size_mm: [28, 28, 38], solids: 1, faces: 14, triangles: 1_204 },
+    drawing: null,
     restored: false,
   },
   wheel: {
@@ -35,6 +36,7 @@ export const MOCK_FILES = {
     bytes: 24_484,
     size_px: null,
     model: { size_mm: [0.66, 0.3, 0.66], solids: 0, faces: 4, triangles: 488 },
+    drawing: null,
     restored: false,
   },
   sideView: {
@@ -43,6 +45,62 @@ export const MOCK_FILES = {
     bytes: 7_031,
     size_px: [900, 300],
     model: null,
+    drawing: null,
+    restored: false,
+  },
+  badge: {
+    file: '65a65caeec37762dfb71281e53ef5c84ff5dd52453d4b1e3b1ef3e728d9e4b90.svg',
+    name: 'badge.svg',
+    bytes: 1_151,
+    size_px: null,
+    model: null,
+    drawing: {
+      size: [60, 60],
+      inside: [54, 54],
+      unit_mm: 0.5,
+      curves: 39,
+      loops: [
+        'O 0 0 60',
+        'O 0 0 54',
+        'M -16 6 A -11.747178 8.304626 -7.228853 10.031628 A -2.526628 11.20956 2.275 11.875 A 6.21648 12.058252 10.160639 11.946628 A 14.093221 11.580153 18 11 A 15.27223 9.349868 12.41972 7.926191 A 9.4713 6.703681 6.456323 5.656006 A 1.449285 4.331444 -3.659143 3.47771 A -8.824041 3.112728 -14 3.25 L -16 6',
+        'M -16 -3 A -12.586759 -0.819532 -8.909779 0.878843 A -5.039242 2.087367 -1.048711 2.806568 A 2.472111 3.051526 6.000435 2.967158 A 9.516354 2.600364 13 2 A 10.461406 0.213879 7.767235 -1.327593 A 4.95066 -2.641477 2.04577 -3.746464 A -1.870278 -4.862924 -5.877154 -5.588769 A -9.934134 -5.893189 -14 -5.75 L -16 -3',
+        'M -16 -12 A -13.824826 -10.13297 -11.432502 -8.553739 A -8.853167 -7.317629 -6.12037 -6.47338 A -3.100534 -6.007722 -0.045081 -5.986368 A 3.002851 -6.341751 6 -7 A 3.876584 -8.948756 1.55514 -10.656809 A -0.934854 -12.110197 -3.562015 -13.297815 A -6.092851 -14.129945 -8.699749 -14.679172 A -11.347405 -14.899433 -14 -14.75 L -16 -12',
+        'M -13 20.2 L -12.001 17.375 L -9.006 17.298 L -11.383 15.475 L -10.531 12.602 L -13 14.3 L -15.469 12.602 L -14.617 15.475 L -16.994 17.298 L -13.999 17.375 L -13 20.2',
+      ],
+      left: [
+        'M -56 6 L -36 6',
+        'M -52 -6 L -36 -6',
+      ],
+      left_out: { open: 2, text: 1 },
+    },
+    restored: false,
+  },
+  plate: {
+    file: '3f4a056469c5df361677f6ab86793aec9159288f2998220484936b4e198cf37e.dxf',
+    name: 'plate.dxf',
+    bytes: 1_114,
+    size_px: null,
+    model: null,
+    drawing: {
+      size: [92, 48],
+      inside: [79.2, 35.2],
+      unit_mm: 1,
+      curves: 29,
+      loops: [
+        'M -40 -24 L -18 -24 L -10 -18 L 10 -18 L 18 -24 L 40 -24 A 44.242641 -22.242641 46 -18 L 46 18 A 44.242641 22.242641 40 24 L 18 24 L 10 18 L -10 18 L -18 24 L -40 24 A -44.242641 22.242641 -46 18 L -46 -18 A -44.242641 -22.242641 -40 -24',
+        'O -38 -16 3.2',
+        'O -38 16 3.2',
+        'O 38 -16 3.2',
+        'O 38 16 3.2',
+        'O 0 0 16',
+        'M -28.5 -2.5 L -19.5 -2.5 A -17 0 -19.5 2.5 L -28.5 2.5 A -31 0 -28.5 -2.5',
+        'M 19.5 -2.5 L 28.5 -2.5 A 31 0 28.5 2.5 L 19.5 2.5 A 17 0 19.5 -2.5',
+      ],
+      left: [
+        'M -50 0 L 50 0',
+      ],
+      left_out: { open: 1, text: 1 },
+    },
     restored: false,
   },
 } as const satisfies Record<string, PickedFile>;
@@ -52,9 +110,33 @@ const MODELS = new Map<string, PickedModel>(
   [MOCK_FILES.motor, MOCK_FILES.wheel].map(({ file, model }) => [file, { ...model, size_mm: [...model.size_mm] as Vec3 }]),
 );
 
+/** The outlines of the drawings, by file. */
+const DRAWINGS = new Map<string, PickedDrawing>();
+
 /** Adds a file the worker of the mock can read from now on. */
-export function mockReads({ file, model }: PickedFile): void {
+export function mockReads({ file, model, drawing }: PickedFile): void {
   if (model) MODELS.set(file, model);
+  if (drawing) DRAWINGS.set(file, drawing);
+}
+
+/**
+ * `add_drawing`: the sketch it makes, with the file it came from. The core
+ * leaves the outlines out of what the window sees. Here their size stays,
+ * for the box the mock draws in place of them.
+ */
+export function mockDrawing(args: Record<string, InputValue>, brought: Brought, parameters: ParameterView[]): { inputs: Record<string, InputValue>; file: string; measure: Record<string, unknown> } | { why: string; field: string } {
+  const { on, file, width_mm, centre_mm = [0, 0], angle_deg, frame = true } = args as Record<string, InputValue> & { file: string };
+  const read = DRAWINGS.get(file);
+  if (!read || !(file in brought.files)) return { why: 'references.lock has no such drawing', field: 'file' };
+  const width = resolve(width_mm, parameters);
+  if (width === null || width <= 0) return { why: 'a width is above 0 mm', field: 'width_mm' };
+  const size = (frame === false && read.inside) || read.size;
+  const outline_count = read.loops.length - (size === read.size ? 0 : 1);
+  return {
+    inputs: { on: on!, entities: [{ id: 'outline', drawing: { centre_mm, width_mm: width_mm!, ...(angle_deg !== undefined && { angle_deg }), size: [...size] } }] },
+    file,
+    measure: { size_mm: [width, (width * size[1]) / size[0]], outline_count, curve_count: read.curves, left_out_count: Object.values(read.left_out).reduce((all, n) => all + n, 0) },
+  };
 }
 
 /** A project that holds all three: a motor on its mount and a side view behind the car, at 1:7. */
@@ -75,7 +157,7 @@ export type BroughtChange = { brought: Brought; measure: Record<string, unknown>
 /** `keep_reference`. */
 export function mockKeep(args: Record<string, unknown>, brought: Brought): BroughtChange {
   const { file, name, bytes, size_px, source, license, may_share } = args as { file: string; name: string; bytes: number; size_px?: [number, number]; source?: string; license?: string; may_share: boolean };
-  if (!/^[0-9a-f]{64}\.(step|stl|png|jpg|webp)$/.test(file)) return { why: 'a file is named by its hash', field: 'file' };
+  if (!/^[0-9a-f]{64}\.(step|stl|3mf|obj|svg|dxf|png|jpg|webp)$/.test(file)) return { why: 'a file is named by its hash', field: 'file' };
   const known = { name, bytes, size_px: size_px ?? null, source: source ?? null, license: license ?? null, may_share };
   const files = { ...brought.files, [file]: known };
   return { brought: { ...brought, files }, measure: { file, file_count: Object.keys(files).length } };

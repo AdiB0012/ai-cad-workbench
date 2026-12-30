@@ -462,13 +462,7 @@ fn the_forms_calls_bring_the_files_in() {
     let mut app = App::with_worker();
     for (what, format) in [("motor", Format::Step), ("wheel", Format::Stl)] {
         app.pick_golden(format);
-        let based_on = app.revision();
-        let done = app
-            .wb
-            .edit_all(&by_hand(what), "Import", based_on, AT)
-            .unwrap();
-        assert!(done.ok, "{what}: {:?}", done.error);
-        app.wb.publish();
+        app.bring_by_hand(what);
     }
     let slices = app.settle();
     let names: Vec<&str> = slices.meshes.iter().map(|m| m.part.as_str()).collect();
@@ -512,34 +506,20 @@ fn a_broken_file_gives_a_message_and_leaves_the_project_as_it_was() {
     assert!(app.pick_golden(Format::Step).model.is_some());
 }
 
-/// What the import form sends for a drawing: the file, a sketch of its
-/// outlines on `on`, and an extrusion `depth` deep.
-fn drawn(
-    picked: &Picked,
-    on: Value,
-    width: f64,
-    (operation, depth): (&str, f64),
-) -> Vec<(&'static str, Value)> {
-    let mut extrude = json!({ "part": "mount", "id": "drawn", "intent": "What the drawing makes",
-        "profile": "badge", "distance_mm": depth, "operation": operation });
-    if operation == "cut" {
-        extrude["direction"] = json!("reverse");
-    }
-    vec![
-        keep(picked),
-        (
-            "add_drawing",
-            json!({ "part": "mount", "id": "badge", "intent": "The badge of the club",
-                "file": picked.file, "on": on, "width_mm": width }),
-        ),
-        ("add_extrude", extrude),
-    ]
-}
-
 impl App {
-    fn measured(&mut self, what: &str, refs: &[&str]) -> Value {
+    /// Brings a picked file in as the form's calls `what` do, which
+    /// `ui/src/lib/menu/drawing.test.ts` holds.
+    fn bring_by_hand(&mut self, what: &str) {
+        let based_on = self.revision();
+        let done = self.wb.edit_all(&by_hand(what), "Import", based_on, AT);
+        let done = done.unwrap();
+        assert!(done.ok, "{what}: {:?}", done.error);
+        self.wb.publish();
+    }
+
+    fn measured(&mut self, part: &str, what: &str, refs: &[&str]) -> Value {
         let refs: Vec<Value> = refs.iter().map(|face| json!({ "face": face })).collect();
-        let input = json!({ "part": "mount", "what": what, "refs": refs });
+        let input = json!({ "part": part, "what": what, "refs": refs });
         let read = self.wb.read("measure", &input, AT).unwrap();
         assert!(read.ok, "{what} {refs:?}: {:?}", read.error);
         serde_json::to_value(read.measure).unwrap()
@@ -579,13 +559,7 @@ fn a_logo_is_engraved_as_deep_and_as_wide_as_the_user_typed() {
     ];
     let done = app.edit(&plate);
     assert!(done.ok, "{:?}", done.error);
-    let done = app.edit(&drawn(
-        &picked,
-        json!({ "face": "lid.end" }),
-        40.0,
-        ("cut", 0.6),
-    ));
-    assert!(done.ok, "{:?}", done.error);
+    app.bring_by_hand("badge");
     assert!(app.kept(&picked.file));
     let slices = app.settle();
     let mesh = &slices.meshes[0];
@@ -593,9 +567,9 @@ fn a_logo_is_engraved_as_deep_and_as_wide_as_the_user_typed() {
 
     // The ring is the widest, and its wall as high as the badge is deep.
     let ring = |app: &mut App| {
-        let wall = ["drawn.side[outline.c1]"];
-        let radius = app.measured("radius", &wall)["radius_mm"].as_f64();
-        let area = app.measured("area", &wall)["area_mm2"].as_f64();
+        let wall = ["drawing_1.side[outline.c1]"];
+        let radius = app.measured("mount", "radius", &wall)["radius_mm"].as_f64();
+        let area = app.measured("mount", "area", &wall)["area_mm2"].as_f64();
         let radius = radius.unwrap();
         (radius, area.unwrap() / (std::f64::consts::TAU * radius))
     };
@@ -606,7 +580,7 @@ fn a_logo_is_engraved_as_deep_and_as_wide_as_the_user_typed() {
     );
 
     // The assistant's tool makes it wider, and no deeper.
-    let wider = json!({ "part": "mount", "id": "badge", "upsert": [
+    let wider = json!({ "part": "mount", "id": "drawing_1_sketch", "upsert": [
         { "id": "outline", "drawing": { "centre_mm": [0, 0], "width_mm": 48, "angle_deg": 30 } }] });
     let done = app.edit(&[("edit_sketch", wider)]);
     assert!(done.ok, "{:?}", done.error);
@@ -639,30 +613,22 @@ fn a_carbon_plate_from_a_dxf_file_has_its_real_size() {
     let found = picked.drawing.clone().unwrap();
     assert_eq!((found.size, found.unit_mm), ([92.0, 48.0], Some(1.0)));
 
-    let mut calls = vec![new_part()];
-    calls.extend(drawn(
-        &picked,
-        json!({ "plane": "XY" }),
-        found.size[0],
-        ("new", 2.0),
-    ));
-    let done = app.edit(&calls);
-    assert!(done.ok, "{:?}", done.error);
+    app.bring_by_hand("plate");
     let slices = app.settle();
     assert_eq!(slices.meshes[0].state, MeshState::Ready);
-    let size = app.measured("bbox", &[]);
+    let size = app.measured("plate", "bbox", &[]);
     let size = &size["bbox_mm"]["size"];
     for (i, mm) in [92.0, 48.0, 2.0].into_iter().enumerate() {
         assert!((size[i].as_f64().unwrap() - mm).abs() < 1e-6, "{size}");
     }
     // Four holes for M3, one of 16 mm and the round ends of two slots.
-    let input = json!({ "part": "mount", "surface": "cylinder" });
+    let input = json!({ "part": "plate", "surface": "cylinder" });
     let faces = app.wb.read("find_faces", &input, AT).unwrap();
     let faces = faces.measure["faces"].as_array().unwrap().clone();
     let mut radii: Vec<f64> = Vec::new();
     for face in &faces {
         let name = face["name"].as_str().unwrap();
-        let radius = app.measured("radius", &[name]);
+        let radius = app.measured("plate", "radius", &[name]);
         radii.push(radius["radius_mm"].as_f64().unwrap());
     }
     let of = |radius: f64| radii.iter().filter(|r| (*r - radius).abs() < 1e-4).count();

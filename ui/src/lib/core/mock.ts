@@ -203,6 +203,7 @@ import {
   importBoxes,
   MOCK_FILES,
   mockBlueprints,
+  mockDrawing,
   mockImage,
   mockImports,
   mockKeep,
@@ -472,6 +473,7 @@ const EDITS = [
   'add_body_over',
   'trace_line',
   'add_traced_body',
+  'add_drawing',
   'mirror_part',
   'split_part',
   'set_name',
@@ -739,6 +741,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return traced(tool, args, model, mockTrace);
     case 'add_traced_body':
       return traced(tool, args, model, mockTracedBody);
+    case 'add_drawing':
+      return addDrawing(args, model);
     case 'mirror_part':
       return mirrorPart(args, model);
     case 'split_part':
@@ -1001,6 +1005,18 @@ function addBodyOver(args: Record<string, unknown>, model: Model): Proposed {
   const over = [...(brought.over ?? []), { part: part.id, sketches, file: made.file }];
   const done = withFeatures(tool, part, [...part.features, ...added], { ...model, brought: { ...brought, over } });
   return done.model ? { ...done, result: { ...done.result, measure: { ...done.result.measure, ...made.measure } } } : done;
+}
+
+/** `add_drawing`: the sketch of the outlines, which remembers its file (F-701). */
+function addDrawing(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'add_drawing';
+  const { part, id, intent, ...rest } = args as Record<string, InputValue>;
+  const brought = model.brought ?? NOTHING_BROUGHT;
+  const made = mockDrawing(rest, brought, model.parameters);
+  if ('why' in made) return refusal(tool, 'INVALID_INPUT', made.why, { field: made.field });
+  const over = [...(brought.over ?? []), { part: String(part), sketches: [String(id)], file: made.file }];
+  const done = addFeature('add_sketch', { part, id, intent, ...made.inputs }, { ...model, brought: { ...brought, over } });
+  return done.model ? { ...done, result: { ...done.result, measure: made.measure } } : done;
 }
 
 /** `trace_line` and `add_traced_body`: what `make` gives the part, in one step. A line it has by that name is drawn anew (F-101). */

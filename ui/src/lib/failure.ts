@@ -77,6 +77,8 @@ export const REFUSED = [
   'import_pixels',
   'import_empty',
   'import_faces',
+  'import_curves',
+  'import_binary',
   'import_size',
   'import_slow',
   // Values typed into the settings and the libraries.
