@@ -25,6 +25,7 @@
   import PartPrints from './components/PartPrints.svelte';
   import PrinterCard from './components/PrinterCard.svelte';
   import PrintPanel from './components/PrintPanel.svelte';
+  import PrintDialog from './components/PrintDialog.svelte';
   import ProblemDialog from './components/ProblemDialog.svelte';
   import ProjectPlanPage from './components/ProjectPlanPage.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
@@ -73,6 +74,7 @@
   import { registerShellActions } from './lib/shell-actions';
   import { registerSplitActions, registerSplitCard, splitByItself, splitCard } from './lib/split-actions';
   import { registerShoppingActions, registerShoppingRows } from './lib/shopping';
+  import { registerPrintDialogs } from './lib/print-dialog';
   import { registerTestPieceActions } from './lib/test-piece';
   import { registerVersionActions, registerVersionRows } from './lib/version-actions';
   import { partsPointedAt, registerPartVisibility, registerVisibilityActions } from './lib/visibility';
@@ -132,6 +134,9 @@
 
   // And the test pieces of holes and joints (F-513).
   $effect.pre(() => registerTestPieceActions(actions, coreState, view));
+
+  // And the print dialog of each part and build plate (F-807).
+  $effect.pre(() => registerPrintDialogs(actions, coreState, view));
 
   // And what each build plate can do, with the rows of its list (F-511).
   $effect.pre(() => registerPlateRows(actions, coreState, view));
@@ -600,6 +605,8 @@
     <JointPicker at={menu.cutJoint} />
   {:else if view.dialog === 'testPiece' && view.tryFirst}
     <TestPiece {...view.tryFirst} />
+  {:else if view.dialog === 'print' && view.printing}
+    <PrintDialog of={view.printing} />
   {:else if view.dialog === 'newProject'}
     <NewProject />
   {:else if view.dialog === 'confirm' && menu.question}

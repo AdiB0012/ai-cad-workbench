@@ -100,6 +100,7 @@ pub mod set_target;
 pub mod split_joint;
 pub mod split_part;
 pub mod start_layout;
+pub mod start_print;
 pub mod start_variant;
 pub mod submit_plan;
 pub mod suggest_joints;
@@ -280,6 +281,7 @@ catalogue! {
     Export => export::Export,
     ExportSlicer3mf => export_slicer_3mf::ExportSlicer3mf,
     OpenInSlicer => open_in_slicer::OpenInSlicer,
+    StartPrint => start_print::StartPrint,
     ExportPlate => export_plate::ExportPlate,
     ExportTestPiece => export_test_piece::ExportTestPiece,
     ExportShoppingList => export_shopping_list::ExportShoppingList,

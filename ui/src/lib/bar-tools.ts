@@ -11,7 +11,7 @@ import type { ModeId } from './modes';
 export const BAR_TOOLS = {
   design: DESIGN_BUTTONS,
   assemble: ['place', 'joint', 'interface', 'skeleton', 'interference', 'explode'],
-  print: ['optimize', 'orient', 'split', 'plate', 'export', 'open', 'mark', 'report'],
+  print: ['optimize', 'orient', 'split', 'plate', 'export', 'open', 'print', 'mark', 'report'],
   analyze: ['mass', 'centre', 'strength', 'overhang', 'compare'],
 } as const satisfies Record<ModeId, readonly string[]>;
 

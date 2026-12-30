@@ -18,6 +18,7 @@ use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Mode, Outcome, RunLimits};
 use acw_core::motion::Asked;
 use acw_gateway::Provider;
 use acw_tools::on_model::ModelSize;
+use acw_tools::print_sender::PrintOf;
 use acw_tools::swap::others::Others;
 use acw_tools::timeline::Page;
 use acw_tools::tools::add_ready_part::Language;
@@ -994,7 +995,13 @@ impl Bench {
             return false;
         };
         let needed = || running.needed();
-        let outcome = if self.is_left_alone(workshop.quiet, &needed) {
+        // The user waits for a job of the print dialog.
+        let quiet = if running.question().print {
+            Duration::ZERO
+        } else {
+            workshop.quiet
+        };
+        let outcome = if self.is_left_alone(quiet, &needed) {
             slicing::slice(running.question(), &by, workshop, &needed)
         } else {
             None
@@ -2804,6 +2811,42 @@ pub async fn test_piece<R: Runtime>(
         })
     })
     .await?
+}
+
+/// Opens the print dialog for a part or a build plate, which is sliced for
+/// it from then on, or closes it when `of` is `None` (F-807). It looks for
+/// the slicers and Bambu Connect again first: one may have come since.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn print_dialog<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    of: Option<PrintOf>,
+) -> Result<Applied, Failure> {
+    let bench = bench.inner().clone();
+    blocking(move || {
+        if of.is_some() {
+            bench.look_for_slicers(&app)?;
+        }
+        Ok(bench.change_with(&app, |wb, _| wb.print(of))?.1)
+    })
+    .await?
+}
+
+/// The picture of the plate as the job `job` of the print dialog prints it,
+/// a PNG in base64. `None` when it cannot be drawn, or when the dialog shows
+/// another job by now.
+#[tauri::command(rename_all = "snake_case")]
+pub fn print_picture(bench: State<'_, Bench>, job: String) -> Option<String> {
+    let png = bench.read(|wb| wb.print_picture(&job))?;
+    Some(BASE64.encode(png))
+}
+
+/// Opens Bambu Lab's page of Bambu Connect in the user's browser, where they
+/// can get it (F-807).
+#[tauri::command]
+pub async fn connect_page(bench: State<'_, Bench>) -> Result<(), Failure> {
+    let bench = bench.inner().clone();
+    blocking(move || bench.read(Workbench::programs).show_connect_page()).await?
 }
 
 /// The pictures of the build that waits for the user's Accept or Reject, as

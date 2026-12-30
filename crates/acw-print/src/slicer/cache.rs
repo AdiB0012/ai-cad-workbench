@@ -16,7 +16,8 @@
 //! with its length in 64 bits.
 //!
 //! The import reads the printers ([`read`]). Slicing on the command line
-//! needs all three lists with every value ([`read_all`], F-510).
+//! needs all three lists with every value, and what Bambu Lab calls the
+//! printer's model and the filament ([`read_all`], F-510, F-807).
 //!
 //! The file is outside data: every length is checked against the bytes
 //! that are left before anything is read.
@@ -59,6 +60,8 @@ pub(crate) struct Presets {
     pub vendor: String,
     /// The version of its profile the file was made from.
     pub version: String,
+    /// The vendor's printer models, each with its [`MODEL_ID`] alone.
+    pub models: Vec<Held>,
     pub processes: Vec<Held>,
     pub filaments: Vec<Held>,
     pub printers: Vec<Held>,
@@ -97,13 +100,14 @@ pub(crate) fn read_all(bytes: &[u8]) -> Result<Presets, String> {
     let choices = r.texts()?;
 
     let mut vendor = vendor_id;
+    let mut models = Vec::new();
     for _ in 0..r.count(8)? {
         // Its id again, then its name.
         r.text()?;
         vendor = r.text()?;
         r.skip_texts(4)?;
         for _ in 0..r.count(8)? {
-            r.skip_model()?;
+            models.push(r.model()?);
         }
         // Its default filaments and resins.
         r.texts()?;
@@ -121,6 +125,7 @@ pub(crate) fn read_all(bytes: &[u8]) -> Result<Presets, String> {
     Ok(Presets {
         vendor,
         version,
+        models,
         processes: presets()?,
         filaments: presets()?,
         printers: presets()?,
@@ -190,7 +195,19 @@ enum Items {
 /// The text the slicers write for "not set here".
 const NIL: &str = "nil";
 
+/// The settings that say what Bambu Lab's cloud and printers call a printer
+/// model and a filament.
+pub(crate) const MODEL_ID: &str = "model_id";
+pub(crate) const FILAMENT_ID: &str = "filament_id";
+
 impl Stored {
+    fn text(text: String) -> Self {
+        Self {
+            items: Items::Texts(vec![text]),
+            list: false,
+        }
+    }
+
     /// The value as the import reads it, or None for a type no printer
     /// setting it reads has.
     fn raw(self) -> Option<Raw> {
@@ -357,11 +374,14 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// Reads past one of the vendor's printer models: the presets name
-    /// theirs themselves.
-    fn skip_model(&mut self) -> Result<(), String> {
-        // Its id, name and model id, then the technology and the family.
-        self.skip_texts(3)?;
+    /// One of the vendor's printer models, of which only its name and its
+    /// id are kept: the presets name theirs themselves.
+    fn model(&mut self) -> Result<Held, String> {
+        // Its number in the vendor's list.
+        self.skip_texts(1)?;
+        let name = self.text()?;
+        let id = self.text()?;
+        // The technology and the family.
         self.u8()?;
         self.skip_texts(1)?;
         // Its variants, default materials and the plates it does not take.
@@ -370,7 +390,14 @@ impl<'a> Reader<'a> {
             self.skip_texts(count)?;
         }
         // Pictures, models and addresses.
-        self.skip_texts(9)
+        self.skip_texts(9)?;
+        Ok(Held {
+            name,
+            renamed_from: Vec::new(),
+            parents: Vec::new(),
+            selectable: true,
+            settings: vec![(MODEL_ID.into(), Stored::text(id))],
+        })
     }
 
     fn preset(&mut self, keys: &[(Arc<str>, u16)], choices: &[String]) -> Result<Held, String> {
@@ -388,8 +415,12 @@ impl<'a> Reader<'a> {
         // Its description.
         self.skip_texts(1)?;
         let instantiation = self.text()?;
-        // Its setting and filament ids.
-        self.skip_texts(2)?;
+        // Its setting id, then the filament's.
+        self.skip_texts(1)?;
+        let filament_id = self.text()?;
+        if !filament_id.is_empty() {
+            settings.push((FILAMENT_ID.into(), Stored::text(filament_id)));
+        }
         let renamed_from = self.texts()?;
         Ok(Held {
             name,
@@ -506,6 +537,8 @@ pub(super) mod test_file {
         pub renamed_from: Vec<&'static str>,
         pub selectable: bool,
         pub values: Vec<(&'static str, Value)>,
+        /// What a filament is called.
+        pub filament_id: &'static str,
     }
 
     fn count(out: &mut Vec<u8>, n: usize) {
@@ -637,14 +670,15 @@ pub(super) mod test_file {
             text(out, "description");
             text(out, if p.selectable { "true" } else { "false" });
             text(out, "GM001");
-            text(out, "");
+            text(out, p.filament_id);
             texts(out, &p.renamed_from);
         };
         // A process and a filament preset, which are read past.
-        for name in ["0.20mm", "PLA"] {
+        for (name, filament_id) in [("0.20mm", ""), ("PLA", "GF01")] {
             out.extend(1_u32.to_le_bytes());
             let other = Printer {
                 name,
+                filament_id,
                 ..Printer::default()
             };
             preset(&mut out, &other);
@@ -723,6 +757,7 @@ mod tests {
                 ("printer_extruder_id", Value::Whole(vec![1, 2])),
                 ("notes", Value::Texts(vec!["a", "b"])),
             ],
+            filament_id: "",
         };
         vec![common, model]
     }
@@ -756,6 +791,23 @@ mod tests {
             Some(vec!["hardened_steel".into(), String::new()])
         );
         assert_eq!(settings.variant_extruders, Some(vec![1.0, 2.0]));
+    }
+
+    /// What Bambu Connect goes by (F-807).
+    #[test]
+    fn reads_what_a_model_and_a_filament_are_called() {
+        let all = read_all(&file(&body("Acme Inc", "1", &printers()))).unwrap();
+        let [model] = &all.models[..] else {
+            panic!("one model");
+        };
+        assert_eq!(model.name, "Model");
+        let id = |held: &Held, key: &str| {
+            let found = held.settings.iter().find(|(name, _)| &**name == key)?;
+            Some(found.1.json())
+        };
+        assert_eq!(id(model, MODEL_ID), Some("M1".into()));
+        assert_eq!(id(&all.filaments[0], FILAMENT_ID), Some("GF01".into()));
+        assert_eq!(id(&all.processes[0], FILAMENT_ID), None);
     }
 
     #[test]

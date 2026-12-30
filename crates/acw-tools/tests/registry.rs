@@ -297,14 +297,14 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     // measure_cut, record_print, report_failure, report_fit, accept_warning,
     // set_project_plan, set_decisions, set_clearance, set_prices,
     // set_export_resolution, export_shopping_list, start_layout, trace_line, the
-    // four that bring files in, the four of the build plates, the two of a test piece
-    // and the four of versions and variants, which no model sees (never_ai,
-    // F-109, F-903, F-907, F-904, F-900, F-901, F-212, F-112, F-409, F-702, F-706,
-    // F-413, F-700, F-511, F-513, F-114).
+    // four that bring files in, the four of the build plates, the two of a test piece,
+    // the four of versions and variants and start_print, which no model sees
+    // (never_ai, F-109, F-903, F-907, F-904, F-900, F-901, F-212, F-112, F-409, F-702,
+    // F-706, F-413, F-700, F-511, F-513, F-114, F-810).
     let all = registry.entries().count();
-    assert_eq!(all, 99);
+    assert_eq!(all, 100);
     let act = ids(&Context::agent(Phase::Act));
-    assert_eq!(act.len(), all - 30);
+    assert_eq!(act.len(), all - 31);
     assert!(act.contains(&"set_scale@1".to_string()));
     assert!(act.contains(&"correct_checks@1".to_string()));
     assert!(!act.contains(&"ask_questions@1".to_string()));
@@ -338,6 +338,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         "start_variant",
         "open_variant",
         "change_variant",
+        "start_print",
     ] {
         assert!(!act.contains(&format!("{tool}@1")), "{tool}");
     }
@@ -359,7 +360,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         .filter(|id| !id.contains("export") && !id.contains("slicer"))
         .collect();
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all - 27);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 28);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements

@@ -54,6 +54,7 @@ use crate::optimize::Optimization;
 use crate::policy::{Actor, Confirm, Context};
 use crate::print_failure::FailureSearch;
 use crate::print_fixes::{self, FindingSearch};
+use crate::print_sender::{NoSender, PrintSender};
 use crate::project_plan::{self, PlanAnswer};
 use crate::recovery::{Bench, FixCall, Search, Surroundings};
 use crate::registry::{Confirmation, Executor, Registry};
@@ -63,7 +64,7 @@ use crate::split;
 use crate::story::{NoStory, Story};
 use crate::ties::{Reach, Thing};
 use crate::tools::submit_plan::SubmitPlanInput;
-use crate::tools::{Call, open_in_slicer};
+use crate::tools::{Call, open_in_slicer, start_print};
 use crate::versions::{self, NoVersions, Versions};
 
 /// One call as a caller makes it.
@@ -148,6 +149,8 @@ pub struct CommandPath {
     gate: Gate,
     /// Opens a part's file for `open_in_slicer` (F-509).
     slicer: Box<dyn SlicerOpener + Send>,
+    /// Hands a sliced job on for `start_print` (F-807).
+    sender: Box<dyn PrintSender + Send>,
     /// Who set a value, and when, for `explain_value` (F-208).
     story: Box<dyn Story + Send>,
     /// The kept versions of the project (F-114).
@@ -189,6 +192,7 @@ impl Bench for Trials<'_> {
             core: self.executor,
             // A trial starts no program.
             slicer: &NoSlicer,
+            sender: &NoSender,
             story: &NoStory,
             versions: &NoVersions,
             gate: RefCell::new(&mut *self.gate),
@@ -305,6 +309,7 @@ impl CommandPath {
             executor,
             gate: Gate::new(geometry),
             slicer: Box::new(NoSlicer),
+            sender: Box::new(NoSender),
             story: Box::new(NoStory),
             versions: Box::new(NoVersions),
             transactions,
@@ -318,6 +323,14 @@ impl CommandPath {
     #[must_use]
     pub fn with_slicer(mut self, slicer: Box<dyn SlicerOpener + Send>) -> Self {
         self.slicer = slicer;
+        self
+    }
+
+    /// `start_print` hands the user's jobs to `sender` from now on (F-807).
+    /// Without one, no print starts.
+    #[must_use]
+    pub fn with_sender(mut self, sender: Box<dyn PrintSender + Send>) -> Self {
+        self.sender = sender;
         self
     }
 
@@ -1025,6 +1038,7 @@ impl CommandPath {
             registry: &self.registry,
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
+            sender: self.sender.as_ref(),
             story: self.story.as_ref(),
             versions: self.versions.as_ref(),
             gate: RefCell::new(&mut self.gate),
@@ -1328,6 +1342,7 @@ impl CommandPath {
             registry: &self.registry,
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
+            sender: self.sender.as_ref(),
             story: self.story.as_ref(),
             versions: self.versions.as_ref(),
             gate: RefCell::new(&mut self.gate),
@@ -1384,6 +1399,7 @@ impl CommandPath {
             registry: &self.registry,
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
+            sender: self.sender.as_ref(),
             story: self.story.as_ref(),
             versions: self.versions.as_ref(),
             gate: RefCell::new(&mut self.gate),
@@ -1566,6 +1582,7 @@ impl CommandPath {
             registry: &self.registry,
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
+            sender: self.sender.as_ref(),
             story: self.story.as_ref(),
             versions: self.versions.as_ref(),
             gate: RefCell::new(&mut self.gate),
@@ -2297,6 +2314,7 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
         registry,
         core: &CoreExecutor,
         slicer: &NoSlicer,
+        sender: &NoSender,
         story: &NoStory,
         versions: &NoVersions,
         gate: RefCell::new(&mut gate),
@@ -2313,7 +2331,7 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
 /// on the gate's worker (Appendix A: executor `worker`), for the user's
 /// window and for a turn alike; every other tool goes to the core's executor. `record_print` and `record_plate` ask the gate
 /// first whether each part rebuilds with a body, and `open_in_slicer` hands the exported
-/// file to the user's slicer. A check that lists `fixes` tries them as the
+/// file to the user's slicer. `start_print` hands on a job that the app sliced. A check that lists `fixes` tries them as the
 /// window does, with the registry's tools, and so does `optimize_part`.
 /// `explain_value` asks the project's history who set a value, `submit_plan`
 /// compares the components it puts in place first, and `open_version`,
@@ -2322,6 +2340,7 @@ struct Routed<'a> {
     registry: &'a Registry,
     core: &'a dyn Executor,
     slicer: &'a dyn SlicerOpener,
+    sender: &'a dyn PrintSender,
     story: &'a dyn Story,
     versions: &'a dyn Versions,
     gate: RefCell<&'a mut Gate>,
@@ -2350,6 +2369,11 @@ impl Executor for Routed<'_> {
                     Some(input.part.as_str()),
                     self.slicer,
                 ))
+            }
+            // F-810: the job the user looks at, and no other.
+            Call::StartPrint(input) => {
+                let (stem, name) = self.gate.borrow_mut().print_name(model, &input.of())?;
+                start_print::start(input, &stem, &name, self.sender)
             }
             // The list has the grams of each part, which come from its rebuild
             // (F-706).

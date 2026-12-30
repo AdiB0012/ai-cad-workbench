@@ -2,7 +2,7 @@
 // model data (AD-01): the model's state comes only from the core.
 import { SvelteSet } from 'svelte/reactivity';
 import type { Piece } from './calibration';
-import type { Asked, CheckName, EditResult, Failure, PanelId, PieceId, TreeSection, WentWrong } from './core';
+import type { Asked, CheckName, EditResult, Failure, PanelId, PieceId, PrintOf, TreeSection, WentWrong } from './core';
 import type { HistoryFilter } from './history';
 import type { ModeId } from './modes';
 import { Player } from './play.svelte';
@@ -72,10 +72,10 @@ export type ChecksRow = CheckName | 'orientation' | 'fits';
  * (F-803), and `confirm` the question before a tool that needs the user's OK
  * (F-120, F-209). `library` is the component library, which
  * takes almost the whole window (F-400), `ready` the gallery of ready-made
- * parts (ACW-150), `testPiece` the form of a test piece (F-513), and
- * `newProject` what a new project starts from (F-413).
+ * parts (ACW-150), `testPiece` the form of a test piece (F-513),
+ * `print` the print dialog (F-807), and `newProject` what a new project starts from (F-413).
  */
-export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' | 'tool' | 'joint' | 'cutJoint' | 'testPiece' | 'newProject' | 'confirm';
+export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' | 'tool' | 'joint' | 'cutJoint' | 'testPiece' | 'print' | 'newProject' | 'confirm';
 
 /**
  * What the forms of Assemble mode have open (F-111, F-117): an element of
@@ -191,6 +191,8 @@ export class View {
   dialog = $state<Dialog | null>(null);
   /** What the form of a test piece opens with (F-513): a part, and one of its holes or joints where the user pointed at one. */
   tryFirst = $state<{ part: string; feature: string | null } | null>(null);
+  /** What the print dialog is open for (F-807). */
+  printing = $state<PrintOf | null>(null);
   /**
    * Whether the window shows the project's plan, its start page, and not the
    * workspace (F-901). What shows something in the view, in the project panel
@@ -572,6 +574,12 @@ export class View {
   openTestPiece(part: string, feature: string | null = null): void {
     this.tryFirst = { part, feature };
     this.dialog = 'testPiece';
+  }
+
+  /** Opens the print dialog for a part or a build plate (F-807). */
+  openPrint(of: PrintOf): void {
+    this.printing = of;
+    this.dialog = 'print';
   }
 
   /** Writes `text` into the message box of the open assistant panel. Nothing is sent. */
