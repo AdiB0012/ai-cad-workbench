@@ -318,7 +318,7 @@ export function mockBuildPlates(
       const pose = laying.alone.find((o) => o.part === piece.part)?.pose;
       const id = { part: piece.part, copy: piece.copy };
       const at_mm: Two = [piece.x, piece.y];
-      if (!laid || !pose) return { ...id, at_mm, size_mm: null, turn_deg: piece.turn, pose: null, in_the_way: [] };
+      if (!laid || !pose) return { ...id, at_mm, size_mm: null, turn_deg: piece.turn, pose: null, supports: null, in_the_way: [] };
       const size_mm = across(laid.size, piece.turn);
       const rect = rectAt(at_mm, size_mm);
       const others = plate.pieces.filter((p) => p !== piece).flatMap((p) => lyingOn([p], laying).map((lying) => ({ piece: { part: p.part, copy: p.copy }, ...lying })));
@@ -330,6 +330,7 @@ export function mockBuildPlates(
         size_mm,
         turn_deg: piece.turn,
         pose: movedTo(pose, laid.plate, piece.turn, at_mm),
+        supports: laying.supports(piece.part),
         in_the_way: [
           ...(outside(rect, laid.plate, HAIR_MM) ? [{ what: 'plate' as const, piece: null }] : []),
           ...hits.map((o) => ({ what: 'piece' as const, piece: o.piece })),

@@ -29,6 +29,11 @@ them: a slicer that found bodies at different heights would take everything
 on the plate for one object. Each piece is turned about Z and centred where
 the core says, its lowest point on the plate.
 
+Where the core says which parts get supports, each piece is an object of its
+own that refers to the part's mesh, and the file says so of each in the words
+of Bambu Studio and OrcaSlicer (`Metadata/model_settings.config`). They read
+that from any 3MF, but of an object with several items for its first alone.
+
 With an `orientation`, the bodies are turned the way the part prints before
 they are written, in every format (F-506, `orient.py`). A part that cannot
 lie that way is not exported.
@@ -53,6 +58,7 @@ import re
 import uuid
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import quoteattr
 
 from build123d import Compound, Shape, Unit, export_step
 from lib3mf import Lib3MF
@@ -75,6 +81,10 @@ PRINT_NAMESPACE = "https://github.com/AdiB0012/ai-cad-workbench/slicer-3mf/1"
 # The maker a 3MF for a slicer names. Slicers apply their own settings only
 # from files their own name is on, so this one names the app that wrote it.
 APPLICATION = "AI CAD Workbench"
+# Where Bambu Studio and OrcaSlicer look for the settings of single objects,
+# and the relation their own files give it (`bbs_3mf.cpp`).
+SETTINGS_FILE = "/Metadata/model_settings.config"
+SETTINGS_RELATION = "http://schemas.bambulab.com/package/2021/settings"
 # The time stamp in a STEP file's header. ISO 10303-21 asks for one; the
 # clock's would make every export of the same part differ (NF-09).
 STEP_TIME_STAMP = "1970-01-01T00:00:00"
@@ -163,6 +173,35 @@ def _describe(model: Any, title: str, metadata: dict[str, str]) -> None:
         group.AddMetaData(PRINT_NAMESPACE, key, text, "string", False)
 
 
+def _made_of(model: Any, called: str, key: tuple[str, ...], bodies: dict[str, Any],
+             *piece: str) -> Any:
+    """An object `called` so that refers to those of `bodies`, for the part
+    `key` names, or for one `piece` of it."""
+    whole = model.AddComponentsObject()
+    whole.SetName(called)
+    whole.SetUUID(_uuid(*key, "part", *piece))
+    for name, body in bodies.items():
+        component = whole.AddComponent(body, _wrapper().GetIdentityTransform())
+        component.SetUUID(_uuid(*key, "component", name, *piece))
+    return whole
+
+
+def _tell_supports(model: Any, objects: list[tuple[Any, str, bool]]) -> None:
+    """Tells Bambu Studio and OrcaSlicer of each of `objects`, with its name,
+    whether it gets supports, where the user's print settings have them on."""
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', "<config>"]
+    for added, called, supports in objects:
+        # A slicer that finds an object here takes its name from here too.
+        lines += [f'  <object id="{added.GetModelResourceID()}">',
+                  f'    <metadata key="name" value={quoteattr(called)}/>',
+                  f'    <metadata key="enable_support" value="{int(supports)}"/>',
+                  "  </object>"]
+    lines += ["</config>", ""]
+    model.AddCustomContentType("config", "text/xml")
+    model.AddAttachment(SETTINGS_FILE, SETTINGS_RELATION).ReadFromBuffer(
+        "\n".join(lines).encode())
+
+
 def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
                 layout: dict[str, Any] | None = None,
                 resolution: Resolution = FINEST) -> tuple[bytes, dict[str, int]]:
@@ -210,6 +249,7 @@ def plate_bytes(parts: list[tuple[dict[str, Any], dict[str, TopoDS_Shape]]],
     model.SetUnit(Lib3MF.ModelUnit.MilliMeter)
     _describe(model, metadata.get("name", "Plate"), metadata)
     counts: list[int] = []
+    supported: list[tuple[Any, str, bool]] = []
     for spec, bodies in parts:
         part, called = spec["part"], spec["name"]
         key = piece_key(spec)
@@ -220,20 +260,22 @@ def plate_bytes(parts: list[tuple[dict[str, Any], dict[str, TopoDS_Shape]]],
                      for name, mesh in meshes.items()}
         except RebuildError as err:
             raise RebuildError(err.code, None, f"{part}: {err.detail}") from err
-        if len(added) == 1:
-            (whole,) = added.values()
-        else:
-            whole = model.AddComponentsObject()
-            whole.SetName(called)
-            whole.SetUUID(_uuid(*key, "part"))
-            for name, body in added.items():
-                component = whole.AddComponent(body, wrapper.GetIdentityTransform())
-                component.SetUUID(_uuid(*key, "component", name))
+        supports = spec.get("supports")
+        shared = None
+        if supports is None:
+            shared = next(iter(added.values())) if len(added) == 1 \
+                else _made_of(model, called, key, added)
         for n, piece in enumerate(spec["pieces"], start=1):
+            lying = shared
+            if supports is not None:
+                lying = _made_of(model, called, key, added, str(n))
+                supported.append((lying, called, supports))
             move = _placement(meshes, piece["center_mm"], piece["turn_deg"])
-            item = model.AddBuildItem(whole, _turned(piece["turn_deg"], move))
+            item = model.AddBuildItem(lying, _turned(piece["turn_deg"], move))
             item.SetUUID(_uuid(*key, "piece", str(n)))
         counts.append(sum(len(tris) for _, tris in meshes.values()))
+    if supported:
+        _tell_supports(model, supported)
     model.SetBuildUUID(_uuid("plate", "build"))
     return bytes(model.QueryWriter("3mf").WriteToBuffer()), counts
 
