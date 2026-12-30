@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::interface::Side;
 use crate::mirrored::Mirrored;
+use crate::pieces::{PieceOf, Side as CutSide, Split};
 
 pub use acw_rules::fit::FitClass;
 pub use acw_rules::hole::FitValue;
@@ -70,6 +71,14 @@ pub struct PartGraph {
     /// are that part's ([`crate::mirrored`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirrored: Option<Mirrored>,
+    /// Where the part is cut into the pieces it is printed in
+    /// ([`crate::pieces`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<Split>,
+    /// Which piece of another part it is. Its first features are that part's
+    /// ([`crate::pieces`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece: Option<PieceOf>,
     pub bodies: Vec<String>,
     /// Short names that point at a face name, such as `top`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -206,6 +215,7 @@ pub enum Feature {
     Text(Text),
     Gear(Gear),
     MirrorImage(MirrorImage),
+    CutPiece(CutPiece),
 }
 
 impl Feature {
@@ -235,6 +245,7 @@ impl Feature {
             Self::Text(_) => "text",
             Self::Gear(_) => "gear",
             Self::MirrorImage(_) => "mirror_image",
+            Self::CutPiece(_) => "cut_piece",
         }
     }
 
@@ -274,6 +285,7 @@ impl Feature {
             Self::Text(f) => common!(f),
             Self::Gear(f) => common!(f),
             Self::MirrorImage(f) => common!(f),
+            Self::CutPiece(f) => common!(f),
         }
     }
 }
@@ -1012,6 +1024,24 @@ feature_type!(
         pub plane: BasePlane,
     }
 );
+
+feature_type!(
+    /// What is left of the whole part, as it is so far, between cuts: one of
+    /// the pieces it is printed in ([`crate::pieces`]).
+    CutPiece {
+        pub sides: Vec<CutAway>,
+    }
+);
+
+/// One cut of a [`CutPiece`], and the side of it that stays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CutAway {
+    pub cut: String,
+    pub across: Axis,
+    pub at: Quantity,
+    pub side: CutSide,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

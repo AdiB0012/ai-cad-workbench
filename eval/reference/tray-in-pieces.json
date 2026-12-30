@@ -1,0 +1,99 @@
+{
+  "replies": [
+    {
+      "text": "The tray is 486 mm long, and the printer takes 256 mm. I split it into two pieces that follow it.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The tray printed in two numbered pieces with a joint, which follow the whole tray",
+            "steps": ["Split the tray into pieces that fit the printer"],
+            "tools": ["split_part"],
+            "assertions": [
+              {"id": "fits", "kind": "fits_target", "part": "tray"},
+              {"id": "prints", "kind": "checks_pass", "part": "tray"},
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "tray",
+                "axis": "X",
+                "min_mm": 485.95,
+                "max_mm": 486.05
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "I split it.",
+      "calls": [
+        {
+          "tool": "split_part",
+          "input": {"part": "tray", "intent": "The tray is longer than the printer"}
+        }
+      ]
+    },
+    {
+      "text": "The tray is printed in two pieces, `tray_1` and `tray_2`, 243 mm long each. Loose pins join them, and each has its number engraved. They follow every change of the tray."
+    },
+    {
+      "text": "I change the tray. Its pieces follow it.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The tray 500 mm long, with a hole for an M3 screw in its floor",
+            "steps": [
+              "Set tray_length to 500 mm",
+              "Add the hole 30 mm from the end at the low X"
+            ],
+            "tools": ["set_parameter", "add_hole"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "tray",
+                "axis": "X",
+                "min_mm": 499.95,
+                "max_mm": 500.05
+              },
+              {
+                "id": "screw",
+                "kind": "hole",
+                "part": "tray",
+                "feature": "floor_screw",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {"id": "fits", "kind": "fits_target", "part": "tray"},
+              {"id": "prints", "kind": "checks_pass", "part": "tray"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "First the length, then the hole.",
+      "calls": [
+        {"tool": "set_parameter", "input": {"name": "tray_length", "value": "500 mm"}},
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "tray",
+            "id": "floor_screw",
+            "intent": "An M3 screw through the floor",
+            "on": {"face": "block.start"},
+            "kind": "clearance",
+            "size": "M3",
+            "depth_mm": "through",
+            "at": [{"id": "a", "at_mm": [{"expr": "30 mm - tray_length / 2"}, 0]}]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The tray is 500 mm long and has the hole for an M3 screw, 30 mm from the end at the low X. Its two pieces followed: each is 250 mm long and still fits the printer, and the hole is in `tray_1`."
+    }
+  ]
+}

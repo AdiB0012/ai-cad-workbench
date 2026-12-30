@@ -236,7 +236,7 @@ impl About<'_> {
             }
         }
         // A part that follows another one has its values from there.
-        let owner = acw_core::mirrored::source(self.model, part);
+        let owner = acw_core::pieces::owner(self.model, part, id);
         match given {
             Some((path, now)) => {
                 self.worth(path, now, &mut answer);

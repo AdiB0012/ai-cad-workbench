@@ -36,7 +36,7 @@ pub struct AddBodyOverInput {
     /// Default: its longest side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub along: Option<BaseAxis>,
-    /// Where the body starts, along it. Default: with the model.
+    /// Default: with the model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,7 +175,7 @@ impl Tool for AddBodyOver {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker, Runs::Worker],
         fit_critical: false,
-        summary: "A smooth body of our own over a model the user brought in, hollow with wall_mm: sketches, a loft and a shell. The model is only measured (F-704).",
+        summary: "A smooth body over a model the user brought in, hollow with wall_mm: sketches, a loft and a shell. The model is only measured.",
         requirements: &["F-704", "F-101", "F-504"],
         errors: &[
             ErrorCode::InvalidInput,

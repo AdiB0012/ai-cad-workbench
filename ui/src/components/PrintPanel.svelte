@@ -19,6 +19,7 @@
   import ExportAnswer from './ExportAnswer.svelte';
   import Icon from './Icon.svelte';
   import PlateRecord from './PlateRecord.svelte';
+  import SplitAnswer from './SplitAnswer.svelte';
 
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
@@ -68,7 +69,10 @@
               <span class="status" title={lifecycleTitle(part.lifecycle, t)}>{rowStatus(part)}</span>
               {#each notes as note (note)}<span class="note">{note}</span>{/each}
             </ActionButton>
-            {#if part.id === plated}<ExportAnswer part={part.id} />{/if}
+            {#if part.id === plated}
+              <SplitAnswer part={part.id} />
+              <ExportAnswer part={part.id} />
+            {/if}
           </li>
         {/each}
       </ul>

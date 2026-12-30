@@ -5,6 +5,7 @@
 import type { Blocker, CheckName, CheckResult, LifecycleStatus, NextStep } from './core';
 import { checkName, resultLabel } from './checks';
 import type { MessageKey } from './i18n/index.svelte';
+import { partName } from './names.svelte';
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
@@ -21,7 +22,7 @@ const STEPS: Record<Exclude<LifecycleStatus, 'planned'>, MessageKey> = {
  * One entry after "blocked by", by where its cause is: the fixes of a part
  * that does not rebuild, the target picker, a check's row in the issues
  * panel, the part's checks for a rebuild that stopped or for the checks
- * without a result, or a print record. A running rebuild has no place to
+ * without a result, a print record, or a piece of a split part. A running rebuild has no place to
  * go: the user waits it out.
  */
 export type BlockerEntry =
@@ -31,7 +32,8 @@ export type BlockerEntry =
   | { kind: 'checks'; count: number; first: CheckName }
   | { kind: 'print'; print: number; failed: boolean }
   | { kind: 'building' }
-  | { kind: 'stopped' };
+  | { kind: 'stopped' }
+  | { kind: 'piece'; part: string };
 
 /**
  * The blockers as the bar lists them, in the core's order: each finding on
@@ -72,6 +74,9 @@ export function blockerEntries(blockers: readonly Blocker[]): BlockerEntry[] {
       case 'fit_unconfirmed':
         entries.push({ kind: 'print', print: blocker.print, failed: false });
         break;
+      case 'piece':
+        entries.push({ kind: 'piece', part: blocker.part });
+        break;
     }
   }
   return entries;
@@ -105,5 +110,7 @@ export function entryText(entry: BlockerEntry, results: readonly CheckResult[], 
       return entry.count === 1 ? t('next.blocker.check', { check: checkName(entry.first) }) : t('next.blocker.checks', { count: entry.count });
     case 'print':
       return t(entry.failed ? 'next.blocker.printFailed' : 'next.blocker.fit');
+    case 'piece':
+      return partName(entry.part);
   }
 }

@@ -46,6 +46,7 @@ use crate::memo::{Around, Memo};
 use crate::mirrored;
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
+use crate::pieces;
 use crate::reference::Format;
 use crate::shape::{self, Across, Curve};
 use crate::spline::{self, Spline};
@@ -321,6 +322,7 @@ pub fn build(
             Feature::Text(f) => r.text(f)?,
             Feature::Gear(f) => r.gear(f)?,
             Feature::MirrorImage(f) => r.mirror_image(f)?,
+            Feature::CutPiece(f) => r.cut_piece(f)?,
         };
         let hash = hash(&resolved);
         if let Value::Object(map) = &mut resolved {
@@ -459,6 +461,18 @@ pub fn part_build(
             why: None,
         });
     }
+    if let Some(link) = &graph.piece
+        && !(graph.features.iter()).any(|f| matches!(f, Feature::CutPiece(_)))
+    {
+        return Err(Error::Feature {
+            part: id.to_string(),
+            feature: String::new(),
+            field: "piece.of".into(),
+            message: pieces::missing(state, link),
+            slip: false,
+            why: None,
+        });
+    }
     // Reading the target costs a little, so only a part with a feature
     // that takes the fit table reads it.
     let fits = if graph.features.iter().any(takes_fits) {
@@ -472,8 +486,9 @@ pub fn part_build(
         &graph,
         values,
         &fits,
-        // What lies in the original lies at the mirrored place in its image.
-        &pinned(state, values, mirrored::source(state, id), &graph),
+        // What lies in the original lies at the mirrored place in its image,
+        // and what lies in the whole part in its pieces.
+        &pinned(state, values, pieces::source(state, id), &graph),
     )?);
     // Rule 6, after rules 1 to 5: a broken reference is reported before a
     // missing record.
@@ -1376,6 +1391,18 @@ impl<'g> Resolver<'g> {
                 return Err(
                     "a mirror image makes no faces; every face of the part keeps its name".into(),
                 );
+            }
+            Feature::CutPiece(f) => {
+                let cuts: Vec<&str> = f.sides.iter().map(|side| side.cut.as_str()).collect();
+                return match (&name.key, &name.tail) {
+                    (Some(Key::Id(cut)), Tail::Role(Role::Face)) if cuts.contains(&&**cut) => {
+                        Ok(())
+                    }
+                    _ => Err(format!(
+                        "a piece has a face at each of its cuts, [<cut>].face, and its cuts are {}",
+                        cuts.join(", ")
+                    )),
+                };
             }
         };
         let role = match (&name.key, &name.tail) {
@@ -3071,6 +3098,31 @@ impl<'g> Resolver<'g> {
             out[HALF_TURNED] = json!(turned);
         }
         Ok(out)
+    }
+
+    /// What is left of the part between the planes it is cut on (F-803).
+    fn cut_piece(&mut self, f: &'g graph::CutPiece) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        if f.body.is_some() {
+            return Err(self.error(
+                id,
+                "body",
+                "the whole part is cut, with every body; leave body out",
+            ));
+        }
+        let sides = f
+            .sides
+            .iter()
+            .enumerate()
+            .map(|(i, side)| {
+                let field = format!("sides[{i}].at");
+                let at = self.quantity(id, &field, &side.at, Dimension::LENGTH)?;
+                Ok(json!({
+                    "cut": side.cut, "across": side.across, "at_mm": at, "side": side.side,
+                }))
+            })
+            .collect::<Result<Vec<Value>, Error>>()?;
+        Ok(json!({ "id": id, "type": "cut_piece", "sides": sides }))
     }
 
     fn hole(&mut self, f: &'g Hole) -> Result<Value, Error> {

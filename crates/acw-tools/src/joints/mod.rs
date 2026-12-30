@@ -45,7 +45,8 @@ mod section;
 
 use hang::{Hang, Lay};
 use plan::{Ask, Draft, Joint, Key, Loose, Made, What, WhyNot, step};
-use section::{Cut, Outline, P, Strip, degrees};
+use section::{Cut, Strip, degrees};
+pub(crate) use section::{Outline, P, along};
 
 /// The screw a flange takes when the call names none: the reference car's
 /// own size.
@@ -458,6 +459,17 @@ pub fn suggest(
     model: &ProjectState,
     input: &SuggestJointsInput,
 ) -> Result<Outcome, ToolError> {
+    let mut outcome = Outcome::measured(&suggested(gate, model, input)?);
+    outcome.affected = vec![input.a.part.to_string(), input.b.part.to_string()];
+    Ok(outcome)
+}
+
+/// Every kind of joint on the cut between the two pieces.
+pub(crate) fn suggested(
+    gate: &mut Gate,
+    model: &ProjectState,
+    input: &SuggestJointsInput,
+) -> Result<Suggested, ToolError> {
     let pieces = (&input.a, &input.b);
     // With the fit and the screw a joint takes when its call names none.
     let meeting = Meeting::of(gate, model, pieces, None, None)?;
@@ -505,14 +517,12 @@ pub fn suggest(
     if let Some(best) = best(true).or_else(|| best(false)) {
         joints[best].recommended = true;
     }
-    let mut outcome = Outcome::measured(&Suggested {
+    Ok(Suggested {
         thickness_mm: step(thickness),
         length_mm: step(meeting.cut.seam(meeting.strip.as_ref())),
         in_place: meeting.cut.in_place,
         joints,
-    });
-    outcome.affected = vec![input.a.part.to_string(), input.b.part.to_string()];
-    Ok(outcome)
+    })
 }
 
 fn option(kind: Kind, joint: &Result<Joint, WhyNot>) -> JointOption {

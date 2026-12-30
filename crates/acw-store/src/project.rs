@@ -359,7 +359,7 @@ impl Project {
     /// ([`acw_core::mirrored`]).
     pub fn write_part(&self, id: &str, graph: &serde_json::Value) -> Result<(), Error> {
         let path = self.part_path(id)?;
-        let graph = acw_core::mirrored::as_written(graph);
+        let graph = acw_core::pieces::as_written(graph);
         write_atomic(&path, &to_json(&path, &*graph)?)
     }
 

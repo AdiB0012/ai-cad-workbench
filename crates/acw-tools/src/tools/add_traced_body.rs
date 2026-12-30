@@ -43,13 +43,13 @@ pub struct AddTracedBodyInput {
     pub part: Id,
     pub id: Id,
     pub intent: Intent,
-    /// Default: all in the part that no body follows.
+    /// Default: all that no body follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<List<Id, 2, 5>>,
-    /// Where the shape changes, along the body.
+    /// Where the shape changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sections: Option<List<Station, 1, 20>>,
-    /// Default: that of the traced front view, or else soft.
+    /// Default: the traced front view's, else soft.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<Roundness>,
     /// Default: with the lines.
@@ -57,7 +57,7 @@ pub struct AddTracedBodyInput {
     pub from_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_mm: Option<f64>,
-    /// Z of a flat underside, in place of a traced one.
+    /// Z of a flat underside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flat_at_mm: Option<f64>,
     /// Default: solid.
@@ -159,7 +159,7 @@ impl Tool for AddTracedBody {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "A smooth body along the lines the user traced on blueprints (get_model_summary lists them), hollow with wall_mm. Name the sections; the lines give their sizes.",
+        summary: "A smooth body along lines the user traced on blueprints (get_model_summary has them), hollow with wall_mm. The lines size its sections.",
         requirements: &["F-101", "F-700", "F-504"],
         errors: &[
             ErrorCode::InvalidInput,

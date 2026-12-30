@@ -10,10 +10,12 @@ import type { CoreState } from './core-state.svelte';
 import { openCalibrationOf } from './fits';
 import { t, type MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
+import { printsInPieces } from './pieces';
 import { piecesOf } from './plates';
 import { PHOTO_KINDS, isFailure, isLastGo, wrongLabel } from './print-failure';
 import { askedPrint, canOrient, needOf, partShown, plateShown, printedElsewhere } from './print-prep';
 import { isMade, notMadeTitle } from './references';
+import { registerSplitButton } from './split-actions';
 import type { PrintForm, View } from './view.svelte';
 
 /** The most pieces of a part one record holds (Appendix A, 2.16). */
@@ -137,8 +139,7 @@ export function registerPrintActions(actions: Actions, core: CoreState, view: Vi
     why: cannotOrient,
     run: () => view.show({ part: part()!.id, check: 'orientation' }),
   });
-  // Splitting a part is to come: its button says so.
-  actions.register({ id: 'prep.split', label: () => 'prep.split', enabled: () => false, why: () => 'prep.splitLater', run: () => {} });
+  registerSplitButton(actions, core, view);
   const cannotReport = () => noPart(askedPrint(part()) ? null : printedElsewhere(part()) ? 'prep.whyPrintAgain' : 'prep.whyNoReport');
   actions.register({
     id: 'prep.report',
@@ -321,6 +322,11 @@ function registerLastGo(actions: Actions, core: CoreState, view: View, part: Par
 /** Registers "Mark as printed…" and the row of each part, and the row of each print, and returns what takes them out again. */
 export function registerPrintRows(actions: Actions, core: CoreState, view: View): () => void {
   const notMade = (id: string) => core.parts.find((part) => part.id === id && !isMade(part));
+  /** Why no print of the part can be recorded: nobody prints it, or its pieces print one by one (F-803). */
+  const notPrinted = (id: string): MessageKey | null => {
+    const part = notMade(id);
+    return part ? notMadeTitle(part) : printsInPieces(core, id) ? 'split.whyPieces' : null;
+  };
   const removes = core.parts.flatMap(({ id, prints }) => [
     actions.register({
       id: `print.record.${id}`,
@@ -328,11 +334,8 @@ export function registerPrintRows(actions: Actions, core: CoreState, view: View)
       title: () => 'prints.markOf',
       params: () => ({ part: partName(id) }),
       // Nothing of a file to design around or of a bought component is printed (F-704, F-404).
-      enabled: () => !notMade(id),
-      why: () => {
-        const part = notMade(id);
-        return part ? notMadeTitle(part) : null;
-      },
+      enabled: () => notPrinted(id) === null,
+      why: () => notPrinted(id),
       run: () => void startRecording(core, view, id),
     }),
     // A click shows the part on its plate, and the fit report of a printed

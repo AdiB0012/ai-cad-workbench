@@ -18,7 +18,8 @@
 //!   stand (F-111). `position` is where the middle of the part's box stands
 //!   in the project, at one of its places (F-111, F-117). `fits_target`
 //!   puts the part's box in the usable volume of the printer its target
-//!   pins (F-802).
+//!   pins (F-802). Of a part that is printed in pieces it, and
+//!   `checks_pass`, look at every piece (F-803).
 //!   `checks_pass` runs the part's print checks against its target (F-504):
 //!   it holds when every check passes, since a warning holds the part back
 //!   from Checked too (AD-17, spec 4.9). One the user accepted holds
@@ -65,8 +66,10 @@
 //!   [`Depth::Full`], when the build is done.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use acw_checks::{Check as PrintCheck, CheckResult, Status as PrintStatus};
+use acw_core::pieces;
 use acw_core::{ChangeSet, ProjectState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -402,24 +405,64 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
     if a.kind == AssertionKind::ChecksPass {
         return checks_pass(id, part, state, gate, depth);
     }
-    let result = match gate.rebuilt(state, part) {
-        Ok(Some(result)) => result,
-        Ok(None) => return Check::failed(id, None, format!("there is no part {part:?}")),
-        Err(err) => {
-            return Check::failed(
-                id,
-                None,
-                format!("part {part:?} does not rebuild: {}", err.message),
-            );
-        }
+    if a.kind == AssertionKind::FitsTarget {
+        return fits_target(id, part, state, gate);
+    }
+    let result = match rebuilt(id, part, state, gate) {
+        Ok(result) => result,
+        Err(failed) => return failed,
     };
     match a.kind {
         AssertionKind::Size => size(a, part, &result),
-        AssertionKind::FitsTarget => fits_target(id, part, state, &result),
         AssertionKind::Hole => hole(a, part, state, &result, gate, depth),
         AssertionKind::Position => position(a, part, state, gate, depth),
         _ => apart(a, part, state, gate, depth),
     }
+}
+
+/// What the kernel made of `part`, or the check that says why there is
+/// nothing to measure.
+fn rebuilt(
+    id: &str,
+    part: &str,
+    state: &ProjectState,
+    gate: &mut Gate,
+) -> Result<Arc<Value>, Check> {
+    match gate.rebuilt(state, part) {
+        Ok(Some(result)) => Ok(result),
+        Ok(None) => Err(Check::failed(
+            id,
+            None,
+            format!("there is no part {part:?}"),
+        )),
+        Err(err) => Err(Check::failed(
+            id,
+            None,
+            format!("part {part:?} does not rebuild: {}", err.message),
+        )),
+    }
+}
+
+/// What a check about the plate says of a part that is printed in pieces
+/// (F-803): its pieces are what lies there, and the first that is not all
+/// right speaks for all of them.
+fn of_the_pieces(
+    id: &str,
+    part: &str,
+    state: &ProjectState,
+    mut check: impl FnMut(&str) -> Check,
+) -> Check {
+    let mut said = Vec::new();
+    for piece in pieces::of(state, part) {
+        let mut found = check(piece);
+        found.detail = found.detail.map(|detail| format!("{piece}: {detail}"));
+        if found.status != Status::Passed {
+            return found;
+        }
+        said.extend(found.detail);
+    }
+    let said = (!said.is_empty()).then(|| said.join("; "));
+    Check::new(id, Status::Passed, None, said)
 }
 
 /// Whether every print check of the part passes against its target
@@ -428,6 +471,11 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
 /// (F-800), so a part without a usable one is not checked, and neither is
 /// a part whose checks could not all run.
 fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, depth: Depth) -> Check {
+    if pieces::is_split(state, part) {
+        return of_the_pieces(id, part, state, |piece| {
+            checks_pass(id, piece, state, gate, depth)
+        });
+    }
     let unchecked = |detail: String| Check::new(id, Status::Unchecked, None, Some(detail));
     match made_for(state, part) {
         Some((_, Ok(_))) => {}
@@ -663,7 +711,14 @@ const MAX_PLACES: usize = 6;
 /// kept rebuild, so it needs no kernel and holds after each step as after
 /// the build. A part without a usable target is not checked: a target is
 /// the user's choice (F-800), not something the model fixes by building.
-fn fits_target(id: &str, part: &str, state: &ProjectState, result: &Value) -> Check {
+fn fits_target(id: &str, part: &str, state: &ProjectState, gate: &mut Gate) -> Check {
+    if pieces::is_split(state, part) {
+        return of_the_pieces(id, part, state, |piece| fits_target(id, piece, state, gate));
+    }
+    let result = match rebuilt(id, part, state, gate) {
+        Ok(result) => result,
+        Err(failed) => return failed,
+    };
     let unchecked = |detail: String| Check::new(id, Status::Unchecked, None, Some(detail));
     let target = match made_for(state, part) {
         Some((_, Ok(target))) => target,
@@ -688,7 +743,7 @@ fn fits_target(id: &str, part: &str, state: &ProjectState, result: &Value) -> Ch
             ));
         }
     };
-    let size = match acw_checks::orientation::print_size(result) {
+    let size = match acw_checks::orientation::print_size(&result) {
         Ok(size) => size,
         // How the part lies is the user's choice too, and the check of the
         // part says so as well (F-506).

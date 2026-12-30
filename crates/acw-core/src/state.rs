@@ -34,6 +34,7 @@ use crate::mirrored;
 use crate::motion::MovingJoint;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
+use crate::pieces;
 use crate::plates::Plates;
 use crate::prices::Prices;
 use crate::prints::PrintRecord;
@@ -573,14 +574,16 @@ impl ProjectState {
 
     /// The name of the target a part is made for: its own, or else the
     /// project's default. A mirrored part that names none is made for its
-    /// original's, so that both have one fit ([`crate::mirrored`]). `None` for
+    /// original's, so that both have one fit ([`crate::mirrored`]), and a piece
+    /// for the whole part's ([`crate::pieces`]). `None` for
     /// a part the project does not have, and while neither names one. The name
     /// may be missing from `targets.lock`, as after a hand edit of the files.
     pub fn target_of(&self, part: &str) -> Option<&str> {
         self.parts.get(part)?;
-        let original = || self.own_target(mirrored::original(self, part)?);
-        self.own_target(part)
-            .or_else(original)
+        std::iter::successors(Some(part), |part| pieces::follows(self, part))
+            // A file may say that two parts follow each other.
+            .take(3)
+            .find_map(|part| self.own_target(part))
             .or(self.default_target())
     }
 
@@ -793,12 +796,19 @@ impl ProjectState {
         }
         for part in parts.keys() {
             self.builds.forget(part);
-            // An image is made for its original's target.
-            let images: Vec<String> = mirrored::following(self, part)
+            // An image is made for its original's target, and a piece for the
+            // whole part's.
+            let images = mirrored::following(self, part);
+            let mut following: Vec<String> = images.map(str::to_string).collect();
+            let wholes = [part.as_str()].into_iter();
+            let wholes = wholes.chain(following.iter().map(String::as_str));
+            let cut: Vec<String> = wholes
+                .flat_map(|whole| pieces::of(self, whole))
                 .map(str::to_string)
                 .collect();
-            for image in images {
-                self.builds.forget(&image);
+            following.extend(cut);
+            for one in following {
+                self.builds.forget(&one);
             }
         }
         for (intent, record) in intents {
@@ -815,9 +825,11 @@ impl ProjectState {
     /// parse.
     ///
     /// A part that is the mirror image of another one is made anew from it,
-    /// so the inverse holds that part too ([`crate::mirrored`]).
+    /// so the inverse holds that part too ([`crate::mirrored`]). So are the
+    /// pieces of a part that is printed in pieces ([`crate::pieces`]).
     pub fn apply(&mut self, change: &ChangeSet) -> Result<ChangeSet, Error> {
-        let change = &*mirrored::followed(self, change)?;
+        // An image may be printed in pieces, so its pieces come after it.
+        let change = &*pieces::followed(self, mirrored::followed(self, change)?)?;
         // Check everything first, so a refusal leaves the state untouched.
         let mut params = self.params.clone();
         let mut inverse = ChangeSet::default();

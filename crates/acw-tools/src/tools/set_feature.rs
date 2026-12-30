@@ -15,9 +15,8 @@ use crate::types::*;
 pub struct SetFeatureInput {
     pub part: Id,
     pub id: Id,
-    /// Input fields of the feature's add tool, with their new values. Every
-    /// rule of that tool holds here too. A field set to null is left out of
-    /// the feature.
+    /// Fields of the feature's add tool, by that tool's rules. null leaves a
+    /// field out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("minProperties" = 1))]
     pub set: Option<serde_json::Map<String, serde_json::Value>>,

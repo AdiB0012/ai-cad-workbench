@@ -7,7 +7,7 @@
 //! the plan (AD-14).
 
 use acw_core::display;
-use acw_core::lifecycle::{Blocker, Lifecycle, Status};
+use acw_core::lifecycle::Status;
 use acw_core::project_plan::{self as rules, PartAt, ProjectPlan, Standing};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -72,7 +72,7 @@ pub fn view(plan: &ProjectPlan, parts: &[PartView]) -> ProjectPlanView {
     let standing = rules::standing(plan, |id| {
         part(id).map(|part| PartAt {
             status: part.lifecycle.status,
-            busy: is_busy(&part.lifecycle),
+            busy: part.lifecycle.is_busy(),
             to_try_on: part.prints.iter().any(|p| p.asks && !p.outdated),
         })
     });
@@ -102,7 +102,9 @@ pub fn view(plan: &ProjectPlan, parts: &[PartView]) -> ProjectPlanView {
             parts
                 .iter()
                 .filter(|part| {
-                    plan.part(&part.id).is_none() && !part.is_reference() && !part.bought
+                    // A piece belongs to the part that was split (F-803).
+                    let own = part.piece.is_none() && !part.is_reference() && !part.bought;
+                    own && plan.part(&part.id).is_none()
                 })
                 .map(|part| part.id.clone())
                 .collect()
@@ -135,16 +137,6 @@ fn item(at: &Standing<'_>, part: Option<&PartView>) -> ItemView {
     }
 }
 
-/// Whether only the app holds the part up: it rebuilds, or a check has no
-/// result yet. The user has nothing to do on it until then.
-fn is_busy(lifecycle: &Lifecycle) -> bool {
-    let blockers = &lifecycle.next.blockers;
-    !blockers.is_empty()
-        && blockers
-            .iter()
-            .all(|blocker| matches!(blocker, Blocker::Building | Blocker::Unchecked { .. }))
-}
-
 /// Takes the sentences out of the plan in a model summary: the notes, and
 /// what the questions and answers say. The message that starts a turn holds
 /// none of them (F-307, NF-12): they are long, and in a project from
@@ -173,7 +165,7 @@ pub fn without_texts(plan: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use acw_core::lifecycle::{NextStep, Outcome};
+    use acw_core::lifecycle::{Blocker, Lifecycle, NextStep, Outcome};
 
     use crate::workbench::FeatureView;
 
@@ -201,6 +193,8 @@ mod tests {
             fits_off: Vec::new(),
             bought: false,
             follows: None,
+            piece: None,
+            printed_as: Vec::new(),
         }
     }
 

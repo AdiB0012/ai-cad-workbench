@@ -66,6 +66,7 @@
   import { selectionLabel } from '../lib/selection-label';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
+  import { allPieces, leftOut } from '../lib/pieces';
   import { movePiece } from '../lib/plate-actions';
   import { pickedPiece, pieceKey, samePiece } from '../lib/plates';
   import { boughtPlaced } from '../lib/preview';
@@ -234,9 +235,15 @@
   }
 
   const NONE: ReadonlySet<string> = new Set();
-  /** The parts the user hid. The one on the plate shows all the same: it is what Print prep is open for. So do those Analyze mode speaks of by name. */
+  /**
+   * The parts the user hid, and those that others show in place of: a split
+   * part or its pieces (F-803). The one on the plate shows all the same: it is
+   * what Print prep is open for. So do those Analyze mode speaks of by name.
+   */
   function hiddenParts(): ReadonlySet<string> {
-    return hides ? view.hidden : NONE;
+    if (!hides) return NONE;
+    const drawn = new Set([...inScene, ...inGhost].map(({ part }) => part));
+    return new Set([...view.hidden, ...leftOut(sceneMode, core.parts, view.inPieces, core.partInView?.id ?? null, drafted, drawn)]);
   }
 
   /** `shown` without the other pieces of a part of which one is picked: four wheels have one name, and only one is meant (F-511). */
@@ -743,6 +750,12 @@
   /** Where the view was before it first moved for the change that waits, and at which revision of the model. Any other move of the camera ends it. */
   let before: { at: Viewpoint; users: boolean; revision: number | null } | null = null;
 
+  /** The parts of `bodies` that the view may move for: a piece of a part fills the room of that one (F-803). */
+  function framedAlone(bodies: { part: string }[]): string[] {
+    const pieces = allPieces(core.parts, drafted);
+    return bodies.map(({ part }) => part).filter((part) => !pieces.has(part));
+  }
+
   /** Frames the parts `which` picks, given whether the picture holds some parts. In Print prep the plate is what shows, not the parts. */
   function frame(current: ViewportScene, which: (whole: (parts: string[]) => boolean) => string[]): void {
     const plated = sceneMode === 'print';
@@ -877,7 +890,9 @@
     ...spokenOf.filter((m) => m.error !== null).map((m): [string, string] => [m.part, m.error ?? '']),
     ...unloaded.filter(([part]) => spokenOf.some((m) => m.part === part)),
   ]);
-  const hiddenCount = $derived(view.mode === 'print' ? 0 : view.hidden.size);
+  /** The parts that others show in place of now. */
+  const standIns = $derived(leftOut(view.mode, core.parts, view.inPieces, core.partInView?.id ?? null, drafted));
+  const hiddenCount = $derived(view.mode === 'print' ? 0 : [...view.hidden].filter((part) => !standIns.has(part)).length);
   /** Parts that do not rebuild, as after opening a project: the core looks for their fixes on request (F-214). */
   const broken = $derived(new Set(core.meshes.filter((m) => m.state === 'failed').map((m) => m.part)));
   $effect.pre(() => {
@@ -1219,7 +1234,7 @@
         framing.fitted();
       } else if (appears) current.fitPlate();
       fitCompared(current);
-      frame(current, (whole) => framing.showModel(loaded.bodies.map((body) => body.part), building, whole, held, placed));
+      frame(current, (whole) => framing.showModel(framedAlone(loaded.bodies), building, whole, held, placed));
       stepAside(current);
     });
   });
@@ -1233,7 +1248,8 @@
   $effect(() => {
     const current = scene;
     const folder = core.project?.folder;
-    const bodies = pictureStands(core.meshes, core.places);
+    const pieces = new Set(core.parts.flatMap(({ id, piece }) => (piece ? [id] : [])));
+    const bodies = pictureStands(core.meshes.filter(({ part }) => !pieces.has(part)), core.places);
     // The meshes load after the core named them, some later than that moment.
     void drawn;
     if (!current || folder === undefined || bodies === null || bodies.length === 0 || replying) {
@@ -1259,7 +1275,7 @@
   // The user hid a part or shows it again. New meshes are followed above,
   // once the scene has them.
   $effect(() => {
-    void [...view.hidden];
+    void [[...view.hidden], standIns];
     const current = scene;
     if (!current) return;
     untrack(() => {
@@ -1298,7 +1314,7 @@
       followShown(current);
       fitCompared(current);
       // The view must not move below a face that is being dragged.
-      if (onModel.drag === null) frame(current, (whole) => framing.showGhost(loaded.bodies.map((body) => body.part), whole, held, coming));
+      if (onModel.drag === null) frame(current, (whole) => framing.showGhost(framedAlone(loaded.bodies), whole, held, coming));
       stepAside(current);
     });
   });

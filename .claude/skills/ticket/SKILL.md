@@ -43,7 +43,9 @@ CLAUDE.md, "Workflow" is the rule; this is the procedure.
 
 ## 6. Merge
 
-- Merge `origin/main` again if it moved, and run the whole commit set once on this version.
+- Run the whole commit set once on the finished version.
+- If `origin/main` moves after that run, merge it and run the lint and unit layers and the tests of what both changes touch. Run everything again only if both changed the same core piece, such as the geometry worker or the command path.
+- The whole set also runs on `main` at the end of each working day. What it finds is fixed before a new ticket starts.
 - Squash-merge as soon as the findings are fixed and the checks pass.
 
 ## 7. Close the ticket

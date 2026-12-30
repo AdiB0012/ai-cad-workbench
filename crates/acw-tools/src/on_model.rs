@@ -13,7 +13,7 @@
 use acw_core::names::{FaceName, Role, Tail};
 use acw_core::params::Evaluation;
 use acw_core::resized::{Resized, SizedPart, Unit};
-use acw_core::{Dimension, ProjectState, mirrored};
+use acw_core::{Dimension, ProjectState, mirrored, pieces};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -86,7 +86,9 @@ pub fn sizes_at<'n>(
         features.iter().find(|f| f["id"].as_str() == Some(id))
     };
     let mut shown: Vec<ModelSize> = Vec::new();
-    for id in &pick.features {
+    // Those a piece takes from the whole part are changed there (F-803).
+    let own = |id: &&String| pieces::own(state, part).iter().any(|f| f["id"] == **id);
+    for id in pick.features.iter().filter(own) {
         for size in pick.sizes(id, &sized) {
             let Some(graph) = written(&size.feature) else {
                 continue;

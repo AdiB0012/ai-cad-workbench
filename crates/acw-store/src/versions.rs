@@ -461,7 +461,7 @@ fn packed(state: &ProjectState) -> Result<Packed, Error> {
     let mut graphs = BTreeMap::new();
     for graph in design.parts.values_mut().flatten() {
         // As the project's own files hold it: a mirrored part as its link.
-        let text = to_json(here, &*acw_core::mirrored::as_written(graph))?;
+        let text = to_json(here, &*acw_core::pieces::as_written(graph))?;
         let name = sha256_hex(text.as_bytes());
         *graph = Value::String(name.clone());
         graphs.insert(name, text);

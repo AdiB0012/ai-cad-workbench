@@ -56,6 +56,7 @@ from OCP.BRepOffsetAPI import (
     BRepOffsetAPI_MakeThickSolid,
 )
 from OCP.BRepPrimAPI import (
+    BRepPrimAPI_MakeBox,
     BRepPrimAPI_MakeCylinder,
     BRepPrimAPI_MakePrism,
     BRepPrimAPI_MakeRevol,
@@ -166,7 +167,8 @@ from acw_geometry.wall import fault as wall_fault
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
              "boolean", "pattern", "mirror", "hole", "standard_part", "component", "import", "pin",
-             "alignment_pin", "dovetail", "snap_fit", "split_joint", "text", "gear", "mirror_image")
+             "alignment_pin", "dovetail", "snap_fit", "split_joint", "text", "gear", "mirror_image",
+             "cut_piece")
 
 
 packed_class(Names)
@@ -2710,6 +2712,92 @@ def _imaged(body: Body, trsf: gp_Trsf) -> Body:
     return Body(shape, names, letter_sides=body.letter_sides, teeth=body.teeth)
 
 
+# How far, in mm, the block that a piece is kept with reaches past the part on
+# the sides where nothing is cut.
+PAST_MM = 10.0
+
+
+def do_cut_piece(replay: Replay, f: dict[str, Any]) -> None:
+    """One piece of the part: what lies between its cuts (F-803).
+
+    Each of `sides` is a plane square to an axis of the part, `at_mm` on it,
+    and which side of it the piece keeps. The face it leaves is named
+    `f[<cut>].face`. The faces that a cut goes through keep their names, and
+    those of the rest of the part are gone.
+
+    Cuts that leave the piece in more lumps than the part has are refused:
+    nothing would hold those together on the plate. So are cuts with nothing
+    between them, as when the part became shorter. A cut may pass a piece by
+    and still say where it ends: the core sends every one that does. A
+    standard part or a component goes to the piece its middle lies in. As in
+    a mirror image, the sketches and the imported files stay behind.
+    """
+    fid = f["id"]
+    _refuse_open_blends(replay)
+    cuts: dict[str, tuple[int, str]] = {}
+    low, high = [-math.inf] * 3, [math.inf] * 3
+    for side in f["sides"]:
+        axis, keeps, at = "XYZ".find(side["across"]), side["side"], float(side["at_mm"])
+        if axis < 0 or keeps not in ("before", "after") or side["cut"] in cuts:
+            raise RebuildError("INVALID_INPUT", fid, f"unknown side {side!r}")
+        cuts[side["cut"]] = axis, keeps
+        if keeps == "after":
+            low[axis] = max(low[axis], at)
+        else:
+            high[axis] = min(high[axis], at)
+    for name, body in list(replay.bodies.items()):
+        lumps = len(subshapes(body.shape, TopAbs_SOLID))
+        block, names = block_between(fid, body.shape, low, high, cuts)
+        if block is None:
+            del replay.bodies[name]
+            continue
+        _boolean(body, fid, "intersect", [block], names)
+        kept = len(subshapes(body.shape, TopAbs_SOLID))
+        if kept == 0:
+            del replay.bodies[name]
+            continue
+        if kept > lumps:
+            raise RebuildError("INVALID_INPUT", fid,
+                               f"the cuts leave this piece in {kept} parts that nothing holds "
+                               "together; cut the part somewhere else")
+        # What the blends left was looked at, and the cut trims it.
+        body.blends.clear()
+    if not replay.bodies:
+        raise RebuildError("INVALID_INPUT", fid, "nothing of the part lies between the cuts of this piece")
+    for name, body in list(replay.standard.items()):
+        middle = _centre(volume_of(body.shape))
+        if not all(a <= c < b for a, c, b in zip(low, middle, high, strict=True)):
+            del replay.standard[name]
+            replay.components.pop(name, None)
+    replay.sketches.clear()
+    replay.imported.clear()
+
+
+def block_between(fid: str, shape: TopoDS_Shape, low: Sequence[float], high: Sequence[float],
+                  cuts: Mapping[str, tuple[int, str]]) -> tuple[TopoDS_Shape | None, Names]:
+    """A block round what of `shape` lies between `low` and `high`, whose
+    faces at the cuts have their names, or None when nothing does."""
+    names = Names()
+    box = Bnd_Box()
+    BRepBndLib.Add_s(shape, box)
+    near, far = box.CornerMin(), box.CornerMax()
+    ends = [(near.X(), far.X()), (near.Y(), far.Y()), (near.Z(), far.Z())]
+    start = [a if math.isfinite(a) else e[0] - PAST_MM for a, e in zip(low, ends, strict=True)]
+    stop = [b if math.isfinite(b) else e[1] + PAST_MM for b, e in zip(high, ends, strict=True)]
+    if any(b - a < ON_AXIS_MM or b <= e[0] or a >= e[1]
+           for a, b, e in zip(start, stop, ends, strict=True)):
+        return None, names
+    maker = BRepPrimAPI_MakeBox(gp_Pnt(*start), gp_Pnt(*stop))
+    block = maker.Shape()
+    sides = {(0, "after"): maker.BackFace, (0, "before"): maker.FrontFace,
+             (1, "after"): maker.LeftFace, (1, "before"): maker.RightFace,
+             (2, "after"): maker.BottomFace, (2, "before"): maker.TopFace}
+    for cut, side in cuts.items():
+        names.add(f"{fid}[{cut}].face", [sides[side]()])
+    names.bind(block)
+    return block, names
+
+
 # The ends of a pin joint, and of a dovetail (F-503). The core sends each
 # one's finished numbers: a female end's from the part's fit table (AD-04).
 PIN_ENDS = ("pin", "hole")
@@ -3642,6 +3730,7 @@ HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "text": do_text,
     "gear": do_gear,
     "mirror_image": do_mirror_image,
+    "cut_piece": do_cut_piece,
 }
 
 

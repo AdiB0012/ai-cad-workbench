@@ -83,6 +83,13 @@ export function whyText(why: Why): string {
       return t('refused.same_side', { first: readable(why.first), second: readable(why.second) });
     case 'section_beyond':
       return t('refused.section_beyond', { section: readable(why.section) });
+    // A part that prints in pieces, or one of its pieces (F-803).
+    case 'piece_of':
+      return t('refused.piece_of', { whole: partName(why.whole) });
+    case 'in_pieces':
+      return t('refused.in_pieces', { pieces: why.pieces.map((piece) => partName(piece)).join(', ') });
+    case 'cuts_no_more':
+      return t('refused.cuts_no_more', { piece: partName(why.piece) });
     case 'bad_arguments':
       return t('refused.bad_arguments', { function: why.function });
     default:

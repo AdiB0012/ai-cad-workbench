@@ -10,14 +10,16 @@
   // keyboard's menu key, opens its menu (F-120). The picked one's
   // properties stand below the list. A mirrored part has the features of its
   // original: the section leads there instead, and lets the part go its own
-  // way (F-101).
+  // way (F-101). A piece of a split part lists what it has for itself, below
+  // a line that names the part it is cut from (F-803).
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { FeatureView } from '../lib/core';
+  import type { FeatureView, PartView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { gistText, kindName } from '../lib/gist';
   import { t } from '../lib/i18n/index.svelte';
   import { menuPoint, type EditMenu } from '../lib/menu/edit-menu.svelte';
+  import { partName } from '../lib/names.svelte';
   import { changedFeatures, openedPart } from '../lib/project-tree';
   import { openRename } from '../lib/rename';
   import { keepInSight } from '../lib/reveal';
@@ -137,15 +139,20 @@
   }
 </script>
 
+{#snippet cutFrom({ name }: PartView, of: string)}
+  <p class="cut">{t('split.follows', { part: name, of: partName(of) })}</p>
+{/snippet}
+
 <TreeSection section="features" of={view.closed.has('parts') ? part?.name : undefined} count={count}>
   {#if !part}
     <p class="empty">{t('tree.noPart')}</p>
   {:else if part.follows}
     <MirroredPart {part} of={part.follows} />
   {:else if part.features.length === 0}
-    <p class="empty">{t('tree.noFeatures')}</p>
+    {#if part.piece?.number !== undefined}{@render cutFrom(part, part.piece.of)}{:else}<p class="empty">{t('tree.noFeatures')}</p>{/if}
   {:else}
     {@const ids = part.features.map((f) => f.id)}
+    {#if part.piece?.number !== undefined}{@render cutFrom(part, part.piece.of)}{/if}
     <ul role="listbox" aria-label={t('project.featuresOf', { part: part.name })} bind:this={list}>
       {#each part.features as feature, index (`${part.id}.${feature.id}`)}
         {@const why = `why-${part.id}-${feature.id}`}
@@ -214,6 +221,13 @@
   }
   .renaming {
     padding: 2px 8px 2px 22px;
+  }
+  .cut {
+    margin: 0;
+    padding: 4px 8px 6px 22px;
+    font-size: 12px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
   }
   /* As wide as its words: a double-click beside them edits, one on them renames. */
   .name {

@@ -350,6 +350,7 @@ fn no_tool_changes_the_features_of_a_part_that_follows() {
         "set_name",
         "set_orientation",
         "set_target",
+        "split_part",
     ]
     .into();
     let tools: Vec<(&str, Value)> = Registry::new()

@@ -56,7 +56,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 - **Sketches** are measured by the core, from the sketch as the rebuild request resolves it: its closed loops, its open chains, and the area its closed loops bound. The core follows the rebuild's rules: two points closer than 1e-6 mm are one, a circle or a shape is a loop by itself, and a loop inside an odd number of loops is a hole. A sketch whose arc has its three points on one line gets no area; the rebuild refuses it.
 - **`edit_sketch`** reports the part's volume and box like an edit. Its `faces_made` lists every name new to the part, because the names an edit of a sketch makes belong to the features that use the sketch: a new entity gives the extrude a new side.
 - **Smooth lofts.** `add_loft`, and `set_feature` on a loft, also report `stray_mm`: how far the sides stray from a calm surface through the same profiles, one that swings out beside none of them. `stray_between` names the two profiles between which they do so most for the loft's thickness. A loft with straight sides reports neither, and neither does one where the measure fails: it only warns, so the loft is made all the same. Past 5 % of the thickness, the change that caused it warns with `LOFT_SWINGS`, also when it was a sketch or a parameter that changed. The warning names the two profiles, the number, the limit in mm and what helps: another profile between them, profiles spaced more evenly, or two lofts that meet at the turn. A change that leaves the loft's shape alone does not say it again. How the calm surface and the thickness are measured is in the architecture, "Worker API".
-- **Lofts along lines.** `set_feature` on a loft with `guides` also reports `lines`: for each line it follows, how far the body lies from it at most, and where that is along the body (2.52).
+- **Lofts along lines.** `set_feature` on a loft with `guides` also reports `lines`: for each line it follows, how far the body lies from it at most, and where that is along the body (2.53).
 - **Fit-critical tools** report where their numbers came from (`fit_source`). They warn with `FIT_UNCALIBRATED` while the fit table is still a default, or a calibration that has not measured a value they use, whose `fit_source` is `estimated:<printer>/<material>` (F-501).
 - **A correction that waits.** A change that gives a feature another size than its correction from a print was made at warns with `CORRECTION_WAITS`, with the part, the feature, both sizes, and what a print of the new size showed, if there is one (2.20). It comes once, with the change that caused it, also when that was a parameter.
 
@@ -625,7 +625,7 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 
 ### 2.37 Files the user brings in
 
-A project may hold files from elsewhere: STEP and STL models to design around, and images to design along (F-700, F-704). Only the user brings one in, so `keep_reference`, `add_import` and `set_blueprint` are `never_ai`. A model works with what is there: it measures an import, stands a sketch on it, lays a body over it (2.48), builds one along the lines traced on an image (2.52), moves it and deletes it with the tools of any feature.
+A project may hold files from elsewhere: STEP and STL models to design around, and images to design along (F-700, F-704). Only the user brings one in, so `keep_reference`, `add_import` and `set_blueprint` are `never_ai`. A model works with what is there: it measures an import, stands a sketch on it, lays a body over it (2.48), builds one along the lines traced on an image (2.53), moves it and deletes it with the tools of any feature.
 
 - **`keep_reference`** keeps what is known of a file: the name it had, its size, where the user got it, its license in their words, and `may_share`, whether the license lets them pass it on (F-709). `file` is the SHA-256 of its bytes with `step`, `stl`, `png`, `jpg` or `webp`. The app has read the file by then, and puts it into `references/` when the call runs. The same call changes the source and the license later. A file has at most 64 MB. An image has at most 16,384 pixels on a side and 100 million in all.
 - **`add_import`** puts a model into a part, on a plane or a flat face (Appendix B, 4.3). It is a reference like a component (2.31): in no volume, check or export, and it cuts nothing. The result gives its box where it stands, and how many solids and faces it has.
@@ -642,7 +642,7 @@ A project may hold files from elsewhere: STEP and STL models to design around, a
   - **What keeps its size** at every scale: walls, holes, pins, joints, gears, fits and components (F-407). A step of a model that ties one of them, by any tool, is refused. The user's own warns with `SCALED_SIZE`. So does a round or slotted cut drawn in a sketch, whoever ties it, since it may be a wheel arch that goes with the body.
 - **One import is one undo step.** The window sends `keep_reference` and the call that uses the file together, with `set_scale` where the user changes it (F-105).
 - **What nothing uses any more goes.** The change that takes away a file's last import or blueprint takes out what is known of it too.
-- **`REFERENCE_LICENSE`** warns with an export of a part that holds a file the user may not pass on. The export holds nothing of that file. A body laid over it counts as well (2.48), and so does a line traced on it (2.52), since their shape comes from there. A file nobody said so of counts as one that may not be passed on.
+- **`REFERENCE_LICENSE`** warns with an export of a part that holds a file the user may not pass on. The export holds nothing of that file. A body laid over it counts as well (2.48), and so does a line traced on it (2.53), since their shape comes from there. A file nobody said so of counts as one that may not be passed on.
 - **Outside text.** A file's name, source and license came from outside. No result, warning or error of these tools holds them, so no model reads them (NF-12).
 
 ### 2.38 Ready-made parts
@@ -832,7 +832,20 @@ A layout is a proven arrangement that a new project starts from (F-413). What on
 - **A print that is not there,** or a test piece, which is no print of the part, is `INVALID_INPUT`.
 - **Called again,** it takes the place of what the record said. Each call is one undo step.
 
-### 2.52 A body along traced lines
+### 2.52 Parts printed in pieces
+
+`split_part` cuts a part that is too big for the plate into pieces that fit, joins them and numbers them (F-803, F-507). The whole part stays as it is and is what the user goes on designing. How the cuts are found, and how the pieces follow, is in the architecture, "Split parts".
+
+- **With the part alone** the app picks everything: the fewest cuts that make every piece fit, a joint at each cut, the way each piece lies on the plate, and a number engraved on each. `cuts` names other ones, each square to an axis of the part at `at_mm` along it. `within` keeps a cut to one side of an earlier one, so a long part can be cut twice across and only one of the pieces once more along.
+- **Each piece is a part of its own,** named after the whole one with its number, such as `floor_1`. It follows every change of the whole part in the same undo step. Its checks, the way it lies, its file for the slicer, its place on a build plate, its status and its prints are its own. So are features added to it alone, such as a hole for a cable, which stay in their place when the part is split anew.
+- **What needs the part on the plate** takes a piece: `check_printability`, `score_orientations`, `set_orientation`, `optimize_part`, `export_slicer_3mf`, `open_in_slicer`, `record_print` and the build plates refuse a split part and name its pieces. The assertions `fits_target` and `checks_pass` of a plan (2.8) look at every piece of it.
+- **The joint at a cut** is the kind `joint` names. Without one it is loose pins where they fit, else the kind `suggest_joints` recommends there. Pins and keys to print are parts of their own, listed in `print`; screws and heat inserts are in `buy`. Where no joint has room the pieces are only cut, and `JOINT_LEFT_OUT` says so. Of a part with several bodies only the first body at a cut is joined.
+- **The number** is engraved where it shows least: on the face of a cut, else underneath. `numbered` names the face. `NUMBER_LEFT_OUT` says that no flat face had room.
+- **Called again** it splits anew. A piece between the same cuts as before keeps its id, its number and its prints. The others are numbered along the part. A feature that somebody added to one piece goes to the piece it lies in now, and `FEATURE_LEFT_OUT` names one that cannot be built there. `cuts` as an empty list makes the part whole again, and its pieces and their joints go.
+- **A later change** keeps the split. Where the cut runs through another outline than before, the joint is laid out anew (`JOINT_PLACED_ANEW`), with another kind if the old one no longer fits (`JOINT_CHANGED`), or left out (`JOINT_LEFT_OUT`) until there is room again. A change that leaves a piece with nothing in it is refused, and the error names the piece.
+- **Errors.** A part that fits as it is needs no pieces, so without `cuts` it is `INVALID_INPUT`. So is one no cut makes fit, a cut that misses the part, and one that leaves a bit hanging on nothing; the error names the cut. A piece cannot be split, mirrored, placed or deleted by itself, nor a loose pin or key split, mirrored or placed: the call names the whole part. A piece that is too big for the plate with the cuts the call gives is no error, but `fits` is false and `PIECE_TOO_BIG` warns.
+
+### 2.53 A body along traced lines
 
 The user traces the edges of a body on blueprints, and the app builds a smooth body that keeps to the lines (F-101, F-700). `trace_line` draws a line and `add_traced_body` the body. How the loft follows its lines is in the architecture, "Worker API".
 
@@ -851,7 +864,7 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 
 ## 3. Catalogue
 
-"Full" marks the 98 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, a body over an imported model and one along traced lines, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, the mirror image of a part, what moves between them, a car's steering, what two parts share, naming the sizes, text, holes, pins, dovetails and snap fits, gears and their pairs, joints between two pieces, checks, collisions, how a part lies on the plate, making it ready to print, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, which filament suits a part, the ready-made parts, and letting go of a rule of the layout. `measure_cut`, `record_print`, `report_failure`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `set_export_resolution`, `export_shopping_list`, `start_layout`, the four tools that bring files in, the four of the build plates, the two of the test pieces and the four of versions and variants join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
+"Full" marks the 99 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, a body over an imported model and one along traced lines, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, the mirror image of a part, what moves between them, a car's steering, what two parts share, naming the sizes, text, holes, pins, dovetails and snap fits, gears and their pairs, joints between two pieces, checks, collisions, how a part lies on the plate, making it ready to print, printing it in pieces, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, which filament suits a part, the ready-made parts, and letting go of a rule of the layout. `measure_cut`, `record_print`, `report_failure`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `set_export_resolution`, `export_shopping_list`, `start_layout`, the four tools that bring files in, the four of the build plates, the two of the test pieces and the four of versions and variants join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
 
 ### 3.1 Query
 
@@ -876,8 +889,8 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `add_ready_part@1` | yes | propose | safe | A whole part from one of the app's ready-made ones (F-100), with parameters, to change as any other. | F-100, F-101, F-102, F-404, F-503 |
-| `set_parameter@1` | yes | propose | safe | Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds, and every part placed by it moves. | F-102, F-107, F-119 |
+| `add_ready_part@1` | yes | propose | safe | One of the app's ready-made parts (F-100), with parameters, to change as any other. | F-100, F-101, F-102, F-404, F-503 |
+| `set_parameter@1` | yes | propose | safe | Create or change a named parameter with units, as a value or an expression (F-102). Everything that uses it follows. | F-102, F-107, F-119 |
 | `make_parameter@1` | yes | propose | safe | Turn a number of a feature into a named parameter. Its numbers in line follow; nothing moves. | F-102, F-107 |
 | `rename_parameter@1` | yes | propose | safe | Rename a parameter everywhere it is used. | F-102, F-107, F-117 |
 | `delete_parameter@1` | yes | propose | safe | Remove a parameter that nothing uses. | F-102, F-107 |
@@ -886,15 +899,15 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 | `edit_sketch@1` | yes | propose | safe | Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1). | F-101, F-106, F-107 |
 | `add_extrude@1` | yes | propose | safe | Extrude a sketch's closed loops: a new body, or add, cut or intersect. | F-101 |
 | `add_revolve@1` | yes | propose | safe | Revolve a sketch's closed loops about an axis with a sense (Appendix B, 5.2). | F-101 |
-| `add_fillet@1` | yes | propose | safe | Round edges named by the two faces they lie between. Each edge reference has an id that names its faces (Appendix B, 4.3). | F-101, F-106 |
+| `add_fillet@1` | yes | propose | safe | Round edges named by the two faces they lie between (Appendix B, 4.3). | F-101, F-106 |
 | `add_chamfer@1` | yes | propose | safe | Bevel edges named by their two faces, by one or two distances. On FDM parts a chamfer often replaces an overhanging fillet (F-505). | F-101, F-106 |
 | `add_shell@1` | yes | propose | safe | Hollow a body to a wall thickness, opening the named faces. Inner faces are named after the outer faces they offset. | F-101, F-504 |
 | `add_pattern@1` | yes | propose | safe | Repeat earlier features along a direction or around an axis. Copy i is named f[i]/<name> (Appendix B, 4.3). | F-101 |
 | `add_mirror@1` | yes | propose | safe | Mirror earlier features across a plane. The copy's names are f[1]/<name>. | F-101 |
 | `add_loft@1` | yes | propose | safe | Loft through two or more sketches; sides are named after the first sketch's entities. | F-101 |
-| `add_body_over@1` | yes | propose | safe | A smooth body of our own over a model the user brought in, hollow with wall_mm: sketches, a loft and a shell. The model is only measured (F-704). | F-704, F-101, F-504 |
+| `add_body_over@1` | yes | propose | safe | A smooth body over a model the user brought in, hollow with wall_mm: sketches, a loft and a shell. The model is only measured. | F-704, F-101, F-504 |
 | `trace_line@1` | yes | propose | never_ai | The user traces an edge of a body on a blueprint: a smooth line through the points clicked, at the project's scale. add_traced_body builds along the lines. | F-700, F-101, F-103 |
-| `add_traced_body@1` | yes | propose | safe | A smooth body along the lines the user traced on blueprints (get_model_summary lists them), hollow with wall_mm. Name the sections; the lines give their sizes. | F-101, F-700, F-504 |
+| `add_traced_body@1` | yes | propose | safe | A smooth body along lines the user traced on blueprints (get_model_summary has them), hollow with wall_mm. The lines size its sections. | F-101, F-700, F-504 |
 | `add_sweep@1` | yes | propose | safe | Sweep a sketch along a path sketch. | F-101 |
 | `add_boolean@1` | yes | propose | safe | Add, cut or intersect a helper body into a body; the helper body is used up. | F-101 |
 | `add_text@1` | yes | propose | safe | Engraves or raises a label, a number or an arrow on a flat face. All of it must lie on the face. A mirror refuses text: give the other side its own. | F-101, F-902 |
@@ -902,8 +915,8 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 | `set_name@1` | yes | propose | safe | Say what a part or a feature is called. Its id and its shape stay. | D-03, F-107 |
 | `set_alias@1` | yes | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
 | `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis, point or space of the skeleton, or remove it with no kind given (F-117). Parts stand on it with place_part, and move with it. | F-117, F-119, F-407, F-411 |
-| `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places, such as one wheel at four corners. | F-111, F-117, F-119, F-404, F-407 |
-| `mirror_part@1` | yes | propose | safe | Make a whole part the mirror image of another, such as the right side pod of the left one, and stand it mirrored. It follows every change of the other. | F-101, F-105, F-111 |
+| `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places. | F-111, F-117, F-119, F-404, F-407 |
+| `mirror_part@1` | yes | propose | safe | Make a whole part the mirror image of another, and stand it mirrored. It follows every change of the other. | F-101, F-105, F-111 |
 | `set_moving_joint@1` | yes | propose | safe | Let a placed part turn, slide or swing on another one or the project (F-111). Position 0 is where place_part puts it. Joints may close a loop. The name alone removes one. | F-111, F-106, F-119 |
 | `set_steering@1` | yes | propose | safe | Work out a car's steering from the lock and the servo (F-412), for the parts to use: every length as a parameter, and the ends of the rods as points of the skeleton. | F-412, F-102, F-117 |
 | `set_interface@1` | yes | propose | safe | What two parts share where they meet, defined once (F-118): holes, joint and outline, on a plane of the skeleton. A change reaches both parts. What a call leaves out stays; the name alone removes it. | F-118, F-119 |
@@ -917,26 +930,27 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 | `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101, F-505 |
 | `check_printability@1` | yes | read | safe | Print checks of a part for its target, as it lies on the plate (F-504, F-505, F-802). | F-504, F-802, F-801, F-506, F-505 |
 | `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, scored (F-506), for set_orientation: by face, else up. | F-506 |
-| `set_orientation@1` | yes | propose | safe | Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best. | F-506 |
+| `set_orientation@1` | yes | propose | safe | Lay a part on the plate: on a flat face, or with a direction of the model up (F-506). The model stays as it is. score_orientations says which way is best. | F-506 |
 | `optimize_part@1` | yes | propose | safe | Optimize a finished part for printing: lay it the best way, then make every print fix it still needs (F-505, F-506). | F-505, F-506 |
+| `split_part@1` | yes | propose | safe | Prints a part too big for the plate in pieces, joined and numbered, that follow it (F-803). | F-803, F-507 |
 | `accept_warning@1` | yes | propose | never_ai | The user accepts a warning of a print check, such as an overhang to print with supports, so it no longer holds the part back; or takes that back. It holds for this finding on this target. A failure cannot be accepted. | F-900, F-504 |
 | `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit. | F-503, F-501, F-101 |
-| `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material lets them bend; end catch cuts the pockets the barbs drop into, larger by the fit. | F-503, F-501, F-101 |
+| `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the material lets them bend; end catch cuts the pockets, larger by the fit. | F-503, F-501, F-101 |
 | `add_gear@1` | yes | propose | safe | A spur gear from its pitch and teeth (F-410): printed, or bought:true for a metal one such as a motor's pinion, a reference. Give the shaft's own diameter; the app adds the fit. gear_mesh places two that run together. | F-410, F-101, F-501 |
-| `gear_mesh@1` | yes | propose | safe | How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these. | F-410, F-102 |
+| `gear_mesh@1` | yes | propose | safe | How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. | F-410, F-102 |
 | `suggest_joints@1` | yes | read | safe | Joints that fit where two pieces meet (F-507), with their strength and needs. One is recommended. | F-507, F-503 |
-| `add_joint@1` | yes | propose | safe | Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with its clearance. Ask suggest_joints first which kinds fit. | F-507, F-503, F-501 |
+| `add_joint@1` | yes | propose | safe | Joins two pieces where they meet (F-507): one call builds both sides, which the app places and sizes. Ask suggest_joints first which kinds fit. | F-507, F-503, F-501 |
 | `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, larger by the fit. | F-503, F-501, F-101 |
 | `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, in the sizes of a dowel pin (ISO 8734): 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm. | F-503, F-501, F-101 |
 | `get_fit@1` | yes | read | safe | What a hole kind and size, or a fit class, comes to in the part's fit table, before it is used (F-501). | F-501, F-503, F-208 |
-| `propose_fit_correction@1` | yes | propose | safe | From the user's fit reports on a part's prints, correct this part's holes, seats and joints that do not fit, and report the same correction in the fit table with the parts it affects. | F-904, F-501 |
+| `propose_fit_correction@1` | yes | propose | safe | From the user's fit reports on a part's prints, correct its holes, seats and joints, and report the same correction in the fit table with the parts it affects. | F-904, F-501 |
 | `suggest_material@1` | yes | read | safe | Which filament suits a part, best first, and why (F-502). Ask it before you plan a part that has something to stand, such as a motor's heat, if the user named no filament. Plan set_target for the one it recommends, and say why. | F-502, F-800 |
 
 ### 3.5 Components
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `add_standard_part@1` | yes | propose | safe | Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references, in no volume, check or export, and cut nothing: measure clearances and seats against their faces f[<point>].<role>. | F-401 |
+| `add_standard_part@1` | yes | propose | safe | Screws, nuts, heat inserts, ball bearings and shafts at points, a sketch's points or earlier holes (F-401). They are in no volume, check or export, and cut nothing: measure clearances and seats against their faces f[<point>].<role>. | F-401 |
 | `find_components@1` | yes | read | safe | Bought parts in the user's library, with their sizes (F-400). | F-400, F-402 |
 | `add_component@1` | yes | propose | safe | A bought component at its real size, to design around (F-404, F-407). It is in no volume, check or export and cuts nothing. add_hole at its feature drills its mounting holes. | F-404, F-407, F-402 |
 | `keep_reference@1` | yes | propose | never_ai | The user brings a file into the project, or says more of one it holds: its source, its license, and whether it may be passed on. | F-700, F-709 |
@@ -949,7 +963,7 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 | --- | --- | --- | --- | --- | --- |
 | `export@1` | yes | io | safe | Writes a part as STEP, STL or 3MF to exports/ (F-702), never over another version of it (AD-14, F-209). | F-702, F-509, F-506 |
 | `export_slicer_3mf@1` | yes | io | safe | A 3MF for a slicer in exports/: the part as it lies on its plate (F-509). The answer lists the settings to pick. | F-509, F-800, F-506 |
-| `open_in_slicer@1` | yes | io | confirm | Opens a part in the user's slicer, such as Bambu Studio, as export_slicer_3mf writes it (F-509). The user prints there. | F-509, section 4.8, F-800 |
+| `open_in_slicer@1` | yes | io | confirm | Opens a part in the user's slicer, as export_slicer_3mf writes it (F-509). | F-509, section 4.8, F-800 |
 | `export_shopping_list@1` | yes | io | never_ai | Writes the shopping list as CSV or XLSX to exports/, never over a file that differs (F-706, F-209). | F-706, F-409 |
 | `export_plate@1` | yes | io | never_ai | A 3MF for a slicer in exports/ with every piece of a build plate where it lies, opened in the slicer when asked (F-511). | F-511, F-509, F-800 |
 | `export_test_piece@1` | yes | io | never_ai | A 3MF for a slicer in exports/ with a small block round one hole, seat or joint, as it prints in the part, to try the fit first (F-513). | F-513, F-509, F-800 |
@@ -974,9 +988,9 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 | `start_variant@1` | yes | propose | never_ai | The user starts a variant from a kept version and opens it. The design that was open before stays in a version of its own. | F-114 |
 | `open_variant@1` | yes | propose | never_ai | The user changes over to another variant, or to the original. The design that was open before stays in a version of its own. | F-114 |
 | `change_variant@1` | yes | propose | never_ai | The user gives a variant another name, or takes it off the list. No design changes, and the variant's versions stay. | F-114 |
-| `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100, D-03 |
-| `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts and sizes it changes. | F-800, F-805 |
-| `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |
+| `create_part@1` | yes | propose | safe | Add an empty part. set_target gives it a target of its own, if it needs one. | F-100, D-03 |
+| `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. | F-800, F-805 |
+| `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. | F-501, AD-13 |
 | `record_print@1` | yes | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900, F-907 |
 | `report_failure@1` | yes | propose | never_ai | The user says what went wrong with a print that is recorded, with a photo and a note. | F-907, F-903, F-900 |
 | `report_fit@1` | yes | propose | never_ai | The user reports for each hole, seat or joint of a print: fits, too tight or too loose, with the measured size if known. | F-904, F-900 |
@@ -984,7 +998,7 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 | `change_plates@1` | yes | propose | never_ai | The user moves, turns or takes a piece off a build plate, or locks the plate (F-511). | F-511, F-802 |
 | `record_plate@1` | yes | propose | never_ai | The user marks a build plate as printed, with the pieces that failed (F-511). | F-511, F-903, F-900 |
 | `record_test_piece@1` | yes | propose | never_ai | The user marks a test piece as printed, to report how it fits. It is no part of the project (F-513). | F-513, F-904, F-900 |
-| `delete_part@1` | yes | propose | confirm | Remove a part, with its places and moving joints in the project. | F-209 |
+| `delete_part@1` | yes | propose | confirm | Remove a part, with its places, moving joints and pieces. | F-209 |
 
 ## 4. Open points for the owner
 

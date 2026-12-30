@@ -1,4 +1,4 @@
-//! Lines the user traced on blueprints (F-700, F-101; Appendix A, 2.52):
+//! Lines the user traced on blueprints (F-700, F-101; Appendix A, 2.53):
 //! `trace_line@1`, and how the rest of the app reads them.
 //!
 //! - **The points are the user's.** The window sends the places clicked on
@@ -19,7 +19,7 @@ use acw_core::params::SCALE;
 use acw_core::shape::P;
 use acw_core::spline::Spline;
 use acw_core::why::View;
-use acw_core::{Blueprint, ChangeSet, ProjectState, Why, mirrored, rebuild, skeleton};
+use acw_core::{Blueprint, ChangeSet, ProjectState, Why, pieces, rebuild, skeleton};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -99,13 +99,10 @@ pub(crate) fn reach(curve: &[P], way: usize, at: f64) -> f64 {
 }
 
 /// The lines traced in `part`, in the order of its features. A suppressed one
-/// is none, and a part that does not resolve has none. Nor has one that is the
-/// mirror image of another: the lines there are its original's.
+/// is none, and a part that does not resolve has none. The lines that a mirror
+/// image or a piece takes from another part are that one's alone.
 pub fn lines(model: &ProjectState, part: &str) -> Vec<Line> {
-    if mirrored::original(model, part).is_some() {
-        return Vec::new();
-    }
-    let features = crate::recovery::features_of(model, part);
+    let features = pieces::own(model, part);
     let mut traced = (features.iter())
         .filter(|f| f["type"] == "sketch" && f["suppressed"] != true)
         .filter_map(|f| Some((f, Traced::deserialize(f.get("traced")?).ok()?)))

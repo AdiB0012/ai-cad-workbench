@@ -54,6 +54,8 @@
         return `next.stopped.${part}`;
       case 'print':
         return `next.print.${part}.${entry.print}`;
+      case 'piece':
+        return `next.piece.${entry.part}`;
       case 'building':
         return null;
     }
@@ -106,6 +108,13 @@
             id: action,
             label: () => (entry.failed ? 'next.printFailedTitle' : 'next.fitTitle'),
             params: () => ({ part: partName(id) }),
+            run,
+          });
+        case 'piece':
+          return actions.register({
+            id: action,
+            label: () => 'next.pieceTitle',
+            params: () => ({ part: partName(id), piece: partName(entry.part) }),
             run,
           });
         case 'building':

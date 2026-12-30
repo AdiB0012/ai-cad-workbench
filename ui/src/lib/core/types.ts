@@ -334,7 +334,9 @@ export type Blocker =
   /** The newest print of this version failed, and none came out (F-903). */
   | { kind: 'print_failed'; print: number }
   /** This version's print came out; its fit is not confirmed yet (F-904). */
-  | { kind: 'fit_unconfirmed'; print: number };
+  | { kind: 'fit_unconfirmed'; print: number }
+  /** One of the pieces the part is printed in is not as far yet (F-803). */
+  | { kind: 'piece'; part: string };
 
 export interface PartView {
   id: string;
@@ -357,6 +359,14 @@ export interface PartView {
   fits_off: string[];
   /** The part whose mirror image it is and which it follows: its features are that one's, and are changed there (F-101). */
   follows?: string;
+  /**
+   * The part it is printed as a piece of (F-803). A numbered piece takes its
+   * shape from there and lists only the features of its own. Without a number
+   * it is a loose pin or key that joins two pieces.
+   */
+  piece?: { of: string; number?: number };
+  /** The pieces it is printed in, in the order of their numbers. Left out for a part that prints whole (F-803). */
+  printed_as?: string[];
 }
 
 /** A photo that waits for the record of its print (F-907): its file in the project and its size in pixels. */
@@ -4024,7 +4034,10 @@ export type Why =
   | { kind: 'same_side'; first: string; second: string }
   | { kind: 'section_beyond'; section: string }
   | { kind: 'not_from_the_middle' | 'no_shared_stretch' }
-  | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'no_steering' | 'fits_no_plate' | 'not_a_profile' };
+  | { kind: 'piece_of'; whole: string }
+  | { kind: 'in_pieces'; pieces: string[] }
+  | { kind: 'cuts_no_more'; piece: string }
+  | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'no_steering' | 'fits_no_plate' | 'not_a_profile' | 'fits_whole' | 'no_cut' | 'cut_misses' | 'cut_loose' };
 
 /** What a hand edit or its preview answers (Appendix A, 2.2). */
 export interface EditResult {

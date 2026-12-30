@@ -17,6 +17,8 @@
   // button: the user may print the part as it is, such as with supports, and
   // the row then says so and takes it back (F-900). The first row says how the part lies on the
   // plate, which every check goes by, and which way prints better (F-506).
+  // A part that is too big for its printer has a button that splits it, and so
+  // has a piece of one (F-803).
   // "Why?" tells where a check's limits come from (F-208).
   // What a new target did to the parts is listed above them (F-805), and in
   // Assemble mode what holds for the assembly as a whole.
@@ -46,6 +48,7 @@
   import { partName } from '../lib/names.svelte';
   import { isMade } from '../lib/references';
   import { betterWay, showsOrientation } from '../lib/orientation';
+  import { isTooBig, wholeOf } from '../lib/pieces';
   import { jumpTo } from '../lib/reveal';
   import { madeForLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
@@ -55,6 +58,7 @@
   import EditResultLine from './EditResultLine.svelte';
   import PartOrientation from './PartOrientation.svelte';
   import ReportLink from './ReportLink.svelte';
+  import SplitAnswer from './SplitAnswer.svelte';
   import TargetChange from './TargetChange.svelte';
   import WhyAnswer from './WhyAnswer.svelte';
 
@@ -83,6 +87,8 @@
     return worst !== null && not_checked.length === 0 ? 'pass' : 'none';
   };
   const acceptedOf = (part: PartChecks, check: CheckName) => part.accepted.find((a) => a.check === check);
+  /** The split of the part, or of the one it is a piece of. */
+  const splitId = (part: string) => `split.run.${wholeOf(core.parts, part)}`;
   const shows = (result: CheckResult) => result.status !== 'pass' && (result.faces?.length ?? 0) > 0;
 
   let root = $state<HTMLElement>();
@@ -462,6 +468,7 @@
           <p class="error">{checksError(part.error)}</p>
           {#if checksBroke(part.error)}<div class="broke"><ReportLink /></div>{/if}
         {/if}
+        {#if wholeOf(core.parts, part.part) === part.part}<div class="split"><SplitAnswer part={part.part} /></div>{/if}
         {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits || part.waiting_corrections.length > 0 || part.components.length > 0 || showsOrientation(part)}
           <ul>
             <PartOrientation checks={part} bind:open={compared[part.part]} />
@@ -478,6 +485,7 @@
                 </span>
                 <ActionButton id={whyId(part.part, result.check)} variant="text" />
                 {#if shows(result)}<ActionButton id={showId(part.part, result)} variant="text" />{/if}
+                {#if isTooBig(result) && actions.has(splitId(part.part))}<ActionButton id={splitId(part.part)} variant="text" />{/if}
                 {#if fixes(part, result) && !answering}<ActionButton id={fixId(part.part, result.check)} variant="text" />{/if}
                 {#if accepted}
                   <ActionButton id={withdrawId(part.part, result.check)} variant="text" />
@@ -606,6 +614,9 @@
     margin: 0;
     padding: 0 8px 6px 25px;
     color: var(--muted);
+  }
+  .split {
+    padding: 0 8px 0 25px;
   }
   .broke {
     padding: 0 8px 6px 25px;

@@ -484,12 +484,16 @@ impl Gate {
                 continue;
             }
             // What is to say of a part's features is said once, of the
-            // original and not of its mirror image too.
+            // original and not of its mirror image or its pieces too.
             let own = mirrored::original(after, id).is_none();
             // The new size may draw the feature as the correction did, so
             // this comes before the look at what the worker would make.
             if own {
-                warnings.extend(fit_feedback::waits_now(before, after, id));
+                let waits = fit_feedback::waits_now(before, after, id).into_iter();
+                warnings.extend(waits.filter(|warning| {
+                    let feature = warning.feature.as_deref().unwrap_or_default();
+                    acw_core::pieces::owner(after, id, feature) == id
+                }));
             } else {
                 warnings.extend(crate::mirrored::same_on_both_now(before, after, id));
             }
@@ -1471,7 +1475,7 @@ pub(crate) fn point(value: &Value) -> Option<[f64; 3]> {
 /// or ran out of time may do better on the next try, and a failure that
 /// names no feature is the worker's, not the part's: a kernel that did not
 /// load, or a bug in the worker.
-fn lasting(err: &ToolError) -> bool {
+pub(crate) fn lasting(err: &ToolError) -> bool {
     err.feature.is_some()
         && !matches!(
             err.code,

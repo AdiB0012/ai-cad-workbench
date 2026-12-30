@@ -848,10 +848,10 @@ fn a_section_may_have_any_name() {
     assert_eq!(feature(&path, "skin_hollow_2")["type"], "shell");
 }
 
-/// The lines of a mirrored part are its original's: none is listed at the
-/// place of the image.
+/// A mirror image and the pieces a part is printed in have its lines too, and
+/// they are listed once.
 #[test]
-fn a_mirrored_part_has_no_lines_of_its_own() {
+fn a_part_that_follows_another_has_no_lines_of_its_own() {
     let mut path = traced();
     done(&mut path, "add_traced_body", body(json!({})));
     let mirrored = json!({ "part": "nose_right", "of": "nose", "intent": "The other one" });
@@ -859,6 +859,23 @@ fn a_mirrored_part_has_no_lines_of_its_own() {
     let state = path.transactions().state();
     assert_eq!(acw_tools::traced::lines(state, "nose").len(), 3);
     assert!(acw_tools::traced::lines(state, "nose_right").is_empty());
+
+    let mut split = state.clone();
+    let mut whole = state.part("nose").unwrap().clone();
+    whole["split"] = json!({ "cuts": [{ "id": "c1", "across": "X", "at": "100 mm" }] });
+    let piece = |id: &str, number: u32, side: &str| {
+        json!({ "schema_version": 1, "part": id, "bodies": [], "features": [], "piece": {
+            "of": "nose", "number": number, "sides": { "c1": side }, "intent": "i-2" } })
+    };
+    let change = ChangeSet::default()
+        .set_part("nose", whole)
+        .set_part("nose_1", piece("nose_1", 1, "before"))
+        .set_part("nose_2", piece("nose_2", 2, "after"));
+    split.apply(&change).unwrap();
+    let copied = split.part("nose_1").unwrap()["features"].as_array();
+    assert!(copied.unwrap().iter().any(|f| f["id"] == "upper"));
+    let listed = ["nose", "nose_1"].map(|id| acw_tools::traced::lines(&split, id).len());
+    assert_eq!(listed, [3, 0]);
 }
 
 // ---- A line drawn anew under a body ---------------------------------------

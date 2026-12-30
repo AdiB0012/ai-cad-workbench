@@ -12,6 +12,7 @@
   import { getContext, untrack } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { wholeParts } from '../lib/pieces';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import BoughtList from './BoughtList.svelte';
@@ -32,6 +33,8 @@
   } = $props();
 
   const folds = $derived(view.mode !== 'design');
+  /** The parts of the project, each with its pieces as one (F-803). */
+  const count = $derived(wholeParts(core.parts).length);
 
   // The field for another name belongs to a row that shows: one that is
   // gone, or in a project that closed, is not waited for.
@@ -49,7 +52,7 @@
       <button type="button" aria-expanded={view.treeOpen} aria-controls="project-tree" onclick={() => (view.treeOpen = !view.treeOpen)}>
         <Icon name={view.treeOpen ? 'chevronDown' : 'chevronRight'} size={12} />
         <span class="title">{t('prep.tree')}</span>
-        <span>{core.parts.length === 1 ? t('prep.treePart') : t('prep.treeParts', { count: core.parts.length })}</span>
+        <span>{count === 1 ? t('prep.treePart') : t('prep.treeParts', { count })}</span>
       </button>
     </h3>
   {/if}

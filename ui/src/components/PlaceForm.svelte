@@ -13,6 +13,7 @@
   import { rangeOf, rangeText } from '../lib/component-text';
   import { t } from '../lib/i18n/index.svelte';
   import { partName, placeName, readable } from '../lib/names.svelte';
+  import { wholeParts } from '../lib/pieces';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import LayoutCard from './LayoutCard.svelte';
@@ -41,7 +42,9 @@
     const from = core.components.components.find((c) => c.id === id);
     return from ? freeName(categoryOf(from), core.parts, core.places) : '';
   };
-  const first = untrack(() => place?.part ?? part ?? unplaced(core.parts, core.places)[0]?.id ?? core.parts[0]?.id ?? '');
+  /** The parts that can stand somewhere: a piece stands where the part it belongs to does (F-803). */
+  const standing = $derived(wholeParts(core.parts));
+  const first = untrack(() => place?.part ?? part ?? unplaced(core.parts, core.places)[0]?.id ?? standing[0]?.id ?? '');
   // The card is made for one place with these values: the panel makes
   // another card for another one, and when the values change.
   const start = untrack(() => {
@@ -116,7 +119,7 @@
         onchange={(event) => take(event.currentTarget.value)}
       >
         {#if first === ''}<option value="" disabled>{t('layout.pickPart')}</option>{/if}
-        {#each core.parts as { id } (id)}<option value={id}>{partName(id)}</option>{/each}
+        {#each standing as { id } (id)}<option value={id}>{partName(id)}</option>{/each}
         {#each library as { category, members } (category)}
           <optgroup label={t('layout.fromLibrary', { category: t(`components.category.${category}`) })}>
             {#each members as c (c.id)}<option value={COMPONENT + c.id}>{nameOf(c)}</option>{/each}
