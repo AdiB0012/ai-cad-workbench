@@ -16,7 +16,7 @@
 //! Nothing is rebuilt and nothing is stored: the model holds the wanted split
 //! as a parameter ([`WANTED`]) and which components are connected.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use acw_checks::balance::{Load, Rests, Split, Together, together};
 use acw_checks::cable;
@@ -240,10 +240,44 @@ struct Socket {
     plug: cable::Plug,
 }
 
+/// The two balances asked for last, the newest first: that of the project and
+/// that of a change that waits. A command that alters nothing asks for both
+/// again, and to weigh a car of 150 parts takes a tenth of a second (NF-05).
+#[derive(Default)]
+pub(super) struct Weighed(VecDeque<Known>);
+
+/// A balance with all that it was worked out from.
+struct Known {
+    state: ProjectState,
+    never: BTreeSet<String>,
+    /// [`Gate::turns`] at that time.
+    turns: u64,
+    balance: Balance,
+}
+
 impl Gate {
     /// The balance of the car in `state`, from the kept rebuilds. A part in
     /// `never` will have none.
     pub fn balance(&mut self, state: &ProjectState, never: &BTreeSet<String>) -> Balance {
+        let turns = self.turns;
+        let known = (self.weighed.0.iter())
+            .position(|one| one.turns == turns && one.never == *never && one.state == *state);
+        let known = match known.and_then(|at| self.weighed.0.remove(at)) {
+            Some(known) => known,
+            None => Known {
+                state: state.clone(),
+                never: never.clone(),
+                turns,
+                balance: self.weigh_all(state, never),
+            },
+        };
+        let balance = known.balance.clone();
+        self.weighed.0.truncate(1);
+        self.weighed.0.push_front(known);
+        balance
+    }
+
+    fn weigh_all(&mut self, state: &ProjectState, never: &BTreeSet<String>) -> Balance {
         let values = state.params().evaluate();
         let mut found = Balance::default();
         let mut each: BTreeMap<String, Piece> = BTreeMap::new();
@@ -480,6 +514,10 @@ impl Gate {
         values: &Evaluation,
         place: &str,
     ) -> Vec<Held> {
+        let specs = components_in(state, part);
+        if specs.is_empty() {
+            return Vec::new();
+        }
         let batteries = batteries_in(state, part);
         let under = gist::stand_under(state, part, values);
         let named = |feature: &str| {
@@ -497,10 +535,6 @@ impl Gate {
                 plug: Some((spec.plug(), Seat::AS_IT_COMES)),
             });
             return held.into_iter().collect();
-        }
-        let specs = components_in(state, part);
-        if specs.is_empty() {
-            return Vec::new();
         }
         let kept = match Self::request(state, part, values) {
             Request::Made(build) => self.kept(build.key()),

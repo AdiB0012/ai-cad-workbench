@@ -11,7 +11,7 @@ use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_print::Catalog;
 use acw_rules::component::Component;
-use acw_tools::geometry::{AxleLoads, Balance, NoWeight};
+use acw_tools::geometry::{AxleLoads, Balance, NoWeight, Shown};
 use acw_tools::{
     CommandPath, CoreExecutor, Envelope, Geometry, MemoryLog, Registry, Request, Sinks, ToolError,
 };
@@ -572,4 +572,34 @@ fn a_car_without_wheels_rests_on_its_skeleton() {
     let moments = 33.48 * 135.0 + 39.0 * 75.0 + bolts * 235.0 + 224.0 * 115.0;
     let whole = 33.48 + 263.0 + bolts;
     near(front_pct(&found), 100.0 * moments / whole / 270.0, 0.01);
+}
+
+/// NF-05: what was worked out holds for the next command, and no longer than
+/// what it was worked out from.
+#[test]
+fn the_car_is_weighed_again_once_something_it_was_weighed_from_is_gone() {
+    let mut path = open(car());
+    let found = balance(&mut path);
+    assert_eq!(balance(&mut path), found);
+
+    let shown = path.shown(&[]);
+    let (_, chassis) = shown.iter().find(|(part, _)| part == "chassis").unwrap();
+    let Shown::Request { key, .. } = chassis else {
+        panic!("{chassis:?}");
+    };
+    path.forget_rebuild(key);
+    let without = balance(&mut path);
+    assert!(without.waits && without.printed.count == found.printed.count - 1);
+    // A part that will have no rebuild is not waited for.
+    let never = BTreeSet::from(["chassis".to_string()]);
+    assert!(!path.balance(&never).waits);
+    path.shown(&["chassis"]);
+    assert_eq!(balance(&mut path), found);
+
+    done(
+        &mut path,
+        "set_parameter",
+        json!({ "name": "front_weight_pct", "value": "45", "intent": "Grip in front" }),
+    );
+    assert_eq!(balance(&mut path).wanted_pct, Some(45.0));
 }
