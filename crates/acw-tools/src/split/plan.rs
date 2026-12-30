@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use acw_core::pieces::Side;
+use acw_core::pieces::{MOST_CUTS, Side};
 use acw_print::{Usable, VolumeVerdict};
 use acw_rules::orientation::Axis;
 use serde_json::Value;
@@ -28,7 +28,8 @@ use crate::error::ToolError;
 const STEP_MM: f64 = 1.0;
 /// The most places that one cut is chosen from.
 const PLACES: f64 = 48.0;
-/// The most pieces one part falls into.
+/// The most pieces one part falls into. The app's own cuts make fewer, since
+/// each of them parts one piece in two.
 pub const MOST_PIECES: usize = 16;
 
 /// What the places of a cut are compared by, the lowest sum first: each
@@ -180,7 +181,7 @@ pub fn plan(
             plan.regions.push(region);
             continue;
         }
-        if plan.regions.len() + open.len() + 1 >= MOST_PIECES {
+        if plan.planes.len() >= MOST_CUTS {
             return Err(NoPlan::TooMany);
         }
         let id = format!("c{}", plan.planes.len() + 1);
@@ -664,6 +665,18 @@ mod tests {
         );
         let pairs: Vec<(usize, usize)> = meetings(&plan).iter().map(|m| (m.0, m.1)).collect();
         assert_eq!(pairs, [(0, 1), (1, 2)]);
+    }
+
+    #[test]
+    fn a_part_takes_as_many_cuts_as_its_file_holds() {
+        let long = |length: f64| {
+            let mut part = boxes(&[[[0.0, 0.0, 0.0], [length, 100.0, 6.0]]]);
+            let corners = round(&part.solid).unwrap();
+            plan(&mut part, &plate(), corners, 0.0)
+        };
+        let most = 250.0 * (MOST_CUTS + 1) as f64;
+        assert_eq!(long(most).unwrap().planes.len(), MOST_CUTS);
+        assert_eq!(long(most + 250.0), Err(NoPlan::TooMany));
     }
 
     #[test]

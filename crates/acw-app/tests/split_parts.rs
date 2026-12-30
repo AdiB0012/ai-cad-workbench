@@ -319,6 +319,63 @@ fn a_split_lasts_in_the_files_until_it_is_taken_back() {
     assert_eq!(app.settle().parts.len(), 0);
 }
 
+/// Split anew at other cuts (F-804): what was added to one piece alone goes
+/// to the piece that lies there now. And a part of two bodies, which nothing
+/// held together before either, falls into pieces as any other (F-803).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn what_a_piece_has_for_itself_stays_in_its_place() {
+    let mut app = chassis();
+    split(&mut app);
+    let cable = json!({ "part": "chassis_2", "id": "cable", "intent": "Lets a cable out",
+        "on": { "face": "tub.start" }, "kind": "plain", "diameter_mm": 8,
+        "at": [{ "id": "a", "at_mm": [440, 0] }] });
+    app.make(&[("add_hole", cable)]);
+    let stood = app.bbox("chassis_2", Some("cable[a].wall"));
+    let done = app.make(&[(
+        "split_part",
+        json!({ "part": WHOLE, "cuts": [
+            { "id": "front", "across": "X", "at_mm": 100 },
+            { "id": "rear", "across": "X", "at_mm": 300 },
+        ] }),
+    )]);
+    assert!(
+        !codes(&done).contains(&"FEATURE_LEFT_OUT"),
+        "{:?}",
+        done.warnings
+    );
+    assert_eq!(app.bbox("chassis_3", Some("cable[a].wall")), stood);
+
+    let bar = |id: &str, y: f64| {
+        json!({ "part": "rails", "id": id, "intent": "One of two rails", "on": { "plane": "XY" },
+            "entities": [{ "id": "all", "rect": {
+                "centre_mm": [0, y], "length_mm": 486, "width_mm": 20 } }] })
+    };
+    let rail = |id: &str, profile: &str, body: &str| {
+        json!({ "part": "rails", "id": id, "intent": "One of two rails", "profile": profile,
+            "distance_mm": 12, "operation": "new", "body": body })
+    };
+    app.make(&[
+        ("create_part", json!({ "part": "rails" })),
+        ("add_sketch", bar("left_outline", 40.0)),
+        ("add_extrude", rail("left", "left_outline", "main")),
+        ("add_sketch", bar("right_outline", -40.0)),
+        ("add_extrude", rail("right", "right_outline", "other")),
+    ]);
+    let done = app.make(&[("split_part", json!({ "part": "rails" }))]);
+    let made = Value::Object(done.measure.clone());
+    assert_eq!(made["pieces"].as_array().unwrap().len(), 2, "{made}");
+    assert_eq!(made["joints"][0]["cut"], "c1", "{made}");
+    for half in ["rails_1", "rails_2"] {
+        // Half of each rail, less the number.
+        let volume = app.volume(half);
+        assert!(
+            volume > 2.0 * 243.0 * 20.0 * 12.0 - 40.0,
+            "{half}: {volume}"
+        );
+    }
+}
+
 /// Cuts that somebody names: one that follows a parameter, and one that goes
 /// through one side of it alone.
 #[test]

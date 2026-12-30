@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_checks::orientation::Lying;
-use acw_core::pieces::{self, Joined, NUMBER, PIECE, PieceOf, SPLIT, Split};
+use acw_core::pieces::{self, Joined, MOST_CUTS, NUMBER, PIECE, PieceOf, SPLIT, Split};
 use acw_core::{ChangeSet, Dimension, ProjectState, Why};
 use acw_print::VolumeVerdict;
 use acw_rules::orientation::Axis;
@@ -42,6 +42,7 @@ use crate::tools::split_part::{
 use crate::tools::suggest_joints::{JointKind, SuggestJointsInput};
 use crate::types::BaseAxis;
 
+mod keep;
 mod number;
 mod plan;
 
@@ -128,11 +129,17 @@ pub(crate) fn lies_on_the_plate(call: &Call, model: &ProjectState) -> Result<(),
     if !pieces::is_split(model, part) {
         return Ok(());
     }
+    Err(in_pieces(model, part))
+}
+
+/// The refusal of what takes one part on the plate for `part`, which is
+/// printed in pieces.
+pub(crate) fn in_pieces(model: &ProjectState, part: &str) -> ToolError {
     let pieces: Vec<String> = pieces::of(model, part)
         .into_iter()
         .map(Into::into)
         .collect();
-    Err(because(
+    because(
         invalid(
             "part",
             format!(
@@ -142,11 +149,12 @@ pub(crate) fn lies_on_the_plate(call: &Call, model: &ProjectState) -> Result<(),
         )
         .in_part(part),
         Why::InPieces { pieces },
-    ))
+    )
 }
 
-/// Refuses a call that treats a piece as a part to stand in the assembly or
-/// to mirror: the whole part does that for it.
+/// Refuses a call that treats a piece, or a loose pin or key between two, as
+/// a part to stand in the assembly or to mirror: the whole part does that for
+/// it. A joint that is laid out again may do without its pin.
 pub(crate) fn stands_for_itself(call: &Call, model: &ProjectState) -> Result<(), ToolError> {
     let (field, part) = match call {
         Call::PlacePart(input) => ("part", input.part.as_str()),
@@ -156,12 +164,15 @@ pub(crate) fn stands_for_itself(call: &Call, model: &ProjectState) -> Result<(),
         },
         _ => return Ok(()),
     };
-    match pieces::whole(model, part) {
+    match pieces::stands_for(model, part) {
         None => Ok(()),
         Some(whole) => Err(because(
             invalid(
                 field,
-                format!("{part} is a piece of {whole}, which stands for it: name {whole}"),
+                format!(
+                    "{part} is only there to print {whole} in pieces, and {whole} stands for \
+                     it: name {whole}"
+                ),
             )
             .in_part(part)
             .at_reference(whole),
@@ -205,13 +216,13 @@ pub(crate) fn split(
     Ok(made.outcome(model, part))
 }
 
-/// Refuses what cannot be split: another part's piece, and what nobody
-/// prints.
+/// Refuses what cannot be split: another part's piece or pin, and what
+/// nobody prints.
 fn to_split(model: &ProjectState, part: &str) -> Result<(), ToolError> {
     if model.part(part).is_none() {
         return Err(invalid("part", format!("there is no part {part:?}")));
     }
-    if let Some(whole) = pieces::whole(model, part) {
+    if let Some(whole) = pieces::stands_for(model, part) {
         return Err(change_the_whole("part", part, whole));
     }
     if !is_made(model, part) {
@@ -368,9 +379,8 @@ impl Making<'_> {
                 NoPlan::TooMany => invalid(
                     "part",
                     format!(
-                        "{part} would fall into more than {} pieces; make it smaller, or in \
-                         several parts",
-                        plan::MOST_PIECES
+                        "{part} takes more than {MOST_CUTS} cuts; make it smaller, or in several \
+                         parts"
                     ),
                 )
                 .in_part(&part),
@@ -418,21 +428,29 @@ impl Making<'_> {
         let part = self.part().to_string();
         let said = self.input.intent.as_ref();
         let said = said.map_or("Printed in pieces that fit the plate", |i| i.as_str());
-        let ids = ids(self.model, &part, plan.regions.len());
+        let old = keep::before(self.model, &part);
+        let corners = corners(&self.gate.rebuilt(self.model, &part)?.unwrap_or_default());
+        let new = keep::matched(&old, &plan.regions, &corners.unwrap_or_default());
+        let ids = ids(self.model, &part, &old, &new);
         let mut after = self.model.clone();
-        let change = self.cut(plan, written, &ids, said)?;
+        let change = self.cut(plan, written, (&old, &new, &ids), said)?;
         after.apply(&change).map_err(from_core)?;
 
+        let states = (self.model, &mut after);
+        let own = (&new[..], &plan.regions[..], &ids[..]);
+        let mut made = Made {
+            warnings: keep::features(self.gate, states, &part, &old, own)?,
+            ..Made::default()
+        };
         for id in &ids {
             lay(self.gate, &mut after, id)?;
         }
-        let mut made = Made::default();
         let mut joints = Vec::new();
         for (i, j, cut) in plan::meetings(plan) {
             let wish = written.get(&cut).map(|(_, wish)| wish.clone());
             let ask = Ask {
                 whole: &part,
-                id: format!("{part}_joint_{}_{}", i + 1, j + 1),
+                id: joint_id(&part, [new[i].number, new[j].number]),
                 cut,
                 between: [&ids[i], &ids[j]],
                 wish: wish.unwrap_or_default(),
@@ -469,7 +487,7 @@ impl Making<'_> {
         for id in &ids {
             lay(self.gate, &mut after, id)?;
         }
-        for (number, id) in (1..).zip(&ids) {
+        for (number, id) in new.iter().map(|new| new.number).zip(&ids) {
             let numbered = number::engrave(self.gate, &mut after, self.ctx, (id, number), said)?;
             if numbered.is_none() {
                 made.warnings.push(no_number(id));
@@ -485,6 +503,7 @@ impl Making<'_> {
             }
             made.pieces.push(printed);
         }
+        made.pieces.sort_by_key(|piece| piece.number);
         made.cuts = plan
             .planes
             .iter()
@@ -502,13 +521,13 @@ impl Making<'_> {
         Ok(made)
     }
 
-    /// The change that cuts the part: where it is cut, and its pieces with
-    /// nothing of their own but what somebody added to them by hand.
+    /// The change that cuts the part: where it is cut, and its pieces without
+    /// a feature of their own.
     fn cut(
         &self,
         plan: &Plan,
         written: &Written,
-        ids: &[String],
+        (old, new, ids): (&[keep::Old], &[keep::New], &[String]),
         said: &str,
     ) -> Result<ChangeSet, ToolError> {
         let (model, part) = (self.model, self.part());
@@ -543,22 +562,23 @@ impl Making<'_> {
         let mut intent = record(Some(part), said, self.ctx);
         intent.feature = Some(SPLIT.to_string());
         change = change.add_intent(&why, intent);
-        let old = Split::read(model.part(part).unwrap_or(&Value::Null)).unwrap_or_default();
-        for ((number, id), region) in (1..).zip(ids).zip(&plan.regions) {
+        for ((new, id), region) in new.iter().zip(ids).zip(&plan.regions) {
             let link = PieceOf {
                 of: part.to_string(),
-                number,
+                number: new.number,
                 sides: region.sides.clone(),
                 intent: why.clone(),
             };
-            let graph = match model.part(id) {
-                None => pieces::graph(id, "", &link),
-                Some(graph) => {
-                    let mut graph = bare(graph, &old.joints);
-                    graph[PIECE] = json!(link);
-                    graph
+            let mut graph = pieces::graph(id, "", &link);
+            if let Some(was) = new.was
+                && let Some(fields) = old[was].graph.as_object()
+            {
+                for (key, value) in fields {
+                    if graph.get(key).is_none() || key == "name" {
+                        graph[key] = value.clone();
+                    }
                 }
-            };
+            }
             change = change.set_part(id, graph);
         }
         Ok(change)
@@ -602,6 +622,15 @@ fn no_number(part: &str) -> Warning {
         .saying(format!("no flat face of {part} has room for its number"))
 }
 
+fn no_joint([a, b]: [&str; 2]) -> Warning {
+    Warning::new("JOINT_LEFT_OUT")
+        .in_part(a)
+        .at_reference(b)
+        .saying(format!(
+            "no joint fits the cut between {a} and {b}; glue the faces together, or move the cut"
+        ))
+}
+
 /// What a call made.
 #[derive(Default)]
 struct Made {
@@ -640,12 +669,17 @@ impl Made {
     }
 }
 
-/// The ids of the pieces of `part`: its own with the number after it, unless
-/// another part is called so.
-fn ids(model: &ProjectState, part: &str, count: usize) -> Vec<String> {
+/// The ids of the `new` pieces of `part`. One that was there before has its
+/// own, and any other the part's with its number after it, unless another
+/// part is called so.
+fn ids(model: &ProjectState, part: &str, old: &[keep::Old], new: &[keep::New]) -> Vec<String> {
     let own = |id: &str| pieces::whole(model, id) == Some(part);
-    (1..=count)
-        .map(|n| {
+    new.iter()
+        .map(|new| {
+            if let Some(was) = new.was.filter(|_| new.same) {
+                return old[was].id.clone();
+            }
+            let n = new.number;
             let plain = format!("{part}_{n}");
             let other = (1..).map(|k| match k {
                 1 => format!("{part}_piece_{n}"),
@@ -657,6 +691,11 @@ fn ids(model: &ProjectState, part: &str, count: usize) -> Vec<String> {
                 .unwrap_or_default()
         })
         .collect()
+}
+
+/// The id of the joint between the pieces of `part` with these numbers.
+fn joint_id(part: &str, [a, b]: [u32; 2]) -> String {
+    format!("{part}_joint_{a}_{b}")
 }
 
 /// The parts a split of `part` made: its pieces, and the pins and keys of
@@ -840,10 +879,15 @@ impl Ask<'_> {
         };
         let [a, b] = self.pieces(after);
         let input: SuggestJointsInput = read(json!({ "a": a, "b": b, "comes_apart": false }))?;
-        let found = joints::suggested(gate, after, &input)?;
-        if found.length_mm < SEAM_MM || found.thickness_mm < SEAM_MM {
-            return Ok(none(Vec::new()));
-        }
+        let options = match joints::suggested(gate, after, &input) {
+            Ok(found) if found.length_mm < SEAM_MM || found.thickness_mm < SEAM_MM => {
+                return Ok(none(Vec::new()));
+            }
+            Ok(found) => found.joints,
+            // Nothing is left of the cut's face that could be joined.
+            Err(err) if err.code == ErrorCode::InvalidInput => Vec::new(),
+            Err(err) => return Err(err),
+        };
         if self.wish.kind.is_some() && self.named {
             let field = self
                 .wish
@@ -853,7 +897,7 @@ impl Ask<'_> {
             refused.field = Some(field);
             return Err(refused);
         }
-        let mut fits: Vec<(bool, JointKind)> = (found.joints.iter())
+        let mut fits: Vec<(bool, JointKind)> = (options.iter())
             .filter(|option| option.fits && option.kind != first)
             .map(|option| (!option.recommended, option.kind))
             .collect();
@@ -863,16 +907,7 @@ impl Ask<'_> {
                 return Ok(joint);
             }
         }
-        let [a, b] = self.between;
-        Ok(none(vec![
-            Warning::new("JOINT_LEFT_OUT")
-                .in_part(a)
-                .at_reference(b)
-                .saying(format!(
-                    "no joint fits the cut between {a} and {b}; glue the faces together, or \
-                     move the cut"
-                )),
-        ]))
+        Ok(none(vec![no_joint(self.between)]))
     }
 
     /// The two pieces by their faces at the cut, as the joint tools take
@@ -1075,36 +1110,86 @@ fn renew(
             Ok(_) => {}
         }
     }
-    let mut moved = BTreeSet::new();
-    for joint in &split.joints {
-        for part in &joint.between {
-            if !cut_as_it_was(gate, (&was, &is), part, &joint.cut)? {
-                moved.insert(joint.id.clone());
-            }
+    let open = without_joint(gate, &is, whole, &split)?;
+    let mut moved = |cut: &str, [a, b]: &[String; 2]| -> Result<bool, ToolError> {
+        let states = (&was, &is);
+        Ok(!(cut_as_it_was(gate, states, a, cut)? && cut_as_it_was(gate, states, b, cut)?))
+    };
+    let (mut old, mut kept, mut again) = (Vec::new(), Vec::new(), Vec::new());
+    for joint in split.joints {
+        if moved(&joint.cut, &joint.between)? {
+            old.push(joint);
+        } else {
+            kept.push(joint);
         }
     }
-    if !moved.is_empty() {
-        relay(gate, after, ctx, whole, (split.joints, &moved), warnings)?;
+    for (cut, between) in open {
+        if moved(&cut, &between)? {
+            again.push((cut, between));
+        }
+    }
+    if !(old.is_empty() && again.is_empty()) {
+        relay(gate, after, ctx, whole, (old, kept, again), warnings)?;
     }
     renumber(gate, (before, after), ctx, whole, warnings)
 }
 
-/// Lays out the joints `moved` of `whole` again.
+/// Two pieces that meet at a cut, and the cut.
+type Pair = (String, [String; 2]);
+
+/// The pieces of `whole` that meet and have no joint: none fitted there, or
+/// they only touched. `plain` has them with nothing of their own.
+fn without_joint(
+    gate: &mut Gate,
+    plain: &ProjectState,
+    whole: &str,
+    split: &Split,
+) -> Result<Vec<Pair>, ToolError> {
+    let parts = pieces::of(plain, whole);
+    let mut plan = Plan::default();
+    for part in &parts {
+        let rebuilt = gate.rebuilt(plain, part)?.unwrap_or_default();
+        let mut region = Region::whole(corners(&rebuilt).unwrap_or_default());
+        let link = plain.part(part).and_then(PieceOf::read);
+        region.sides = link.map(|link| link.sides).unwrap_or_default();
+        plan.regions.push(region);
+    }
+    plan.planes = (split.cuts.iter())
+        .map(|cut| Plane {
+            id: cut.id.clone(),
+            axis: cut.across,
+            at_mm: 0.0,
+            within: cut.within.clone(),
+        })
+        .collect();
+    let pairs = plan::meetings(&plan)
+        .into_iter()
+        .map(|(i, j, cut)| (cut, [parts[i], parts[j]].map(str::to_string)));
+    let has_one = |(cut, between): &Pair| {
+        let mut joints = split.joints.iter();
+        joints.any(|joint| joint.cut == *cut && joint.between == *between)
+    };
+    Ok(pairs.filter(|pair| !has_one(pair)).collect())
+}
+
+/// Lays out the joints `old` of `whole` again, and tries once more to join
+/// the pieces in `open`, which had none. The joints in `kept` stay.
 fn relay(
     gate: &mut Gate,
     after: &mut ProjectState,
     ctx: &Context,
     whole: &str,
-    (joints, moved): (Vec<Joined>, &BTreeSet<String>),
+    (old, mut kept, open): (Vec<Joined>, Vec<Joined>, Vec<Pair>),
     warnings: &mut Vec<Warning>,
 ) -> Result<(), ToolError> {
     // The old ends go first, with the numbers that may stand on a lug of
     // theirs, so each joint finds its pieces as they are without them.
-    let (old, mut kept): (Vec<Joined>, Vec<Joined>) = joints
-        .into_iter()
-        .partition(|joint| moved.contains(&joint.id));
     let mut change = ChangeSet::default();
-    let parts: BTreeSet<String> = old.iter().flat_map(|j| j.between.clone()).collect();
+    let parts: BTreeSet<String> = (old.iter().map(|joint| &joint.between))
+        .chain(open.iter().map(|(_, between)| between))
+        .flatten()
+        .cloned()
+        .collect();
     for part in &parts {
         let mut graph = after.part(part).cloned().unwrap_or_default();
         if let Some(features) = graph["features"].as_array_mut() {
@@ -1138,7 +1223,8 @@ fn relay(
         };
         let built = ask.join(gate, after, ctx, &said)?;
         let Some((mut new, _)) = built.joined else {
-            warnings.extend(built.result.warnings);
+            // Also where the pieces only touch now: they had one.
+            warnings.push(no_joint([a, b]));
             if let Some(loose) = &joint.loose {
                 let gone = without(ChangeSet::default(), after, std::slice::from_ref(loose));
                 after.apply(&gone).map_err(from_core)?;
@@ -1146,14 +1232,29 @@ fn relay(
             continue;
         };
         new.named = joint.named && new.kind == joint.kind;
-        let (code, how) = if new.kind == joint.kind {
-            ("JOINT_PLACED_ANEW", "was laid out again")
-        } else {
-            ("JOINT_CHANGED", "is of another kind now")
-        };
-        let text = format!("the cut between {a} and {b} has another outline, so their joint {how}");
-        warnings.push(Warning::new(code).in_part(a).at_reference(b).saying(text));
+        warnings.push(match new.kind == joint.kind {
+            true => laid_anew("JOINT_PLACED_ANEW", [a, b], "was laid out again"),
+            false => laid_anew("JOINT_CHANGED", [a, b], "is of another kind now"),
+        });
         kept.push(new);
+    }
+    for (cut, between) in open {
+        let number = |part: &String| Some(PieceOf::read(after.part(part)?)?.number);
+        let numbers = between.each_ref().map(|part| number(part).unwrap_or(0));
+        let [a, b] = &between;
+        let ask = Ask {
+            whole,
+            id: joint_id(whole, numbers),
+            cut,
+            between: [a, b],
+            wish: Wish::default(),
+            named: false,
+        };
+        // Where still none fits, it was said before.
+        if let Some((new, _)) = ask.join(gate, after, ctx, &said)?.joined {
+            warnings.push(laid_anew("JOINT_PLACED_ANEW", [a, b], "is there again"));
+            kept.push(new);
+        }
     }
     kept.sort_by(|a, b| a.id.cmp(&b.id));
     write_joints(after, whole, &kept)?;
@@ -1161,6 +1262,11 @@ fn relay(
         lay(gate, after, part)?;
     }
     Ok(())
+}
+
+fn laid_anew(code: &str, [a, b]: [&str; 2], how: &str) -> Warning {
+    let text = format!("the cut between {a} and {b} has another outline, so their joint {how}");
+    Warning::new(code).in_part(a).at_reference(b).saying(text)
 }
 
 /// Gives each piece of `whole` a number that has none now, or whose number
@@ -1181,7 +1287,10 @@ fn renumber(
         .into_iter()
         .map(Into::into)
         .collect();
-    for (number, part) in (1..).zip(&parts) {
+    for part in &parts {
+        let Some(link) = after.part(part).and_then(PieceOf::read) else {
+            continue;
+        };
         if numbered(after, part) {
             match gate.rebuilt(after, part) {
                 Err(err) if lasting(&err) && err.feature.as_deref() == Some(NUMBER) => {}
@@ -1198,7 +1307,7 @@ fn renumber(
             continue;
         }
         let said = "The number of the piece";
-        if number::engrave(gate, after, ctx, (part, number), said)?.is_none() {
+        if number::engrave(gate, after, ctx, (part, link.number), said)?.is_none() {
             warnings.push(no_number(part));
         }
     }

@@ -99,7 +99,7 @@ pub fn of(state: &ProjectState, built: &BTreeMap<&str, Built<'_>>, stood: &[Stoo
     // (F-704, F-404).
     // A part that is printed in pieces counts as itself (F-803).
     let counts =
-        |part: &&str| is_made(state, part) && acw_core::pieces::whole(state, part).is_none();
+        |part: &&str| is_made(state, part) && acw_core::pieces::stands_for(state, part).is_none();
     for part in state.part_ids().filter(counts) {
         let measured = measured(built, part);
         let weight = measured.and_then(|measured| weighed(&mut weigher, part, measured));

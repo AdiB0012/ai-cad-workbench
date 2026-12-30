@@ -4252,6 +4252,8 @@
   "warning.jointsAlone.text": "The moving joints move the original alone. Give {part} joints of its own in Assemble mode.",
   "warning.jointLeftOut.label": "No joint",
   "warning.jointLeftOut.text": "No joint fits the cut between {part} and {other}. Glue the faces together.",
+  "warning.featureLeftOut.label": "Feature left out",
+  "warning.featureLeftOut.text": "{feature} was on one piece alone, and it cannot be built on the new pieces. Undo brings it back.",
   "warning.numberLeftOut.label": "No number",
   "warning.numberLeftOut.text": "No flat face of {part} has room for its number. Mark it by hand after the print.",
   "warning.pieceTooBig.label": "Piece too big",

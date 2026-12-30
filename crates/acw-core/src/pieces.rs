@@ -192,6 +192,13 @@ pub fn joint_of<'s>(state: &'s ProjectState, part: &str) -> Option<(&'s str, Joi
     })
 }
 
+/// The part that stands in the project for `part`, which only exists because
+/// of how that one is printed: the whole of a piece, and of the loose pin or
+/// key of a joint between two.
+pub fn stands_for<'s>(state: &'s ProjectState, part: &str) -> Option<&'s str> {
+    whole(state, part).or_else(|| Some(joint_of(state, part)?.0))
+}
+
 /// Whether `part` is printed as its pieces and not as itself.
 pub fn is_split(state: &ProjectState, part: &str) -> bool {
     state

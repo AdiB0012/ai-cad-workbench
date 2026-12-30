@@ -4252,6 +4252,8 @@
   "warning.jointsAlone.text": "Die beweglichen Gelenke bewegen nur das Original. Geben Sie {part} im Modus Baugruppe eigene Gelenke.",
   "warning.jointLeftOut.label": "Keine Verbindung",
   "warning.jointLeftOut.text": "Keine Verbindung passt an den Schnitt zwischen {part} und {other}. Kleben Sie die Flächen zusammen.",
+  "warning.featureLeftOut.label": "Feature weggelassen",
+  "warning.featureLeftOut.text": "{feature} war nur an einem Stück und lässt sich an den neuen Stücken nicht bauen. Rückgängig bringt es zurück.",
   "warning.numberLeftOut.label": "Keine Nummer",
   "warning.numberLeftOut.text": "Keine ebene Fläche von {part} hat Platz für seine Nummer. Markieren Sie es nach dem Druck von Hand.",
   "warning.pieceTooBig.label": "Stück zu groß",

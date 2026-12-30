@@ -286,6 +286,13 @@ pub fn rename_parameter(
         if let Some(err) = failed {
             return Err(err);
         }
+        // Where the part is cut (F-803).
+        if let Some(mut split) = pieces::Split::read(&graph) {
+            for cut in &mut split.cuts {
+                cut.at = follow(&cut.at)?;
+            }
+            graph[pieces::SPLIT] = json!(split);
+        }
         change = change.set_part(&part, graph);
     }
     for element in &used.elements {

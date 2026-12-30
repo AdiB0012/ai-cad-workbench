@@ -27,7 +27,8 @@ const PLATE: &str = "deck";
 type Corners = [[f64; 3]; 2];
 
 /// A stand-in for the worker: a part is the box of its first extrude, between
-/// the cuts of a piece. Holes and letters have names and take nothing away.
+/// the cuts of a piece. Holes and letters have names and take nothing away,
+/// and a hole goes where its face is.
 #[derive(Clone, Default)]
 struct Kernel {
     /// Answers every question about the cuts with this in place of the box.
@@ -100,6 +101,13 @@ fn frame(request: &Value, face: &str) -> ([f64; 3], [[f64; 3]; 3]) {
     )
 }
 
+/// Where the point of a hole lies, given in the frame of its face.
+fn spot(request: &Value, hole: &Value, point: &Value) -> [f64; 3] {
+    let (at, [x, y, _]) = frame(request, hole["on"]["face"].as_str().unwrap());
+    let point = numbers(&point["at_mm"]);
+    std::array::from_fn(|i| at[i] + point[0] * x[i] + point[1] * y[i])
+}
+
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
@@ -125,9 +133,18 @@ impl Geometry for Kernel {
                         .map(|s| format!("{id}[{}].face", s["cut"].as_str().unwrap()))
                         .collect()
                 }
-                _ => list("points")
-                    .map(|p| format!("{id}[{}].wall", p["id"].as_str().unwrap()))
-                    .collect(),
+                kind => {
+                    let on = |at: [f64; 3]| (0..3).all(|i| at[i] >= low[i] && at[i] <= high[i]);
+                    let mut points = list("points");
+                    if kind == "hole" && points.any(|p| !on(spot(request, feature, p))) {
+                        return Err(ToolError::invalid("points", "a point lies off the face")
+                            .in_part(part)
+                            .at_feature(id));
+                    }
+                    list("points")
+                        .map(|p| format!("{id}[{}].wall", p["id"].as_str().unwrap()))
+                        .collect()
+                }
             };
             made.push(json!({ "id": id, "faces_made": names }));
         }
@@ -238,6 +255,22 @@ impl Geometry for Kernel {
                     "normal": ways[2], "body": "main",
                     "loops_mm": [[[u0, v0], [u1, v0], [u1, v1], [u0, v1]]],
                     "bbox_mm": { "min": low, "max": high } } })
+            }
+            "bbox" => {
+                let face = measure["refs"][0]["face"].as_str().unwrap();
+                let features = request["features"].as_array().unwrap().iter();
+                let mut points = features.flat_map(|feature| {
+                    let points = feature["points"].as_array().into_iter().flatten();
+                    points.map(move |point| (feature, point))
+                });
+                let (hole, point) = points
+                    .find(|(feature, point)| {
+                        let [id, at] = [&feature["id"], &point["id"]].map(|v| v.as_str().unwrap());
+                        face == format!("{id}[{at}].wall")
+                    })
+                    .unwrap();
+                let at = spot(request, hole, point);
+                json!({ "bbox_mm": { "min": at, "max": at } })
             }
             "inside" => json!({ "inside": on("points_mm"), "onward": on("onward_mm") }),
             other => panic!("the stand-in does not know the question {other}"),
@@ -512,6 +545,13 @@ fn what_a_piece_takes_from_the_whole_plate_is_changed_there() {
             "place_part",
             json!({ "part": "deck_1", "on": { "skeleton": "table" } }),
         ),
+        // A joint that is laid out again may do without its pin.
+        (
+            "place_part",
+            json!({ "part": PIN, "on": { "skeleton": "table" } }),
+        ),
+        ("mirror_part", json!({ "part": "other", "of": PIN })),
+        ("split_part", json!({ "part": PIN })),
     ];
     for (tool, input) in refusals {
         if tool == "set_skeleton" {
@@ -533,6 +573,169 @@ fn what_a_piece_takes_from_the_whole_plate_is_changed_there() {
     // Split again, it keeps the hole, and the joint and number are there once.
     bench.done("split_part", json!({ "part": PLATE }));
     assert_eq!(bench.own("deck_1").len(), 3, "{:?}", bench.own("deck_1"));
+}
+
+/// F-804: a piece between the same cuts is the same piece, and what somebody
+/// added to one piece alone stays where it is in the part.
+#[test]
+fn what_a_piece_has_for_itself_stays_in_its_place_when_the_cuts_move() {
+    let mut bench = Bench::split();
+    let peg = |part: &str, id: &str, x: f64| {
+        json!({ "part": part, "id": id, "intent": "Hangs it up", "kind": "plain",
+            "diameter_mm": 4, "on": { "face": "body.end" }, "at": [{ "id": "a", "at_mm": [x, 0] }] })
+    };
+    let number = |bench: &Bench, part: &str| {
+        pieces::PieceOf::read(bench.state().part(part).unwrap())
+            .unwrap()
+            .number
+    };
+    let cuts = |at: &[f64]| {
+        let cuts = at.iter().enumerate();
+        let cuts = cuts
+            .map(|(n, at)| json!({ "id": format!("n{n}"), "across": "X", "at_mm": at }))
+            .collect::<Vec<_>>();
+        json!({ "part": PLATE, "cuts": cuts })
+    };
+    bench.done("add_hole", peg("deck_2", "peg", 460.0));
+    bench.done("add_hole", peg("deck_2", "hook", 260.0));
+    bench.done("set_name", json!({ "part": "deck_2", "name": "Rear end" }));
+    let name = |bench: &Bench, part: &str| bench.state().part(part).unwrap()["name"].clone();
+
+    // The front half in two: the rear one is what it was, with its number.
+    bench.done("split_part", cuts(&[100.0, 243.0]));
+    assert_eq!(
+        pieces::of(bench.state(), PLATE),
+        ["deck_1", "deck_2", "deck_3"]
+    );
+    assert_eq!((number(&bench, "deck_2"), number(&bench, "deck_3")), (2, 3));
+    assert_eq!(name(&bench, "deck_2"), "Rear end");
+    let has = |bench: &Bench, part: &str| -> Vec<String> {
+        let own = bench.own(part).into_iter();
+        own.filter(|id| ["peg", "hook"].contains(id))
+            .map(String::from)
+            .collect()
+    };
+    assert_eq!(has(&bench, "deck_2"), ["peg", "hook"]);
+    let joints = bench.split_of(PLATE).joints;
+    let pairs: Vec<(&str, [&str; 2])> = joints
+        .iter()
+        .map(|j| (j.id.as_str(), j.between.each_ref().map(String::as_str)))
+        .collect();
+    assert!(
+        pairs.contains(&("deck_joint_3_2", ["deck_3", "deck_2"])),
+        "{pairs:?}"
+    );
+
+    // Other cuts: the name goes to the piece that lies there most, and each
+    // hole to the one it is in.
+    bench.undo();
+    let done = bench.done("split_part", cuts(&[100.0, 300.0]));
+    assert!(!codes(&done).contains(&"FEATURE_LEFT_OUT"));
+    assert_eq!(name(&bench, "deck_3"), "Rear end");
+    assert_eq!(name(&bench, "deck_2"), "");
+    assert_eq!(has(&bench, "deck_2"), ["hook"]);
+    assert_eq!(has(&bench, "deck_3"), ["peg"]);
+
+    // Two of one name in one piece: the second one has no place.
+    bench.undo();
+    bench.done("add_hole", peg("deck_1", "peg", 200.0));
+    let done = bench.done("split_part", cuts(&[100.0]));
+    let left: Vec<_> = done
+        .warnings
+        .iter()
+        .filter(|w| w.code == "FEATURE_LEFT_OUT")
+        .map(|w| (w.part.as_deref(), w.feature.as_deref()))
+        .collect();
+    assert_eq!(left, [(Some(PLATE), Some("peg"))]);
+    assert_eq!(has(&bench, "deck_2"), ["peg", "hook"]);
+}
+
+/// The whole deck lies on no build plate once its pieces do.
+#[test]
+fn a_part_in_pieces_leaves_the_build_plates() {
+    let mut bench = Bench::new();
+    bench.done(
+        "set_parameter",
+        json!({ "name": "length", "value": "200 mm" }),
+    );
+    let arrange = |part: &str| json!({ "pieces": [{ "part": part, "count": 1 }] });
+    let on = |bench: &Bench| -> Vec<String> {
+        let state = bench.state();
+        let plates = state.plates().standing(state);
+        let pieces = plates.iter().flat_map(|plate| &plate.pieces);
+        pieces.map(|piece| piece.part.clone()).collect()
+    };
+    bench.done("arrange_plates", arrange(PLATE));
+    assert_eq!(on(&bench), [PLATE]);
+    bench.done(
+        "split_part",
+        json!({ "part": PLATE, "cuts": [{ "id": "c", "across": "X", "at_mm": 100 }] }),
+    );
+    assert_eq!(on(&bench), [""; 0]);
+    let in_pieces = Some(Why::InPieces {
+        pieces: PIECES.map(String::from).to_vec(),
+    });
+    let err = bench.refused("arrange_plates", arrange(PLATE));
+    assert_eq!(err.why, in_pieces);
+    let err = bench.refused("change_plates", json!({ "place": { "part": PLATE } }));
+    assert_eq!(err.why, in_pieces);
+    bench.done("arrange_plates", arrange("deck_1"));
+    assert_eq!(on(&bench), ["deck_1"]);
+}
+
+#[test]
+fn a_parameter_that_a_cut_goes_by_can_be_renamed() {
+    let mut bench = Bench::new();
+    let half = json!({ "expr": "length / 2" });
+    bench.done(
+        "split_part",
+        json!({ "part": PLATE, "cuts": [{ "id": "c", "across": "X", "at_mm": half }] }),
+    );
+    bench.done(
+        "add_hole",
+        json!({ "part": "deck_1", "id": "peg", "intent": "Hangs it up", "kind": "plain",
+            "diameter_mm": 4, "on": { "face": "body.end" },
+            "at": [{ "id": "a", "at_mm": [{ "expr": "length / 8" }, 0] }] }),
+    );
+    let done = bench.done(
+        "rename_parameter",
+        json!({ "name": "length", "to": "span" }),
+    );
+    assert_eq!(
+        done.measure["used_by"],
+        json!(["deck/outline", "deck/c", "deck_1/peg"])
+    );
+    assert_eq!(bench.split_of(PLATE).cuts[0].at, "span / 2");
+    bench.done(
+        "set_parameter",
+        json!({ "name": "span", "value": "480 mm" }),
+    );
+}
+
+/// A joint that found no room is there again once there is some.
+#[test]
+fn a_joint_goes_and_comes_with_the_room_for_it() {
+    let mut bench = Bench::split();
+    let mut wall = |value: &str| {
+        let done = bench.done("set_parameter", json!({ "name": "wall", "value": value }));
+        let joints = bench.split_of(PLATE).joints.len();
+        let pin = bench.parts().contains(&PIN);
+        let codes: Vec<String> = codes(&done).into_iter().map(String::from).collect();
+        (codes, joints, pin)
+    };
+    let (codes, joints, pin) = wall("0.8 mm");
+    assert!(codes.contains(&"JOINT_LEFT_OUT".to_string()), "{codes:?}");
+    assert_eq!((joints, pin), (0, false));
+    // Still none: that was said before.
+    let (codes, joints, _) = wall("0.7 mm");
+    assert!(!codes.contains(&"JOINT_LEFT_OUT".to_string()), "{codes:?}");
+    assert_eq!(joints, 0);
+    let (codes, joints, pin) = wall("6 mm");
+    assert!(
+        codes.contains(&"JOINT_PLACED_ANEW".to_string()),
+        "{codes:?}"
+    );
+    assert_eq!((joints, pin), (1, true));
 }
 
 #[test]
@@ -588,6 +791,14 @@ fn a_cut_that_does_nothing_good_is_refused_with_the_reason() {
     let err = bench.refused("split_part", json!({ "part": PLATE }));
     assert_eq!(err.why, Some(Why::NoCut));
     *bench.kernel.stations.lock().unwrap() = None;
+
+    // Nor in more pieces than its file holds cuts for.
+    bench.done(
+        "set_parameter",
+        json!({ "name": "length", "value": "3500 mm" }),
+    );
+    let err = bench.refused("split_part", json!({ "part": PLATE }));
+    assert!(err.message.contains("12 cuts"), "{}", err.message);
 
     // A part that fits in one piece is only split when somebody says where.
     bench.done(

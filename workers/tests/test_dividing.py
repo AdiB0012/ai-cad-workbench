@@ -59,6 +59,35 @@ def test_a_half_ring_falls_apart_at_its_tips() -> None:
     assert one["boxes_mm"][0][0][0] == pytest.approx(0.0)
 
 
+def test_two_bodies_beside_each_other_are_no_looser_for_a_cut() -> None:
+    # Two bars of 60 mm, as two bodies and as two lumps of one.
+    first = [sketch("s", rect("o", -30.0, 0.0, 30.0, 10.0)), extrude("bar", "s", 5.0)]
+    second = sketch("t", rect("i", -30.0, 20.0, 30.0, 30.0))
+    for other in (extrude("beside", "t", 5.0, body="other"), extrude("beside", "t", 5.0, "add")):
+        params = part(*first, second, other)
+        [one] = asked(params, [0.0])["cuts"]
+        assert (one["islands"], one["lumps"]) == (2, [1, 1])
+        assert one["area_mm2"] == pytest.approx(2 * 10.0 * 5.0)
+        assert one["boxes_mm"][1] == [pytest.approx([0.0, 0.0, 0.0]), pytest.approx([30.0, 30.0, 5.0])]
+        for side in ("before", "after"):
+            rebuild_part(piece(params, cut(0.0, side)))
+    # A longer bar beside a short one: where the cut meets one of them, the
+    # other one lies on its side.
+    [one] = asked(part(*first, sketch("t", rect("i", -30.0, 20.0, 90.0, 30.0)),
+                       extrude("beside", "t", 5.0, body="other")), [40.0])["cuts"]
+    assert (one["islands"], one["lumps"]) == (1, [1, 1])
+    assert one["boxes_mm"][0][0] == pytest.approx([-30.0, 0.0, 0.0])
+
+
+def test_a_body_that_falls_apart_beside_another_one_is_told() -> None:
+    bar = [sketch("b", rect("o", -30.0, 40.0, 30.0, 50.0)), extrude("other", "b", 5.0, body="other")]
+    half: list[list[float | None]] = [[0.0, None], [None, None], [None, None]]
+    ring = frame()
+    ring["features"].extend(bar)
+    [one] = asked(ring, [10.0], between=half)["cuts"]
+    assert (one["islands"], one["lumps"]) == (3, [2, 1])
+
+
 def test_a_tube_is_cut_in_one_island_round_its_hole() -> None:
     tube = part(sketch("s", [circle("c", 0.0, 0.0, 30.0)]), extrude("rod", "s", 40.0),
                 sketch("t", [circle("c", 0.0, 0.0, 20.0)]), extrude("bore", "t", 40.0, "cut"))

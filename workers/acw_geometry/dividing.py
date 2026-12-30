@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -21,12 +22,13 @@ from numpy.typing import NDArray
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.TopAbs import TopAbs_SOLID
 from OCP.TopoDS import TopoDS_Shape
 from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 
 from acw_geometry.facets import read
-from acw_geometry.naming import faces_of
+from acw_geometry.naming import faces_of, subshapes
 from acw_geometry.rebuild import Body, Replay, block_between
 
 Floats = NDArray[np.float64]
@@ -73,24 +75,22 @@ def cuts(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
     axis = ACROSS.index(spec["across"])
     low = [-math.inf if ends[0] is None else float(ends[0]) for ends in spec["between_mm"]]
     high = [math.inf if ends[1] is None else float(ends[1]) for ends in spec["between_mm"]]
-    shapes = []
+    bodies = []
     for _, body in sorted(state.bodies.items()):
         shape = _part_of(body.shape, low, high)
-        if shape is not None:
-            shapes.append(shape)
-    meshes = [_mesh(shape)[0] for shape in shapes]
-    meshes = [mesh for mesh in meshes if len(mesh[1])]
-    if not meshes:
+        solids = [] if shape is None else subshapes(shape, TopAbs_SOLID)
+        meshes = [mesh for mesh in (_mesh(solid)[0] for solid in solids) if len(mesh[1])]
+        if meshes:
+            bodies.append((len(subshapes(body.shape, TopAbs_SOLID)), meshes))
+    if not bodies:
         return {"box_mm": None, "cuts": []}
-    count = np.cumsum([0, *(len(points) for points, _ in meshes)])
-    points = np.concatenate([points for points, _ in meshes])
-    corners = np.concatenate([tris + n for (_, tris), n in zip(meshes, count, strict=False)])
+    points = np.concatenate([points for _, meshes in bodies for points, _ in meshes])
     details = _details(state, axis, low, high, spec["small_mm"])
     clear = spec["clear_mm"]
     out = []
     for at in spec["at_mm"]:
         near = sorted({name for name, a, b in details if a - clear < at < b + clear})
-        out.append({"at_mm": at, **_cut(points, corners, axis, float(at)), "details": near})
+        out.append({"at_mm": at, **_across(bodies, axis, float(at)), "details": near})
     return {"box_mm": _box(points), "cuts": out}
 
 
@@ -166,17 +166,60 @@ def _joined(count: int, links: Iterable[tuple[Ints, Ints]]) -> Ints:
     return np.asarray(connected_components(graph, directed=False)[1], dtype=np.int64)
 
 
-def _cut(points: Floats, corners: Ints, axis: int, at: float) -> dict[str, Any]:
-    """What the plane at `at` does to the mesh."""
+def _across(bodies: Sequence[tuple[int, Sequence[tuple[Floats, Ints]]]], axis: int,
+            at: float) -> dict[str, Any]:
+    """What the plane at `at` does to the bodies, each given by how many lumps
+    the whole of it has and by the meshes of those that lie here.
+
+    `lumps` is 1 on a side where nothing comes loose. What was loose before,
+    such as two bodies side by side, does not count, as for `do_cut_piece`.
+    """
+    area, islands, lumps = 0.0, 0, [1, 1]
+    sides: tuple[list[Floats], list[Floats]] = ([], [])
+    for had, meshes in bodies:
+        kept = [0, 0]
+        for points, corners in meshes:
+            made = _cut(points, corners, axis, at)
+            if made is None:
+                side = int(points[:, axis].mean() > at)
+                kept[side] += 1
+                sides[side].append(points)
+                continue
+            area += made.area
+            islands += made.islands
+            for side in (0, 1):
+                kept[side] += made.lumps[side]
+                sides[side].append(made.points[side])
+        lumps = [max(most, 1 + n - had) for most, n in zip(lumps, kept, strict=True)]
+    if not islands:
+        return {"area_mm2": 0.0, "islands": 0, "lumps": [0, 0], "boxes_mm": [None, None]}
+    return {"area_mm2": area, "islands": islands, "lumps": lumps,
+            "boxes_mm": [_box(np.concatenate(side)) for side in sides]}
+
+
+@dataclass(frozen=True)
+class _Cut:
+    """What a plane does to one solid that it goes through."""
+
+    area: float
+    islands: int
+    # In how many lumps it falls before the plane and after it,
+    lumps: tuple[int, int]
+    # and the points there.
+    points: tuple[Floats, Floats]
+
+
+def _cut(points: Floats, corners: Ints, axis: int, at: float) -> _Cut | None:
+    """What the plane at `at` does to the mesh of a solid, or None when all of
+    it lies on one side."""
     away = points[:, axis] - at
     # A corner on the plane counts as just after it.
     away = np.where(away == 0, 1e-9, away)
     after = away > 0
     over = after[corners]
     hit = np.flatnonzero(over.any(axis=1) & ~over.all(axis=1))
-    nothing = {"area_mm2": 0.0, "islands": 0, "lumps": [0, 0], "boxes_mm": [None, None]}
     if not len(hit):
-        return nothing
+        return None
     tris, over = corners[hit], over[hit]
     alone = np.where(over.sum(axis=1) == 1, over.argmax(axis=1), (~over).argmax(axis=1))
     rows = np.arange(len(hit))
@@ -204,7 +247,7 @@ def _cut(points: Floats, corners: Ints, axis: int, at: float) -> dict[str, Any]:
     around = [i for i in range(len(loops)) if area[i] > LEAST_MM2]
     holes = [i for i in range(len(loops)) if area[i] < -LEAST_MM2]
     if not around:
-        return nothing
+        return None
     # Which island each hole is in: the smallest that goes round it.
     links = []
     for hole in holes:
@@ -226,9 +269,9 @@ def _cut(points: Floats, corners: Ints, axis: int, at: float) -> dict[str, Any]:
         held = [(np.array([of[a]]), np.array([of[b]])) for a, b in links]
         groups = _joined(len(used), held)
         lumps.append(len({int(groups[of[i]]) for i in (*around, *holes)}))
-    boxes = [_box(np.concatenate([points[side], *ends])) for side in (~after, after)]
-    return {"area_mm2": float(area[around].sum() + area[holes].sum()), "islands": len(around),
-            "lumps": lumps, "boxes_mm": boxes}
+    before, beyond = (np.concatenate([points[side], *ends]) for side in (~after, after))
+    return _Cut(float(area[around].sum() + area[holes].sum()), len(around),
+                (lumps[0], lumps[1]), (before, beyond))
 
 
 def _within(spot: Floats, start: Floats, stop: Floats) -> bool:
