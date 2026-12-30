@@ -13,7 +13,7 @@ use acw_core::motion::{Asked, moved};
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, Pose, ProjectState, Transactions};
 use acw_print::Catalog;
-use acw_rules::component::Component;
+use acw_rules::component::{Component, Feature};
 use acw_tools::assembly::slot_input;
 use acw_tools::geometry::Is;
 use acw_tools::layouts::{self, layouts};
@@ -109,7 +109,11 @@ impl Bench {
 
     /// `state` with the library of a user who has measured their parts.
     fn measured(state: ProjectState) -> Self {
-        let catalog = Catalog::builtin().unwrap().with_components(measured());
+        Self::with(state, measured())
+    }
+
+    fn with(state: ProjectState, library: Vec<Component>) -> Self {
+        let catalog = Catalog::builtin().unwrap().with_components(library);
         let library = LibraryExecutor::new(Arc::new(RwLock::new(catalog)));
         Self::by(state, Box::new(library))
     }
@@ -1026,11 +1030,17 @@ fn sizes_follow_another_component_but_not_the_hand() {
     );
     assert_eq!((bench.mm("tyre_d"), bench.mm("tyre_w")), (100.0, 40.0));
     assert!(!bench.why("tyre_d").contains("53/107"));
-    // Set to the component's own size again, it follows again.
-    bench.done(
-        "set_parameter",
-        json!({ "name": "tyre_w", "value": "42 mm" }),
-    );
+    // Set to the component's own size again, it follows again, however that is
+    // written. A formula is the user's own.
+    for (value, then) in [("42mm", 53.0), ("4.2 cm", 53.0), ("21 mm * 2", 42.0)] {
+        let mut bench = Bench::new(bench.state().clone());
+        let own = json!({ "name": "tyre_w", "value": value });
+        bench.done("set_parameter", own);
+        place(&mut bench, "wheel_front_left", WIDER_WHEEL);
+        assert_eq!(bench.mm("tyre_w"), then, "{value}");
+    }
+    let own = json!({ "name": "tyre_w", "value": "42 mm" });
+    bench.done("set_parameter", own);
     place(&mut bench, "wheel_front_left", WIDER_WHEEL);
     assert_eq!(bench.mm("tyre_w"), 53.0);
 
@@ -1054,6 +1064,51 @@ fn sizes_follow_another_component_but_not_the_hand() {
             assert!(!plain.state().layout().sizes.contains_key(name));
         }
     }
+}
+
+/// A size that the new component leaves open is still that of the one before,
+/// and the app says so once.
+#[test]
+fn a_size_that_the_new_component_leaves_open_is_said() {
+    let mut library = acw_rules::component::builtin().unwrap();
+    let shock = library.iter_mut().find(|one| one.id == SHORTER_SHOCK);
+    let shock = shock.unwrap();
+    shock.eyes = None;
+    shock.unknown.insert(Feature::Eyes);
+    let mut bench = Bench::with(Bench::started_from(SUSPENSION_CAR).state().clone(), library);
+    let eye = bench.mm("shock_eye");
+    let why = bench.why("shock_eye").to_owned();
+    let put = bench.fill("shock_front_left", SHORTER_SHOCK);
+    assert_eq!(
+        slot_notes(&put),
+        [
+            ("SLOT_SIZE_UNKNOWN", "shock_eye"),
+            ("SLOT_SIZES", "shock_front_left")
+        ]
+    );
+    assert_eq!(
+        (bench.mm("shock_longest"), bench.mm("shock_eye")),
+        (100.0, eye)
+    );
+    // Its reason still names the shock it is of.
+    assert_eq!(bench.why("shock_eye"), why);
+    assert_eq!(
+        slot_notes(&bench.fill("shock_rear_left", SHORTER_SHOCK)),
+        []
+    );
+    // Once somebody has set it, there is nothing to say.
+    let mut set = Bench::started_from(SUSPENSION_CAR);
+    set.done(
+        "set_parameter",
+        json!({ "name": "shock_eye", "value": "5 mm" }),
+    );
+    let mut library = acw_rules::component::builtin().unwrap();
+    let shock = library.iter_mut().find(|one| one.id == SHORTER_SHOCK);
+    shock.unwrap().eyes = None;
+    let mut set = Bench::with(set.state().clone(), library);
+    let put = set.fill("shock_front_left", SHORTER_SHOCK);
+    assert_eq!(slot_notes(&put), [("SLOT_SIZES", "shock_front_left")]);
+    assert_eq!(set.mm("shock_eye"), 5.0);
 }
 
 /// The model's own step moves the sizes too, and is held to the rules with
@@ -1136,7 +1191,40 @@ fn a_housing_brings_the_differential_of_its_slot() {
     bench.undo();
     assert_eq!(bench.state(), &alone);
 
+    // A model's change leaves it there, since only the user's click takes a
+    // part out (F-209).
+    let mut bench = Bench::measured(alone.clone());
+    bench.begin();
+    let put = bench.asks("place_part", &stands, false);
+    assert!(put.ok, "{:?}", put.error);
+    assert_eq!(slot_notes(&put), [("SLOT_TWICE", "differential")]);
+    let said = put.warnings.iter().find(|one| one.code == "SLOT_TWICE");
+    let said = said.unwrap().message.as_deref().unwrap();
+    assert!(said.contains("delete_part"), "{said}");
+    let out = json!({ "part": "differential" });
+    let err = bench.asks("delete_part", &out, false).error.unwrap();
+    assert_eq!(err.code, ErrorCode::Denied);
+    assert!(bench.asks("delete_part", &out, true).ok);
+    assert_eq!(held(&bench).as_deref(), Some(DIFFERENTIAL));
+
+    // One that stood elsewhere does not come back beside the housing's, and is
+    // not taken out for trying.
+    let mut bench = Bench::measured(started.state().clone());
+    bench.filled(&["differential"]);
+    let mut there = slot_input(bench.state().layout().slot("differential").unwrap());
+    there.insert("component".into(), json!(DIFFERENTIAL));
+    let mut aside = there.clone();
+    aside.insert("offset_mm".into(), json!([100, 0, 0]));
+    bench.hand("place_part", json!(aside));
+    housing(&mut bench);
+    assert_eq!(slot_notes(&bench.done("place_part", stands.clone())), []);
+    let err = bench.refused("place_part", json!(there));
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.field.as_deref(), Some("component"));
+    assert!(bench.state().part("differential").is_some());
+
     // One that turns about a joint stays, and the app says that there are two.
+    let mut bench = Bench::measured(alone);
     let joint = json!({ "name": "spin", "kind": "revolute", "moves": "differential",
                         "at": { "skeleton": "rear_axle" }, "intent": "It turns" });
     bench.done("set_moving_joint", joint);

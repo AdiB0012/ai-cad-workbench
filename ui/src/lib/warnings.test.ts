@@ -42,6 +42,7 @@ const CODES = [
   'LAYOUT_RULE',
   'SLOT_SIZES',
   'SLOT_SIZE_KEPT',
+  'SLOT_SIZE_UNKNOWN',
   'SLOT_BROUGHT',
   'SLOT_TWICE',
   'VERSION_NOT_KEPT',
@@ -100,8 +101,8 @@ describe('the notes of an edit (F-900, ACW-216)', () => {
     expect(text('SLOT_BROUGHT')).toBe('Front cover brings the component for this place along: Bevel gears. The one that stood there by itself was taken out.');
     expect(text('SLOT_TWICE')).toContain('Bevel gears. Another one still stands there');
     // The sizes and the exchange are what the user asked for; the rest is theirs to look at.
-    const tones = ['SLOT_SIZES', 'SLOT_BROUGHT', 'SLOT_SIZE_KEPT', 'SLOT_TWICE'].map((code) => warningNote(warning(code), NOTHING).tone);
-    expect(tones).toEqual(['note', 'note', 'warn', 'warn']);
+    const tones = ['SLOT_SIZES', 'SLOT_BROUGHT', 'SLOT_SIZE_KEPT', 'SLOT_SIZE_UNKNOWN', 'SLOT_TWICE'].map((code) => warningNote(warning(code), NOTHING).tone);
+    expect(tones).toEqual(['note', 'note', 'warn', 'warn', 'warn']);
   });
 
   it('use the words of the row in the Checks tab', () => {

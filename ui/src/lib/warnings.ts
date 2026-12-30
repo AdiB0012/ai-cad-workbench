@@ -84,6 +84,8 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
       return say('note', t('warning.slotSizes.label'), t('warning.slotSizes.text', { slot: slotName(layout, reference) }));
     case 'SLOT_SIZE_KEPT':
       return say('warn', t('warning.slotSizeKept.label'), t('warning.slotSizeKept.text', { parameter: reference }));
+    case 'SLOT_SIZE_UNKNOWN':
+      return say('warn', t('warning.slotSizeUnknown.label'), t('warning.slotSizeUnknown.text', { parameter: reference }));
     case 'SLOT_BROUGHT':
       return say('note', t('warning.slotBrought.label'), t('warning.slotBrought.text', { ...names, slot: slotName(layout, reference) }));
     case 'SLOT_TWICE':

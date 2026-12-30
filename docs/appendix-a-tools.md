@@ -764,8 +764,9 @@ A layout is a proven arrangement that a new project starts from (F-413). What on
   | --- | --- |
   | `SLOT_SIZES` | Parameters of the layout took their size from the component that is in the slot now. The message lists them |
   | `SLOT_SIZE_KEPT` | A parameter was set by hand and stays, though the component has another size. `reference` names the parameter |
+  | `SLOT_SIZE_UNKNOWN` | The library has no such size for the new component yet, so a parameter keeps that of the one before. `reference` names the parameter |
   | `SLOT_BROUGHT` | `part` brings the component along, so the one that stood there by itself was taken out |
-  | `SLOT_TWICE` | `part` brings the component along, and the one that stands there by itself stays, since something hangs on it |
+  | `SLOT_TWICE` | `part` brings the component along, and the one that stands there by itself stays: something hangs on it, or a model made the change, which has to call `delete_part` for it and wait for the click (F-209) |
 
   A component that is put into a slot whose component a part brings is `INVALID_INPUT` at `component`.
 - **Every change is held against the rules** (F-411), whichever tool makes it. A model's change that breaks one is refused with `CHECK_FAILED` and `reference` naming the rule. The user's own goes through with a `LAYOUT_RULE` warning for each. A rule that was broken before counts for neither.
