@@ -621,7 +621,7 @@ A new component can be filled in from its maker's files (F-403). The user drops 
 
 ### Settings
 
-The open project, with its name, its scale, what it is made for, the fit table that is pinned with it, what it remembers, and the export resolution (F-702). For the app: general, with the theme and the language (NF-19); AI providers, with one card for each way to reach a model, and routing; printers and calibration; materials; privacy, with the local-only switch and the connection log. Below them stands the problem report (F-121).
+The open project, with its name, its scale, what it is made for, the fit table that is pinned with it, what it remembers, and the export resolution (F-702). For the app: general, with the theme and the language (NF-19); AI providers, with one card for each way to reach a model, and routing; printers and calibration, with what the app does when a part is too big for its printer (F-804); materials; privacy, with the local-only switch and the connection log. Below them stands the problem report (F-121).
 
 ### First run
 

@@ -37,6 +37,7 @@
   import ProgramsSection from './ProgramsSection.svelte';
   import ProjectSettings from './ProjectSettings.svelte';
   import SlicerSection from './SlicerSection.svelte';
+  import SplitSection from './SplitSection.svelte';
 
   const view = getContext<View>('view');
   const core = getContext<CoreState>('core');
@@ -554,6 +555,7 @@
           <p class="note">{t('privacy.outside')}</p>
         {:else}
           <PrintersSection />
+          <SplitSection />
           <SlicerSection />
           <CalibrationSection />
         {/if}

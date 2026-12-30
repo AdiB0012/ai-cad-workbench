@@ -58,6 +58,7 @@ use crate::recovery::{Bench, FixCall, Search, Surroundings};
 use crate::registry::{Confirmation, Executor, Registry};
 use crate::slicer::{NoSlicer, SlicerOpener};
 use crate::spec::Effect;
+use crate::split;
 use crate::story::{NoStory, Story};
 use crate::ties::{Reach, Thing};
 use crate::tools::submit_plan::SubmitPlanInput;
@@ -1260,6 +1261,27 @@ impl CommandPath {
             model,
         };
         (answers, Some(previewed))
+    }
+
+    /// Every kind of joint for `cut` of `part`, once `requests` split it so:
+    /// what the joint picker offers for a cut that nobody committed yet
+    /// (F-803, F-507). It answers as `suggest_joints` does, with the two
+    /// pieces in `between`, or with the first refusal of a call.
+    pub fn joints_at_cut(
+        &mut self,
+        requests: &[Request<'_>],
+        based_on: u64,
+        (part, cut): (&str, &str),
+        comes_apart: Option<bool>,
+    ) -> Envelope {
+        let (mut answers, previewed) = self.preview_all(requests, based_on);
+        let Some(Previewed { model, .. }) = previewed else {
+            return answers.pop().unwrap_or_else(|| {
+                Envelope::from(Err(ToolError::denied("no call says how to split the part")))
+            });
+        };
+        let found = split::joints_at(&mut self.gate, &model, part, cut, comes_apart);
+        Envelope::from(found.map(|at| Outcome::measured(&at)))
     }
 
     /// One call of [`CommandPath::preview_all`] on `model`, which gets its

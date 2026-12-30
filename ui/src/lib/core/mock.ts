@@ -80,6 +80,7 @@ import type {
   SlicerView,
   Selected,
   Slices,
+  SplitMeasure,
   Snapshot,
   SteeringView,
   TargetChange,
@@ -136,7 +137,7 @@ import { mockExplain, mockWorked } from './mock-explain';
 import { mockSizes } from './mock-sizes';
 import { mockGearMesh } from './mock-gears';
 import { mockFollowed, mockLeavesAlone, mockMirror, type MockLinks } from './mock-mirror';
-import { mockAsFar, mockChecksInPieces, mockOfThePieces, mockSplit } from './mock-split';
+import { MockSplitting, mockAsFar, mockChecksInPieces, mockJointsAt, mockOfThePieces, mockSplit } from './mock-split';
 import { mockSetSteering, mockSteerings } from './mock-steering';
 import { mockOver, type OverRefusal } from './mock-over';
 import { mockTrace, mockTracedBody, mockTraces } from './mock-trace';
@@ -1003,7 +1004,7 @@ function splitPart(args: Record<string, unknown>, model: Model, { boxes, laying 
   const tool = 'split_part';
   const plate = laying.alone.find(({ part }) => part === args.part)?.plate;
   const most = plate ? Math.min(...plate.size_mm) - 2 * plate.edge_margin_mm : null;
-  const done = mockSplit(args, model.parts, boxes.get(String(args.part)), most);
+  const done = mockSplit(args, model.parts, boxes.get(String(args.part)), most, model.parameters);
   if ('code' in done) return outRefusal(tool, done);
   const { parts, measure, warnings } = done;
   const affected = [String(args.part), ...parts.filter(({ piece }) => piece?.of === args.part).map(({ id }) => id)];
@@ -2991,6 +2992,7 @@ function emptySlices(): Slices {
     first_run: { open: false, printer_picked: false, printable_s: null },
     slicer: new MockSlicer().view(),
     slicing: { on: true, currency: 'EUR', prices: {}, parts: [], plates: [], test_piece: null },
+    splitting: { mode: 'ask', offer: null },
     last_run: null,
     recent: { items: [], error: null },
     panel: { closed: [], sizes: {} },
@@ -3119,6 +3121,8 @@ export function createMockCore(
    * its parameter with `before`.
    */
   let steps: { undo: (Model | null)[]; redo: (Model | null)[] } = { undo: [], redo: [] };
+  /** The `steps` that the last undo or redo went through: an edit makes new ones. */
+  let replayed: typeof steps | null = null;
   /** Every mesh file made so far, by handle, as the project's cache keeps them. */
   const meshFiles = new Map<string, ArrayBuffer>();
   /** Each part's box, as the meshes show it, for `measure`. */
@@ -3157,6 +3161,7 @@ export function createMockCore(
   const ownLayouts = new MockOwnLayouts();
   /** What a slicer says of the parts, and what filament costs (F-510). */
   const slicing = new MockSlicing();
+  const splitting = new MockSplitting();
   /** What the form of a test piece shows (F-513). */
   let trying: TestPieceChoice | null = null;
   /** The problem report, and how the last run of the app ended (F-121). */
@@ -4154,6 +4159,10 @@ export function createMockCore(
     state.slicer = slicer.view();
     state.slicing = slicing.view(state.parts.map((part) => ({ part, weight: part.weight })), state.checks, state.slicer, state.build_plates.plates, triedMass());
     state.shopping = mockTimed(state.shopping, state.slicing.parts);
+    // F-804: whether a part is too big, once nothing waits for the user.
+    const free = state.preview === null && state.chat.turn === null && !['review', 'run', 'confirmation'].includes(state.chat.waiting ?? '') && state.recovery === null;
+    splitting.follow(state.project && { folder: state.project.folder, revision: modelRevision, replayed: replayed === steps }, free, state.parts, state.checks);
+    state.splitting = splitting.view();
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
     const live = state.chat.turn !== null || state.chat.waiting === 'confirmation';
@@ -4349,6 +4358,7 @@ export function createMockCore(
       first_run: { ...firstRun },
       slicer: slicer.view(),
       slicing: slicing.view([], [], slicer.view()),
+      splitting: splitting.view(),
       last_run: problems.lastRun,
       recent: recent.view(),
       panel: state.panel,
@@ -4476,6 +4486,7 @@ export function createMockCore(
 
   /** Takes one step to the other side of the undo history. */
   function stepOnce(from: 'undo' | 'redo'): void {
+    replayed = steps;
     const [label = '', ...rest] = state.history[from];
     const to = from === 'undo' ? 'redo' : 'undo';
     state.history = { ...state.history, [from]: rest, [to]: [label, ...state.history[to]] };
@@ -5467,6 +5478,14 @@ export function createMockCore(
       slicing.on = on;
       return savedSettings();
     },
+    split_mode_set: ({ mode }) => {
+      splitting.pick(mode);
+      return savedSettings();
+    },
+    split_offer_dismiss: () => {
+      splitting.decline();
+      return applied();
+    },
     slicing_again: () => {
       slicer.look();
       return applied();
@@ -5594,6 +5613,7 @@ export function createMockCore(
     history_read: ({ since }) => Promise.resolve(timeline.page(since)),
     tools_list: () => Promise.resolve(structuredClone(MENU_TOOLS) as MenuTool[]),
     edit_call: ({ tool, input, label, confirmed, based_on }) => {
+      if (tool === 'split_part') splitting.starts(String((input as { part?: unknown }).part));
       const refused = editable(tool, based_on);
       if (refused) {
         return refused;
@@ -5850,6 +5870,17 @@ export function createMockCore(
       }
       const { model, result } = proposeAll(calls, modelNow(), editContext());
       return Promise.resolve({ result, preview: model && previewOf(model) });
+    },
+    split_joints: ({ calls, based_on, part, cut, comes_apart }) => {
+      const refused = calls.map(({ tool }) => editable(tool, based_on)).find((why) => why !== null);
+      if (refused) {
+        return refused;
+      }
+      const { result } = proposeAll(calls, modelNow(), editContext());
+      if (!result.ok) return Promise.resolve(result);
+      const found = mockJointsAt((result.measure as unknown as SplitMeasure).joints, cut, comes_apart);
+      if (!found) return Promise.resolve(refusal('split_part', 'INVALID_INPUT', `no two pieces of ${part} are joined at the cut ${cut}`, { part, field: 'cut' }).result);
+      return Promise.resolve({ ok: true, measure: { ...found }, warnings: [], affected: [], rebuilt: [], moves: [], error: null });
     },
   };
 

@@ -118,6 +118,8 @@ pub struct Transactions {
     workspace: Option<Workspace>,
     /// Hands out workspace ids and edit stamps; never reused.
     counter: u64,
+    /// Whether an undo or a redo led to the state, and no edit since.
+    replayed: bool,
 }
 
 impl Transactions {
@@ -143,6 +145,12 @@ impl Transactions {
 
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Whether an undo or a redo led to the committed state. An edit, also one
+    /// that comes to the same values, is new.
+    pub fn is_replayed(&self) -> bool {
+        self.replayed
     }
 
     /// Every set of variants an undo or a redo would bring back. A version
@@ -318,6 +326,7 @@ impl Transactions {
             self.revision = revision;
             self.undo.extend(undo);
             self.redo.clear();
+            self.replayed = false;
         }
         self.workspace = None;
         Ok(revisions)
@@ -365,6 +374,7 @@ impl Transactions {
         self.revision = revision;
         self.undo.push(step);
         self.redo.clear();
+        self.replayed = false;
         Ok(revision)
     }
 
@@ -438,6 +448,7 @@ impl Transactions {
             .map_err(|message| Error::Journal { message })?;
         self.state = after;
         self.revision = revision;
+        self.replayed = true;
         Ok(revision)
     }
 }

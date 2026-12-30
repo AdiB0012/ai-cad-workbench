@@ -34,6 +34,7 @@
   import SettingsDialog from './components/SettingsDialog.svelte';
   import SessionCost from './components/SessionCost.svelte';
   import SidePanel from './components/SidePanel.svelte';
+  import SplitCard from './components/SplitCard.svelte';
   import StartPage from './components/StartPage.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import TargetPicker from './components/TargetPicker.svelte';
@@ -69,7 +70,7 @@
   import { registerReferenceActions } from './lib/reference-actions';
   import { registerRename } from './lib/rename';
   import { registerShellActions } from './lib/shell-actions';
-  import { registerSplitActions } from './lib/split-actions';
+  import { registerSplitActions, registerSplitCard, splitByItself, splitCard } from './lib/split-actions';
   import { registerShoppingActions, registerShoppingRows } from './lib/shopping';
   import { registerTestPieceActions } from './lib/test-piece';
   import { registerVersionActions, registerVersionRows } from './lib/version-actions';
@@ -93,6 +94,7 @@
   registerDesignActions(actions, coreState, view, menu);
   registerLayoutActions(actions, coreState, view);
   registerPrintActions(actions, coreState, view);
+  registerSplitCard(actions, coreState, view);
   registerOptimizeActions(actions, coreState, view);
   registerPlateActions(actions, coreState, view);
   registerAnalyzeActions(actions, coreState, view);
@@ -149,7 +151,7 @@
   $effect.pre(() => registerMirrorActions(actions, coreState, view, menu));
 
   // And the split parts, with their pieces, and those that are too big (F-803).
-  $effect.pre(() => registerSplitActions(actions, coreState, view));
+  $effect.pre(() => registerSplitActions(actions, coreState, view, menu));
 
   // And the rows of the shopping list (F-706).
   $effect.pre(() => registerShoppingRows(actions, coreState, view));
@@ -324,6 +326,10 @@
     void [coreState.project?.folder, coreState.parts, coreState.partInView?.id];
     untrack(() => (pieces = followPieces(coreState, view, pieces)));
   });
+
+  // The app splits a part that is too big, or asks, as the user has it set (F-804).
+  $effect(() => splitByItself(coreState, view, menu));
+  const tooBig = $derived(splitCard(coreState, view, menu));
 
   // A change that waits for the user shows in the viewport, and so do the
   // fixes of a finding, so the project plan gives way when one arrives.
@@ -544,6 +550,8 @@
         <div class="fixes"><FixCard view={coreState.fixes} /></div>
       {:else if coreState.optimize?.previewing && !view.showsOptimize}
         <div class="fixes"><OptimizeWaits part={coreState.optimize.part} /></div>
+      {:else if tooBig}
+        <div class="fixes asks"><SplitCard part={tooBig.part} done={tooBig.done} /></div>
       {/if}
     </main>
     <SidePanel
@@ -581,7 +589,9 @@
   {:else if view.dialog === 'tool' && menu.form}
     <ToolForm form={menu.form} />
   {:else if view.dialog === 'joint' && menu.joint?.a && menu.joint.b}
-    <JointPicker a={menu.joint.a} b={menu.joint.b} />
+    <JointPicker pieces={{ a: menu.joint.a, b: menu.joint.b }} />
+  {:else if view.dialog === 'cutJoint' && menu.cutJoint}
+    <JointPicker at={menu.cutJoint} />
   {:else if view.dialog === 'testPiece' && view.tryFirst}
     <TestPiece {...view.tryFirst} />
   {:else if view.dialog === 'newProject'}
@@ -702,6 +712,11 @@
     display: flex;
     flex-direction: column;
     z-index: 9;
+  }
+  /* It may stand there while the user goes on, so it leaves the tool bar free. */
+  .fixes.asks {
+    top: 72px;
+    max-height: calc(100% - 84px);
   }
   /* It leaves the list of the versions free, so that another one can be compared. */
   .fixes.version {

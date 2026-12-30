@@ -15541,6 +15541,7 @@
               "additionalProperties": false,
               "properties": {
                 "count": {
+                  "format": "uint32",
                   "minimum": 0,
                   "type": "integer"
                 },
@@ -15585,10 +15586,37 @@
                   "type": "string"
                 },
                 "at_mm": {
+                  "format": "double",
                   "type": "number"
                 },
                 "id": {
                   "type": "string"
+                },
+                "within": {
+                  "description": "Where it cuts, when that is not all the plane meets.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "One side of an earlier cut.",
+                    "properties": {
+                      "cut": {
+                        "$ref": "#/$defs/id"
+                      },
+                      "side": {
+                        "description": "On which side of a cut something lies, along the cut's axis.",
+                        "enum": [
+                          "before",
+                          "after"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "cut",
+                      "side"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -15620,6 +15648,7 @@
                   "type": "array"
                 },
                 "count": {
+                  "format": "uint32",
                   "minimum": 0,
                   "type": "integer"
                 },
@@ -15669,6 +15698,7 @@
                 },
                 "number": {
                   "description": "The number engraved on it.",
+                  "format": "uint32",
                   "minimum": 0,
                   "type": "integer"
                 },
@@ -15683,6 +15713,7 @@
                 "size_mm": {
                   "description": "As it lies on the plate.",
                   "items": {
+                    "format": "double",
                     "type": "number"
                   },
                   "maxItems": 3,
@@ -15707,6 +15738,7 @@
               "description": "A part of its own that the joint needs, such as a bow-tie key or a pin.",
               "properties": {
                 "count": {
+                  "format": "uint32",
                   "minimum": 0,
                   "type": "integer"
                 },

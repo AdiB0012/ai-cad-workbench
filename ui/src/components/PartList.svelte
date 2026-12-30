@@ -206,6 +206,7 @@
               {#if inPieces(part)}
                 <div class="pair split">
                   <ActionButton id={`split.show.${part.id}`} variant="text" />
+                  <ActionButton id={`split.cuts.${part.id}`} variant="text" />
                   <ActionButton id={`split.run.${part.id}`} variant="text" />
                   <ActionButton id={`split.whole.${part.id}`} variant="text" />
                 </div>

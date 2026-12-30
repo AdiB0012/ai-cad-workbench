@@ -64,6 +64,7 @@
   import { elsewhere, markedJoint } from '../lib/moving';
   import { wayDrawing, wayLine, wayShown } from '../lib/on-the-way';
   import { selectionLabel } from '../lib/selection-label';
+  import { splitCard } from '../lib/split-actions';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
   import { allPieces, leftOut } from '../lib/pieces';
@@ -81,6 +82,8 @@
   import DesignForm from './DesignForm.svelte';
   import ImportPanel from './ImportPanel.svelte';
   import Measurements from './Measurements.svelte';
+  import CutPlanes from './CutPlanes.svelte';
+  import CutsForm from './CutsForm.svelte';
   import MirrorForm from './MirrorForm.svelte';
   import TracedBodyForm from './TracedBodyForm.svelte';
   import TraceForm from './TraceForm.svelte';
@@ -169,6 +172,19 @@
   const bodyPart = $derived(core.imports.traces.find(({ part }) => part === menu.traced)?.part);
   $effect(() => {
     if (menu.bar === 'traced' && !bodyPart && !menu.sending) menu.bar = null;
+  });
+
+  /** The part whose cuts the open form moves. It can go meanwhile too, or become a piece itself. */
+  const sliced = $derived(core.parts.find(({ id, piece }) => id === menu.cut && !piece) ?? null);
+  $effect(() => {
+    if (menu.bar === 'cuts' && !sliced && !menu.sending) menu.bar = null;
+  });
+  /** The box round it, which holds its cuts, once the scene draws it: also while its pieces show in its place. */
+  const slicedBox = $derived.by(() => {
+    // The scene has other bodies then.
+    void drawn;
+    const keys = inScene.filter(({ part }) => part === sliced?.id).map(({ key }) => key);
+    return menu.bar === 'cuts' && keys.length > 0 ? (scene?.boxAround(keys) ?? null) : null;
   });
 
   /** How many faces and edges the selection marks in the scene, for tests. */
@@ -763,7 +779,7 @@
     const parts = which((some) => plated || current.holds(keysOf(some)));
     if (parts.length === 0 || plated) return;
     // The user compares a body with the lines of a drawing, and clicks its sections there.
-    current.frameBodies(keysOf(parts), menu.bar === 'traced' ? formEdge() : 0);
+    current.frameBodies(keysOf(parts), menu.bar === 'traced' ? coveredByForm() : 0);
     if (core.pendingChange !== null) before = was;
   }
 
@@ -1481,17 +1497,27 @@
     // Another name is the same image.
     if (was && was.from === from && (was.sheet.mm_per_px === now.mm_per_px || current.followSheet(was.sheet, now))) return;
     // Beside the form, since the user clicks its two points.
-    current.frameSheet(id, from, formEdge());
+    current.frameSheet(id, from, coveredByForm());
     framing.move();
   }
 
   /** Where the forms of the Design tool bar stand. */
   let toolSlot = $state<HTMLElement>();
-  /** How much of the canvas an open form covers at its left, in CSS pixels. */
-  function formEdge(): number {
+  /** How much of the picture's left side the open form covers, in CSS pixels. */
+  const coveredByForm = (): number => {
     const form = toolSlot?.firstElementChild?.getBoundingClientRect();
     return form && canvas ? form.right - canvas.getBoundingClientRect().left : 0;
-  }
+  };
+
+  // The part whose cuts are to be moved shows whole beside the form, once: a
+  // handle behind the form is out of reach (F-803).
+  let slicedSince: number | null = null;
+  $effect(() => {
+    const [current, box, opened] = [scene, slicedBox, menu.opened];
+    if (!current || !box || !toolSlot || slicedSince === opened) return;
+    slicedSince = opened;
+    current.frameBeside(box, coveredByForm());
+  });
 
   /** The form is gone. When it changed nothing, the view goes back to where it was, as after Reject. */
   function leaveSheet(current: ViewportScene): void {
@@ -1856,6 +1882,7 @@
   {#if webgl}
     {#if scene}
       <SectionHandle {scene} {cutting} />
+      {#if menu.slicing}<CutPlanes {scene} slicing={menu.slicing} />{/if}
       <ViewLabels {scene} {labels} {onModel} {clicked} locked={noEdit && t(noEdit)} quiet={measuring || joining || cutting.placing} />
       <div class="tools" role="toolbar" aria-label={t('viewport.tools')} aria-orientation="vertical">
         <ActionButton id="viewport.select"><Icon name="select" /></ActionButton>
@@ -1888,7 +1915,7 @@
       </section>
     {/if}
     {#if !measuring && !joining && core.selectedRefs.length > 0}
-      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || away !== null || mapLimit !== null || clash !== null || unreached !== null} aria-label={t('selection.panel')}>
+      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || away !== null || mapLimit !== null || clash !== null || unreached !== null || splitCard(core, view, menu) !== null} aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
             <li>{selectionLabel(selected)}</li>
@@ -2034,6 +2061,8 @@
           {#if bodyPart}{#key bodyPart}<TracedBodyForm part={bodyPart} />{/key}{/if}
         {:else if menu.bar === 'mirrored'}
           {#if mirrored}{#key `${mirrored.of.id}.${mirrored.image?.id}`}<MirrorForm of={mirrored.of} image={mirrored.image} />{/key}{/if}
+        {:else if menu.bar === 'cuts'}
+          {#if sliced}{#key sliced.id}<CutsForm part={sliced} box={slicedBox} />{/key}{/if}
         {:else}
           {#key menu.bar}<DesignForm button={menu.bar} />{/key}
         {/if}

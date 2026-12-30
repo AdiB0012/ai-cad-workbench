@@ -1640,6 +1640,12 @@ export class ViewportScene {
     }
   }
 
+  /** Looks at the box from `min` to `max` from where the camera looks now, whole beside a form that covers `covered` CSS pixels at the left. */
+  frameBeside({ min, max }: { min: Vec3; max: Vec3 }, covered: number): void {
+    const box = new Box3(new Vector3(...min), new Vector3(...max));
+    this.placeBeside(box.getCenter(new Vector3()), this.direction(), Math.max(box.getSize(new Vector3()).length() / 2, 1), { left: covered });
+  }
+
   /** Whether the picture holds all of the bodies `keys` names that are in view, of the model and of the ghost. */
   holds(keys: ReadonlySet<string>): boolean {
     const { min, max } = this.ghost.expand(this.boxOf(keys), keys);
@@ -1667,6 +1673,16 @@ export class ViewportScene {
       }
     }
     return box;
+  }
+
+  /** The corners of the box around the model's bodies `keys`, also while they are hidden, or `null` with none of them. */
+  boxAround(keys: Iterable<string>): { min: Vec3; max: Vec3 } | null {
+    const box = new Box3();
+    for (const key of keys) {
+      const drawn = this.bodies.get(key);
+      if (drawn) box.expandByObject(drawn.mesh);
+    }
+    return box.isEmpty() ? null : { min: box.min.toArray(), max: box.max.toArray() };
   }
 
   /** The standard view the camera shows, or `null` once the user turned it. Moving and zooming keep it. */

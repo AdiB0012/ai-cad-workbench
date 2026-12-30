@@ -174,9 +174,9 @@ export function partMeshes(
   /** The piece of a split part, once its whole box is known. */
   const pieceOf = ({ id, piece }: PartView): PartMesh => {
     const box = boxes.get(piece!.of);
-    const count = parts.find((part) => part.id === piece!.of)?.printed_as?.length;
-    if (!box || !count) return { part: id, state: 'ready', bodies: [], error: null };
-    const { min, max } = mockSlice(box, piece!.number!, count);
+    const cuts = parts.find((part) => part.id === piece!.of)?.cuts;
+    if (!box || !cuts) return { part: id, state: 'ready', bodies: [], error: null };
+    const { min, max } = mockSlice(box, piece!.number!, cuts, parameters);
     boxes.set(id, { feature: box.feature, min, max, holes: new Map(), bought: [] });
     return { part: id, state: 'ready', bodies: [meshOf('main', min, max, boxFaceNames(box.feature), false, id)], error: null };
   };

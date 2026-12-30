@@ -37,6 +37,7 @@ use crate::run::Chosen;
 use crate::selection::Target;
 use crate::settings::{LimitSettings, Panel, PanelSettings, PriceSettings, Section};
 use crate::slicing::{self, Order, Workshop};
+use crate::splitting::SplitMode;
 use crate::startup::SmokeReport;
 use crate::test_piece::TestPieceView;
 use crate::turn::TurnControl;
@@ -1936,6 +1937,29 @@ pub async fn edit_calls_preview<R: Runtime>(
     .map(|(draft, _)| draft)
 }
 
+/// Every kind of joint for `cut` of `part`, as `calls` would split it
+/// (F-803, F-507): what the joint picker shows for a cut that the user is
+/// still moving. It answers as `suggest_joints` does and changes nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn split_joints<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    calls: Vec<EditCall>,
+    based_on: u64,
+    part: String,
+    cut: String,
+    comes_apart: Option<bool>,
+) -> Result<EditResult, Failure> {
+    let bench = bench.inner().clone();
+    blocking(move || {
+        bench.change_with(&app, |wb, at| {
+            wb.split_joints(&calls, based_on, (&part, &cut), comes_apart, at)
+        })
+    })
+    .await?
+    .map(|(result, _)| result)
+}
+
 /// Corrects the fit table of a part's printer and material from what the
 /// user reported on its prints (F-904): the library keeps the corrected
 /// table and the project moves to it, in one undo step. The window sends
@@ -2791,6 +2815,29 @@ pub async fn looks_set<R: Runtime>(
     on: bool,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.set_looks(on)).await
+}
+
+/// Says what the app does when a part is too big for its printer (F-804).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn split_mode_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    mode: SplitMode,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.set_split_mode(mode)).await
+}
+
+/// Leaves the part the app would split as it is (F-804).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn split_offer_dismiss<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.split_offer_dismiss();
+        Ok(())
+    })
+    .await
 }
 
 /// Says whether the app has the slicer work out what each part takes to

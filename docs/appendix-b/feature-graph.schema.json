@@ -278,6 +278,10 @@
                     "after"
                   ]
                 }
+              },
+              "named": {
+                "description": "Whether somebody said where it goes. Else the app found the place.",
+                "type": "boolean"
               }
             }
           }

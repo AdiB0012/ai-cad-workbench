@@ -88,7 +88,7 @@
   };
   const acceptedOf = (part: PartChecks, check: CheckName) => part.accepted.find((a) => a.check === check);
   /** The split of the part, or of the one it is a piece of. */
-  const splitId = (part: string) => `split.run.${wholeOf(core.parts, part)}`;
+  const splitIds = (part: string) => ['run', 'cuts'].map((id) => `split.${id}.${wholeOf(core.parts, part)}`).filter((id) => actions.has(id));
   const shows = (result: CheckResult) => result.status !== 'pass' && (result.faces?.length ?? 0) > 0;
 
   let root = $state<HTMLElement>();
@@ -485,7 +485,7 @@
                 </span>
                 <ActionButton id={whyId(part.part, result.check)} variant="text" />
                 {#if shows(result)}<ActionButton id={showId(part.part, result)} variant="text" />{/if}
-                {#if isTooBig(result) && actions.has(splitId(part.part))}<ActionButton id={splitId(part.part)} variant="text" />{/if}
+                {#if isTooBig(result)}{#each splitIds(part.part) as id (id)}<ActionButton {id} variant="text" />{/each}{/if}
                 {#if fixes(part, result) && !answering}<ActionButton id={fixId(part.part, result.check)} variant="text" />{/if}
                 {#if accepted}
                   <ActionButton id={withdrawId(part.part, result.check)} variant="text" />

@@ -123,9 +123,10 @@ test('the pieces are cut anew once one is too big, and a refusal says why (F-803
   await splitOnFinding(page);
   await expect(checks(page, 'motor_mount_1')).toBeVisible();
   await lengthen(page, 600);
-  await expect(checks(page, 'motor_mount_1')).toContainText('Too big for the printer');
+  // The cut stays where it was, so the piece behind it grew.
+  await expect(checks(page, 'motor_mount_2')).toContainText('Too big for the printer');
   const before = await camera(page);
-  await checks(page, 'motor_mount_1').getByRole('button', { name: 'Split anew' }).click();
+  await checks(page, 'motor_mount_2').getByRole('button', { name: 'Split anew' }).click();
   await expect(panel(page).locator('li.piece')).toHaveCount(5);
   await expect(checks(page, 'motor_mount_3').locator('[data-check="build_volume"]')).toHaveAttribute('data-status', 'pass');
   // The third piece is new and fills the room of the part, so the view stays.

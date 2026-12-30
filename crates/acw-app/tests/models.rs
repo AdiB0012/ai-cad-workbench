@@ -907,7 +907,7 @@ fn a_settings_file_the_app_could_not_read_is_set_aside_before_a_pick_is_saved() 
             &saved["local_only"],
             &saved["models"]["provider"]
         ),
-        (&json!(15), &json!(true), &json!("anthropic"))
+        (&json!(16), &json!(true), &json!("anthropic"))
     );
     // Later saves keep what was set aside.
     run.invoke(

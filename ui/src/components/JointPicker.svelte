@@ -3,18 +3,21 @@
   // kind of joint for the cut between two pieces, with a picture, how strong
   // it is, whether it comes apart and what it takes. The core says which
   // kinds fit and which one it recommends (`suggest_joints`); "Add" sends
-  // one `add_joint`, which builds both sides in one undo step.
+  // one `add_joint`, which builds both sides in one undo step. For a cut of a
+  // part that prints in pieces, `at`, the pick goes back to the form of the
+  // cuts instead, which builds it (F-803).
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { AddedJoint, EditResult, JointKind, SuggestedJoints } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
-  import { afterwards, asks, freeJointId, holds, inputFor, jointName, listed, mm, MOST_PLACES, needs, pickedOf, strengthName, supports, supportWhy, whyNot, type Apart } from '../lib/joints/choice';
+  import { afterwards, asks, freeJointId, holds, inputFor, jointName, listed, mm, MOST_PLACES, needs, pickedOf, strengthName, supports, supportWhy, whyNot, wishFor, type Apart } from '../lib/joints/choice';
   import { jointPicture } from '../lib/joints/pictures';
   import type { Piece } from '../lib/joints/pieces';
   import { fieldName, optionName } from '../lib/menu/actions';
-  import type { EditMenu } from '../lib/menu/edit-menu.svelte';
+  import type { JointWish } from '../lib/menu/cuts';
+  import type { CutJoint, EditMenu } from '../lib/menu/edit-menu.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -23,7 +26,7 @@
   import SolidPicture from './SolidPicture.svelte';
   import Working from './Working.svelte';
 
-  let { a, b }: { a: Piece; b: Piece } = $props();
+  let { pieces = null, at = null }: { /** The two pieces, by their faces. A cut names its own. */ pieces?: { a: Piece; b: Piece } | null; at?: CutJoint | null } = $props();
 
   const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
@@ -35,12 +38,14 @@
     { value: true, key: 'yes' },
     { value: false, key: 'no' },
   ];
+  /** The pieces of a cut until the core names them. */
+  const NONE: Piece = { part: '', face: '' };
   /** The fits a joint takes, the usual one first; the core names no other (Appendix A, 2.23). */
   const FITS = ['press', 'sliding', 'loose'];
 
   let apart = $state<Apart>(null);
   /** The kind the user picked; without one, the recommended one shows. */
-  let chosen = $state<JointKind | null>(null);
+  let chosen = $state<JointKind | null>(untrack(() => at?.wish?.kind ?? at?.stands ?? null));
   /** The core's last answer about this cut, what it was asked, and whether a newer one is on its way. */
   let answer = $state.raw<EditResult | null>(null);
   let answered = $state<Apart>(null);
@@ -51,12 +56,12 @@
   let after = $state<HTMLElement>();
   let typed = $state(
     untrack(() => ({
-      id: freeJointId([a, b], core.parts),
-      intent: t('joint.why', { a: partName(a.part), b: partName(b.part) }),
-      count: '',
+      id: pieces ? freeJointId([pieces.a, pieces.b], core.parts) : '',
+      intent: pieces ? t('joint.why', { a: partName(pieces.a.part), b: partName(pieces.b.part) }) : '',
+      count: String(at?.wish?.count ?? ''),
       fit: '',
-      screw: '',
-      flip: false,
+      screw: at?.wish?.screw ?? '',
+      flip: at?.wish?.flip ?? false,
     })),
   );
   let sending = $state(false);
@@ -68,9 +73,11 @@
   let built = $state.raw<EditResult | null>(null);
 
   const cut = $derived(answer?.ok ? (answer.measure as unknown as SuggestedJoints) : null);
+  const [a, b] = $derived(pieces ? [pieces.a, pieces.b] : (cut?.between ?? [NONE, NONE]));
   const joints = $derived(listed(cut?.joints ?? [], answered));
   const picked = $derived(pickedOf(joints, chosen));
-  const input = $derived(picked ? inputFor(picked.kind, a, b, typed) : null);
+  const wish = $derived(picked ? wishFor(picked.kind, typed) : null);
+  const input = $derived(picked && !at ? inputFor(picked.kind, a, b, typed) : null);
   /** Which piece needs support for the picked joint, or nothing. */
   const why = $derived(picked ? supportWhy(picked, typed.flip, a, b) : '');
   const added = $derived(built ? (built.measure as unknown as AddedJoint) : null);
@@ -80,8 +87,8 @@
     const ticket = (asked += 1);
     asking = true;
     const wanted = apart;
-    const about = { a, b, ...(wanted === null ? {} : { comes_apart: wanted }) };
-    void core.read('suggest_joints', about).then((result) => {
+    const about = { ...pieces, ...(wanted === null ? {} : { comes_apart: wanted }) };
+    void (at ? at.ask(wanted) : core.read('suggest_joints', about)).then((result) => {
       if (ticket !== asked) return;
       const first = answer === null;
       answer = result;
@@ -93,7 +100,7 @@
   }
 
   $effect(() => {
-    void [a, b, apart];
+    void [pieces?.a, pieces?.b, apart];
     untrack(ask);
   });
 
@@ -110,13 +117,20 @@
 
   /** Leaves the dialog, unless another one has taken its place, and with it the joint. */
   function close(): void {
-    if (view.dialog === 'joint') view.closeDialog();
-    menu.joint = null;
+    if (view.dialog === (at ? 'cutJoint' : 'joint')) view.closeDialog();
+    if (at) menu.cutJoint = null;
+    else menu.joint = null;
   }
 
   /** The user's way out. A call under way can no longer be taken back, so the dialog waits for its answer. */
   function cancel(): void {
     if (!sending) close();
+  }
+
+  /** Gives the joint, or `null` for the app's own choice, to the form of the cuts. */
+  function take(joint: JointWish | null): void {
+    at?.take(joint);
+    close();
   }
 
   async function add(): Promise<void> {
@@ -143,11 +157,12 @@
     const removes = [
       actions.register({
         id: 'joint.add',
-        label: () => 'joint.add',
+        label: () => (at ? 'joint.take' : 'joint.add'),
         palette: false,
-        enabled: () => input !== null && !sending && !asking,
-        run: () => void add(),
+        enabled: () => (at ? wish : input) !== null && !sending && !asking,
+        run: () => (at ? take(wish) : void add()),
       }),
+      actions.register({ id: 'joint.app', label: () => 'joint.app', title: () => 'joint.appTitle', palette: false, enabled: () => at?.wish != null, run: () => take(null) }),
       actions.register({ id: 'joint.close', label: () => 'form.cancel', palette: false, enabled: () => !sending, run: cancel }),
       actions.register({ id: 'joint.done', label: () => 'joint.done', palette: false, run: close }),
       actions.register({ id: 'joint.again', label: () => 'joint.again', palette: false, enabled: () => !asking, run: ask }),
@@ -220,13 +235,22 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="frame" {onkeydown}>
       <header>
-        <h2 id="joint-title">{t('joint.title')}</h2>
-        <div class="pieces">
-          <p class="piece" title={t('joint.first')}><i class="swatch a"></i><span>{t('selection.face', { part: partName(a.part), name: a.face })}</span></p>
-          <ActionButton id="joint.swap" variant="text" tone="secondary" />
-          <p class="piece" title={t('joint.second')}><i class="swatch b"></i><span>{t('selection.face', { part: partName(b.part), name: b.face })}</span></p>
-          <ActionButton id="joint.other" variant="text" />
-        </div>
+        <h2 id="joint-title">{at ? t('joint.titleCut', { number: String(at.number) }) : t('joint.title')}</h2>
+        {#if at}
+          <div class="pieces">
+            {#if cut?.between}
+              <p class="piece"><i class="swatch a"></i><span>{partName(a.part)}</span></p>
+              <p class="piece"><i class="swatch b"></i><span>{partName(b.part)}</span></p>
+            {/if}
+          </div>
+        {:else}
+          <div class="pieces">
+            <p class="piece" title={t('joint.first')}><i class="swatch a"></i><span>{t('selection.face', { part: partName(a.part), name: a.face })}</span></p>
+            <ActionButton id="joint.swap" variant="text" tone="secondary" />
+            <p class="piece" title={t('joint.second')}><i class="swatch b"></i><span>{t('selection.face', { part: partName(b.part), name: b.face })}</span></p>
+            <ActionButton id="joint.other" variant="text" />
+          </div>
+        {/if}
         <div class="apart" role="radiogroup" aria-labelledby="joint-apart">
           <span id="joint-apart">{t('joint.apart')}</span>
           {#each APART as { value, key } (key)}
@@ -310,21 +334,23 @@
               {#if asks(picked.kind, 'count')}{@render textField('count', t('joint.howMany'), picked.count ? t('joint.places', { count: picked.count }) : `1–${MOST_PLACES}`)}{/if}
               {#if asks(picked.kind, 'screw')}{@render textField('screw', t('joint.screw'), 'M3')}{/if}
               {#if picked.widest_screw && !why}<p class="hint">{t('joint.screwHint', { screw: picked.widest_screw })}</p>{/if}
-              <label class="field">
+              {#if !at}<label class="field">
                 <span>{fieldName('fit')}</span>
                 <select value={typed.fit} onchange={(event) => change({ fit: event.currentTarget.value })}>
                   <option value="">{t('joint.fitDefault')}</option>
                   {#each FITS.filter((fit) => fit !== 'sliding') as fit (fit)}<option value={fit}>{optionName(fit)}</option>{/each}
                 </select>
-              </label>
+              </label>{/if}
               {#if asks(picked.kind, 'flip')}
                 <label class="field" title={t('joint.flipHint')}>
                   <span>{t('joint.flip')}</span>
                   <input type="checkbox" checked={typed.flip} onchange={(event) => change({ flip: event.currentTarget.checked })} />
                 </label>
               {/if}
-              {@render textField('id', fieldName('id'))}
-              {@render textField('intent', fieldName('intent'))}
+              {#if !at}
+                {@render textField('id', fieldName('id'))}
+                {@render textField('intent', fieldName('intent'))}
+              {/if}
             </div>
           </section>
         {/if}
@@ -335,6 +361,7 @@
         {#if failed && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
         <div class="choices">
           <Working busy={sending || (asking && cut !== null)} />
+          {#if at?.wish}<ActionButton id="joint.app" variant="text" />{/if}
           <ActionButton id="joint.close" variant="text" tone="secondary" />
           <ActionButton id="joint.add" variant="text" tone="primary" />
         </div>
