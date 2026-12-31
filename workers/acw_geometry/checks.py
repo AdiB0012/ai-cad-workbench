@@ -59,10 +59,11 @@ reason.
   `MAX_SAMPLES` points spreads them out to stay within that many. A ray
   that leaves through a face turned more than `CORNER_DEG` from facing it, or
   from facing the face it started on, measures a corner's tip, not a wall,
-  and does not count. It does count where two leaning faces narrow to a neck
-  and the part widens again behind it. A ray across a stroke of a text or between
-  two of its letters does not count either: the core checks the size of a
-  text by the letters it drew, and of a gear's teeth. The answer holds
+  and does not count. Where such faces narrow to a neck instead, as under a
+  V groove, it is measured from the groove's bottom (`grooves.py`). A ray
+  across a stroke of a text or between two of its letters does not count
+  either: the core checks the size of a text by the letters it drew, and of
+  a gear's teeth. The answer holds
   `thinnest_mm`, the thinnest wall measured (null when no ray counts), and
   the faces a ray thinner than `min_mm` started from or ended on. Both
   checks measure the same rays; only their limits differ.
@@ -80,7 +81,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Iterator
-from typing import Any, NamedTuple
+from typing import Any
 
 import numpy as np
 from OCP.Bnd import Bnd_Box
@@ -104,6 +105,7 @@ from OCP.TopoDS import TopoDS_Face
 from acw_geometry.bounds import box_of
 from acw_geometry.corners import FITTED, LOADS, rounded_off, sharp_corners
 from acw_geometry.cutout import cut_out
+from acw_geometry.grooves import necks
 from acw_geometry.mesh import ANGULAR_RAD, deflection
 from acw_geometry.naming import edges_of, faces_of, name_of
 from acw_geometry.orient import Lost, laid
@@ -180,12 +182,9 @@ LEVEL_WITH = 1e-9
 # limit, and a slicer rounds it to its line. A wall that tapers more gently
 # is measured, however thin its end.
 CORNER_DEG = 45.0
-# Two faces stand at more than that to each other only past this, as a
-# cosine, so a ridge drawn at 45 degrees is measured on every computer.
+# A face is turned by more than that only past this, as a cosine, so a corner
+# drawn at 45 degrees is measured however it is turned and on every computer.
 CORNER_SLACK = 1e-9
-# Whether a part widens again behind a neck is looked at beside the wall, as
-# far off it as this share of its thickness.
-BESIDE = 0.25
 
 
 def check_request(spec: Any) -> str | None:
@@ -325,11 +324,12 @@ Ray = tuple[float, list[tuple[str | None, tuple[int, int]]]]
 
 def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
     """A level ray from each point of each wall of `bodies`, measured to
-    where it leaves its body. A ray across a stroke of a text, or between two
-    of its letters, measures no wall. None starts on a gear's tooth: what lies
-    between the teeth and a bore or a hole is measured from there."""
+    where it leaves its body, and the necks under grooves too sharp for one
+    to meet. A ray across a stroke of a text, or between two of its letters,
+    measures no wall. None starts on a gear's tooth: what lies between the
+    teeth and a bore or a hole is measured from there."""
     level_min = math.cos(math.radians(max_lean_deg))
-    facing_min = math.cos(math.radians(CORNER_DEG))
+    facing_min = math.cos(math.radians(CORNER_DEG)) - CORNER_SLACK
     meshed = []
     for b, body in enumerate(bodies):
         shape = body.shape
@@ -344,66 +344,47 @@ def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
     for b, body, faces, walls in meshed:
         counts = body.names.counts()
         names = [name_of(body.names, face, counts) for face in faces]
-        # The surface of each face a ray leaves through, by its index.
-        exits: dict[int, tuple[BRepAdaptor_Surface, float]] = {}
-        meet = _Meet(faces)
+        teeth = {i for i, name in enumerate(names) if name in body.teeth}
+        meet, leaving = _Meet(faces), _Leaving(faces)
         for i, wall in enumerate(walls):
-            if wall is None or names[i] in body.teeth:
+            if wall is None or i in teeth:
                 continue
-            start = (names[i], (b, i))
             asked = wall.points(spacing, level_min)
-            # The rays under two faces that lean toward each other.
-            narrowing: list[tuple[Ray, _Beside]] = []
-            for (at, direction, outward), met in zip(asked, meet.first([(at, way) for at, way, _ in asked]),
-                                                     strict=True):
+            for (_, direction, outward), met in zip(asked, meet.first([(at, way) for at, way, _ in asked]),
+                                                    strict=True):
                 if met is None:
                     continue
                 far, i_hit, u, v = met
-                end = (names[i_hit], (b, i_hit))
-                if start[0] == end[0] and start[0] in body.letter_sides:
+                if names[i] == names[i_hit] and names[i] in body.letter_sides:
                     continue
-                exit_face = exits.get(i_hit)
-                if exit_face is None:
-                    hit = faces[i_hit]
-                    exit_face = (BRepAdaptor_Surface(hit), -1.0 if hit.Orientation() == TopAbs_REVERSED else 1.0)
-                    exits[i_hit] = exit_face
-                surface, sign = exit_face
-                leaving = _outward(BRepLProp_SLProps(surface, u, v, 1, RAY_TOLERANCE_MM), sign)
-                if leaving is None or leaving.Dot(direction) < facing_min:
+                across = leaving.at(i_hit, u, v)
+                if across is None or across.Dot(direction) < facing_min or -across.Dot(outward) < facing_min:
                     continue
-                ray = (far, [start, end])
-                if -leaving.Dot(outward) < facing_min - CORNER_SLACK:
-                    narrowing.append((ray, _beside(at, direction, far, outward, leaving)))
-                else:
-                    rays.append(ray)
-            behind = meet.first([(beside.start, beside.way) for _, beside in narrowing])
-            rays.extend(ray for (ray, beside), met in zip(narrowing, behind, strict=True)
-                        if met is not None and met[0] < beside.reach)
+                rays.append((far, [(names[i], (b, i)), (names[i_hit], (b, i_hit))]))
+        for neck in necks(faces, teeth, SAMPLE_SPACING_MM, facing_min, meet.first, leaving.at):
+            if body.letter_sides.keys() & {names[i] for i in neck.beside} & {names[i] for i in neck.across}:
+                continue
+            rays.append((neck.thickness, [(names[i], (b, i)) for i in (*neck.beside, *neck.across)]))
     return rays
 
 
-class _Beside(NamedTuple):
-    """A way beside a face that leans toward another one, from `start` along
-    `way` for `reach`, which is as far as the two would meet. At the tip of a
-    corner nothing is in the way. Behind a neck the part widens again, and
-    the way runs into it."""
+class _Leaving:
+    """The outward normals of a body's faces, where rays leave it."""
 
-    start: gp_Pnt
-    way: gp_Dir
-    reach: float
+    def __init__(self, faces: list[TopoDS_Face]) -> None:
+        self.faces = faces
+        # The surface of each face a ray has left through, by its index.
+        self.met: dict[int, tuple[BRepAdaptor_Surface, float]] = {}
 
-
-def _beside(at: gp_Pnt, direction: gp_Dir, far: float, outward: gp_Dir, leaving: gp_Dir) -> _Beside:
-    """The way beside the face turned to `outward`, from its point `at`. The
-    ray from there along `direction` is `far` long and leaves through the face
-    turned to `leaving`. The two stand at more than `CORNER_DEG` to each
-    other, so they do meet."""
-    # Along the face, the shortest way to the other one.
-    way = gp_Vec(leaving) - gp_Vec(outward) * leaving.Dot(outward)
-    # A little off the face, so that one that is all but flat does not get in
-    # its own way.
-    start = at.Translated(gp_Vec(direction) * (-far * BESIDE))
-    return _Beside(start, gp_Dir(way), far * leaving.Dot(direction) / way.Magnitude())
+    def at(self, i: int, u: float, v: float) -> gp_Dir | None:
+        """How face `i` looks at (u, v), or None where that is not defined."""
+        held = self.met.get(i)
+        if held is None:
+            face = self.faces[i]
+            held = (BRepAdaptor_Surface(face), -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0)
+            self.met[i] = held
+        surface, sign = held
+        return _outward(BRepLProp_SLProps(surface, u, v, 1, RAY_TOLERANCE_MM), sign)
 
 
 class _Meet:
@@ -428,18 +409,23 @@ class _Meet:
         and where on it."""
         for start in range(0, len(rays), AT_ONCE):
             some = rays[start:start + AT_ONCE]
-            crossed = self._crossed(some)
-            for (point, direction), faces in zip(some, crossed, strict=True):
+            for (point, direction), begins in zip(some, self._begins(some), strict=True):
                 found: tuple[float, int, float, float] | None = None
                 line = gp_Lin(point, direction)
-                for i in np.flatnonzero(faces).tolist():
+                crossed = np.flatnonzero(begins < math.inf)
+                # The nearest box first: a face whose box begins past what the
+                # ray has met is behind it.
+                for i in crossed[np.argsort(begins[crossed], kind="stable")].tolist():
+                    if found is not None and begins[i] > found[0]:
+                        break
                     for along, u, v in self.asks[i].met_by(line):
-                        if found is None or along < found[0]:
+                        if found is None or (along, i) < found[:2]:
                             found = (along, i, u, v)
                 yield found
 
-    def _crossed(self, rays: list[tuple[gp_Pnt, gp_Dir]]) -> np.ndarray:
-        """Which boxes each ray crosses: a row for each ray."""
+    def _begins(self, rays: list[tuple[gp_Pnt, gp_Dir]]) -> np.ndarray:
+        """How far along each ray each box begins, infinite where the ray does
+        not cross it: a row for each ray."""
         near = np.full((len(rays), self.low.shape[1]), RAY_START_MM)
         far = np.full_like(near, math.inf)
         points = np.array([(p.X(), p.Y(), p.Z()) for p, _ in rays])
@@ -454,7 +440,7 @@ class _Meet:
             np.maximum(near, np.where(level, -math.inf, np.minimum(one, other)), out=near)
             np.minimum(far, np.where(level, np.where(between, math.inf, -math.inf),
                                      np.maximum(one, other)), out=far)
-        return near <= far
+        return np.where(near <= far, near, math.inf)
 
 
 # Where a ray meets one face: how far along the ray, and where on the face.
