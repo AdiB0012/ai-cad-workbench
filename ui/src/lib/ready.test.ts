@@ -5,7 +5,7 @@ import { createMockCore } from './core/mock';
 import recorded from './core/mock-ready.json';
 import de from './i18n/de.json';
 import en from './i18n/en.json';
-import { fieldKey, freeName, isAngle, numberText, READY_PARTS, readyCall, readyForm, readyPicture, sliderOf, valuesOf, withAnswer, wordKey, type ReadyForm } from './ready';
+import { fieldKey, isAngle, numberText, READY_PARTS, readyCall, readyForm, readyPicture, sliderOf, valuesOf, withAnswer, wordKey, type ReadyForm } from './ready';
 
 /** What the core answers for each form as it starts, as a test of the core keeps it. */
 const FORMS = (recorded as unknown as { form: ReadyForm }[]).map(({ form }) => form);
@@ -79,12 +79,6 @@ describe('the answers', () => {
     // Nothing to slide between.
     expect(sliderOf(field([3.1, 3.4], 0.5))).toBeNull();
     expect(sliderOf({ id: 'screw', about: '', value: 'M3', options: ['M3'] })).toBeNull();
-  });
-
-  it('start with a name no part has', () => {
-    const taken = ['Wheel', 'Wheel 2'];
-    expect(freeName('Tyre', (name) => taken.includes(name))).toBe('Tyre');
-    expect(freeName('Wheel', (name) => taken.includes(name))).toBe('Wheel 3');
   });
 });
 

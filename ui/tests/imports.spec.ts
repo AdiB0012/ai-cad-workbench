@@ -176,6 +176,30 @@ test('an STL file asks for its unit, and one of the real thing comes in at the p
   expect(errors).toEqual([]);
 });
 
+test('one file after the other goes into a part of its own (F-700, F-701, D-03)', async ({ page }) => {
+  const { errors } = await start(page);
+  const called = (id: string) => panel(page).locator(`li[data-part="${id}"]`);
+  for (const [picked, id, name] of [[MOTOR, 'reference', 'Reference'], [WHEEL, 'reference_2', 'Reference 2'], [MOTOR, 'reference_3', 'Reference 3']] as const) {
+    await bring(page, picked);
+    await model(page).getByLabel('Part').selectOption('New part');
+    await model(page).getByRole('button', { name: 'Add' }).click();
+    await expect(model(page)).toHaveCount(0);
+    await expect(called(id)).toContainText(name);
+  }
+  for (const [id, name] of [['plate', 'Plate'], ['plate_2', 'Plate 2']] as const) {
+    await bring(page, PLATE);
+    await outlines(page).getByLabel('Part').selectOption('New part');
+    await outlines(page).getByLabel('Height').fill('2');
+    await outlines(page).getByRole('button', { name: 'Add' }).click();
+    await expect(outlines(page)).toHaveCount(0);
+    await expect(called(id)).toContainText(name);
+  }
+  // Each step says which part it made.
+  const labels = ((await sent(page, 'edit_calls')) as { label: string }[]).map(({ label }) => label);
+  expect(labels.map((label) => /(Reference|Plate)( \d)?/.exec(label)?.[0])).toEqual(['Reference', 'Reference 2', 'Reference 3', 'Plate', 'Plate 2']);
+  expect(errors).toEqual([]);
+});
+
 test('a part that only holds a file needs no printer either (F-704)', async ({ page }) => {
   const { errors } = await start(page, '/projects/no-target');
   await bring(page, WHEEL);

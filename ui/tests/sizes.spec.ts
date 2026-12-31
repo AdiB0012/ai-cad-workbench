@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { called, frames, heldReply, open, steps, viewPicture } from './app';
 
@@ -145,6 +146,70 @@ test('a plate goes from 4 to 7 mm on the model: Enter shows it, Enter keeps it, 
   await page.keyboard.press('Control+z');
   await expect(own(page).first()).toHaveText('base_t = 4.00 mm');
   expect(errors).toEqual([]);
+});
+
+test('a size far too large takes the view along, and the right one brings it back to where it was (F-109)', async ({ page }) => {
+  await openProject(page);
+  const camera = () => page.evaluate(() => [[0, 0, 0], [50, 0, 0], [0, 50, 0], [0, 0, 50]].map((at) => window.__acwScene!.screenPoint(at as [number, number, number])!.map((c) => Math.round(c * 10) / 10)));
+  const height = () => page.evaluate(() => window.__acwScene!.extent('z')![1]);
+  await clickAt(page, MOUNT_TOP);
+  const start = await camera();
+  const preview = async (value: string, mm: number) => {
+    await input(page).fill(value);
+    await page.keyboard.press('Enter');
+    await expect.poll(height).toBe(mm);
+  };
+  await size(page, 'base', 'distance_mm').click();
+  // As "5 m" is, half of "5 mm": the mocked core knows mm alone.
+  await preview('5000', 5000);
+  await expect.poll(camera).not.toEqual(start);
+  await preview('5', 8);
+  await expect.poll(camera).toEqual(start);
+  // Escape leaves the size as it was, and so the view.
+  await preview('5000', 5000);
+  await expect.poll(camera).not.toEqual(start);
+  await page.keyboard.press('Escape');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
+  await expect.poll(camera).toEqual(start);
+  // Enter again keeps what shows, and with it the view that shows all of it.
+  await size(page, 'base', 'distance_mm').click();
+  await preview('5000', 5000);
+  await expect.poll(camera).not.toEqual(start);
+  const whole = await camera();
+  await page.keyboard.press('Enter');
+  await expect(field(page)).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
+  await frames(page);
+  expect(await camera()).toEqual(whole);
+});
+
+test('a hole that is narrow for its depth shows its size from a corner of the view (F-109)', async ({ page }) => {
+  await open(page);
+  // A block the real worker made, 60 x 40 x 20 mm with a hole of 3.4 mm: the mocked core has only boxes.
+  const block = readFileSync(new URL('../src/lib/viewport/fixtures/block-with-narrow-hole.bin', import.meta.url)).toString('base64');
+  await page.evaluate((bytes) => {
+    window.__acwMockCore!.mesh = () => Promise.resolve(Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)).buffer);
+    return window.__acwMockCore!.pickFolder('/projects/gearbox');
+  }, block);
+  await panel(page).getByRole('button', { name: 'Open project…' }).click();
+  await panel(page).getByRole('button', { name: 'Show only Motor mount' }).click();
+  await page.evaluate(async () => {
+    const bore = { part: 'motor_mount', id: 'bore', face: 'base.end', kind: 'heat_insert', size: 'M3', at: [{ id: 'insert', at_mm: [0, 0] }] };
+    await window.__acwMockCore!.invoke('edit_call', { tool: 'add_hole', input: bore, label: 'Bore', based_on: 0 });
+  });
+  await page.keyboard.press('0');
+  await page.keyboard.press('f');
+  await pickFeature(page, 'motor_mount', 'bore');
+  // The sizes the mocked core knows of a hole with walls are those for an insert.
+  const diameter = own(page).filter({ hasText: 'Ø' });
+  await expect(diameter).toHaveCount(1);
+  for (const view of ['0', '2', '0']) {
+    await page.keyboard.press(view);
+    await expect(diameter).toBeVisible();
+  }
+  // From the side, the block hides it.
+  await page.keyboard.press('1');
+  await expect(diameter).toBeHidden();
 });
 
 test('a hole goes from 3.2 to 4 mm on the model, through the tool its form takes', async ({ page }) => {

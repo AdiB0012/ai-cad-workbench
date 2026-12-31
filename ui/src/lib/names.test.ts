@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PartView, PreviewView } from './core';
-import { featureName, fullName, learnNames, nameTaken, partName, partNames, pathName, placeName, readable, tidied } from './names.svelte';
+import { featureName, freePartName, fullName, learnNames, nameTaken, partName, partNames, pathName, placeName, readable, tidied } from './names.svelte';
 
 const part = (id: string, name: string, ...features: [string, string][]) =>
   ({ id, name, features: features.map(([feature, called]) => ({ id: feature, name: called })) }) as unknown as PartView;
@@ -50,5 +50,11 @@ describe('names in the window (D-03)', () => {
     // Its own name is free, and so is the id of a part that has another name.
     expect(nameTaken(parts, 'lid', 'LID')).toBeNull();
     expect(nameTaken(parts, 'lid', 'Motor mount')).toBeNull();
+  });
+
+  it('finds a name for a new part that no other one has', () => {
+    const parts = [part('wheel', 'Wheel'), part('spare', 'wheel 2')];
+    expect(freePartName('Tyre', parts)).toBe('Tyre');
+    expect(freePartName('Wheel', parts)).toBe('Wheel 3');
   });
 });
