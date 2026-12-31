@@ -123,6 +123,8 @@ export interface BodySpot extends Spot {
   face: number | null;
 }
 
+const NONE: ReadonlySet<string> = new Set();
+
 /** A face this far from edge-on, as the cosine of its angle, looks at the viewer: a bore does so all round, seen along its axis. */
 const FACING = 0.005;
 
@@ -394,6 +396,10 @@ export class ViewportScene {
   });
   /** The bodies a waiting change replaces: drawn see-through, like a part that waits. */
   private replaced = new Set<string>();
+  /** The bodies that stand aside for those `behind` them, which a click then reaches, and whether it also passes the ones `around` the view. */
+  private aside: { bodies: ReadonlySet<string>; behind: ReadonlySet<string>; around: boolean } = { bodies: NONE, behind: NONE, around: false };
+  /** The bodies the line of sight goes through while a click is looked up. */
+  private passed: ReadonlySet<string> = NONE;
   /** The bodies of hidden parts: kept, but neither drawn nor picked, cut or fitted (F-109). */
   private hidden = new Set<string>();
   /** Called when the camera moved: by the user, or by the scene for a view or a fit. */
@@ -632,6 +638,31 @@ export class ViewportScene {
       this.dress(key, drawn);
     }
     this.requestRender();
+  }
+
+  /**
+   * Lets a click through `bodies`, which are see-through, when one of
+   * `behind` lies there: what the user sees through them is what they mean
+   * (F-205). With `around` it also goes through those that reach out of the
+   * picture: the view stands among them, so no click there is for them.
+   */
+  setAside(bodies: ReadonlySet<string>, behind: ReadonlySet<string>, around: boolean): void {
+    this.aside = { bodies, behind, around };
+  }
+
+  /** What `look` finds under a click, as {@link setAside} has it. */
+  private pastAside<T extends { body: string }>(look: () => T | null): T | null {
+    const { bodies, behind, around } = this.aside;
+    if (bodies.size === 0) return look();
+    const past = (passed: ReadonlySet<string>) => {
+      this.passed = passed;
+      const found = look();
+      this.passed = NONE;
+      return found;
+    };
+    const found = past(bodies);
+    if (found && behind.has(found.body)) return found;
+    return around ? past(new Set([...bodies].filter((key) => !this.holds(new Set([key]))))) : look();
   }
 
   /**
@@ -932,6 +963,7 @@ export class ViewportScene {
     const met = this.onCut(x, y);
     if (!met) return null;
     const body = this.cutNow().bodyAt(met);
+    if (body !== null && this.passed.has(body)) return null;
     const front = body === null ? null : this.hitAt(x, y);
     return front && front.distance < met.distanceTo(this.camera.position) ? null : body;
   }
@@ -1005,6 +1037,11 @@ export class ViewportScene {
    * body.
    */
   pick(x: number, y: number): FaceAt | null {
+    return this.pastAside(() => this.faceAt(x, y));
+  }
+
+  /** The face there, as far as the bodies in {@link passed} let the line of sight through. */
+  private faceAt(x: number, y: number): FaceAt | null {
     const hit = this.hitAt(x, y);
     // The solid inside of a part that is cut open lies before what is behind it.
     return hit && this.pickCut(x, y) === null ? { body: hit.body, face: hit.face } : null;
@@ -1034,6 +1071,7 @@ export class ViewportScene {
     const pixel = slack * pixelAt(this.renderer.domElement.clientHeight, this.camera.fov);
     const near: NearBody[] = [];
     for (const [key, drawn] of this.shown()) {
+      if (this.passed.has(key)) continue;
       const { center, radius } = drawn.mesh.geometry.boundingSphere!;
       const middle = center.clone().applyMatrix4(drawn.group.matrixWorld);
       // A pixel covers most at the far end of the body.
@@ -1064,7 +1102,12 @@ export class ViewportScene {
    * a line that the view does not draw.
    */
   pickEdgeOrFace(x: number, y: number): FaceAt | EdgeAt | null {
-    const face = this.pick(x, y);
+    return this.pastAside(() => this.edgeOrFaceAt(x, y));
+  }
+
+  /** The same, as {@link faceAt}. */
+  private edgeOrFaceAt(x: number, y: number): FaceAt | EdgeAt | null {
+    const face = this.faceAt(x, y);
     const canvas = this.renderer.domElement;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
@@ -1347,18 +1390,19 @@ export class ViewportScene {
   }
 
   /**
-   * The bodies in view that hide too much of the ghost's bodies `keys`,
-   * those of one part, from where the camera looks now (F-205). Those that
-   * `through` names are see-through already and hide nothing, nor does a
-   * part that waits for its rebuild.
+   * The bodies in view that hide too much of the bodies `keys`, those of one
+   * part, from where the camera looks now (F-205): of the ghost, or of the
+   * model where the ghost has none. Those that `through` names are
+   * see-through already and hide nothing, nor does a part that waits for its
+   * rebuild.
    */
   hiding(keys: ReadonlySet<string>, through: ReadonlySet<string>): string[] {
     const standing = (key: string, { group, parsed }: { group: Group; parsed: ParsedMesh }): StandingBody => ({ key, mesh: parsed, matrix: group.matrixWorld });
     const part = [...keys].flatMap((key) => {
-      const body = this.ghost.body(key);
+      const body = this.ghost.body(key) ?? this.bodies.get(key);
       return body ? [standing(key, body)] : [];
     });
-    const others = this.shown().filter(([key, { waiting }]) => !waiting && !through.has(key));
+    const others = this.shown().filter(([key, { waiting }]) => !waiting && !through.has(key) && !keys.has(key));
     const section = this.section;
     return inTheWay(
       part,
@@ -1635,32 +1679,45 @@ export class ViewportScene {
   frameBodies(keys: ReadonlySet<string>, covered = 0): void {
     const box = this.ghost.expand(this.boxOf(keys), keys);
     if (!box.isEmpty()) {
-      const radius = box.getSize(new Vector3()).length() / 2;
-      this.placeBeside(box.getCenter(new Vector3()), this.direction(), Math.max(radius, 1), { left: covered });
+      const { center, radius } = sphereAround(box);
+      this.placeBeside(center, this.direction(), radius, { left: covered });
     }
   }
 
   /** Looks at the box from `min` to `max` from where the camera looks now, whole beside a form that covers `covered` CSS pixels at the left. */
   frameBeside({ min, max }: { min: Vec3; max: Vec3 }, covered: number): void {
-    const box = new Box3(new Vector3(...min), new Vector3(...max));
-    this.placeBeside(box.getCenter(new Vector3()), this.direction(), Math.max(box.getSize(new Vector3()).length() / 2, 1), { left: covered });
+    const { center, radius } = sphereAround(new Box3(new Vector3(...min), new Vector3(...max)));
+    this.placeBeside(center, this.direction(), radius, { left: covered });
   }
 
-  /** Whether the picture holds all of the bodies `keys` names that are in view, of the model and of the ghost. */
-  holds(keys: ReadonlySet<string>): boolean {
+  /** Whether the picture holds all of the bodies `keys` names that are in view, of the model and of the ghost: the picture now, or the one from `at`. */
+  holds(keys: ReadonlySet<string>, at?: Viewpoint): boolean {
     const { min, max } = this.ghost.expand(this.boxOf(keys), keys);
     if (min.x > max.x) {
       return true;
     }
-    this.camera.updateMatrixWorld();
+    const camera = at ? this.camera.clone() : this.camera;
+    if (at) {
+      camera.position.copy(at.target).addScaledVector(at.direction, at.distance);
+      camera.lookAt(at.target);
+    }
+    camera.updateMatrixWorld();
     return [min.x, max.x].every((x) =>
       [min.y, max.y].every((y) =>
         [min.z, max.z].every((z) => {
-          const corner = new Vector3(x, y, z).project(this.camera);
+          const corner = new Vector3(x, y, z).project(camera);
           return Math.max(Math.abs(corner.x), Math.abs(corner.y), Math.abs(corner.z)) <= 1;
         }),
       ),
     );
+  }
+
+  /** How large the bodies `keys` names show, of the model and of the ghost: 1 as {@link frameBodies} would show them, a half from twice as far away. */
+  shareOf(keys: ReadonlySet<string>): number {
+    const box = this.ghost.expand(this.boxOf(keys), keys);
+    if (box.isEmpty()) return 1;
+    const { center, radius } = sphereAround(box);
+    return this.distanceFor(radius) / Math.max(this.camera.position.distanceTo(center), 1);
   }
 
   /** The box around the model's bodies that `keys` names, without the hidden ones, in mm. */
@@ -1985,6 +2042,12 @@ export function faceLook(transparent: boolean, waiting: boolean): {
 } {
   const opacity = (transparent ? TRANSPARENT_OPACITY : 1) * (waiting ? WAITING_OPACITY : 1);
   return { transparent: opacity < 1, opacity, depthWrite: opacity === 1 };
+}
+
+/** The sphere around a box, which the view frames: at least 1 mm large, so that the camera keeps away from a tiny part. */
+function sphereAround(box: Box3): { center: Vector3; radius: number } {
+  const { center, radius } = box.getBoundingSphere(new Sphere());
+  return { center, radius: Math.max(radius, 1) };
 }
 
 /** How a line between smoothly joined faces is drawn while it is lighter than a sharp edge. */

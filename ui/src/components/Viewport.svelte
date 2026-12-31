@@ -17,8 +17,9 @@
   import { versionName } from '../lib/versions';
   import type { Theme, View } from '../lib/view.svelte';
   import { Apart } from '../lib/viewport/apart.svelte';
+  import { Aside } from '../lib/viewport/aside.svelte';
   import { placeOf, type SheetDrawing, type SheetImage } from '../lib/viewport/blueprints';
-  import { Framing } from '../lib/viewport/framing';
+  import { Framing, type Picture } from '../lib/viewport/framing';
   import type { Point } from '../lib/viewport/label-places';
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, refForEdge, type Line, type Picked } from '../lib/viewport/measure';
@@ -769,6 +770,8 @@
 
   /** Says when the view frames a part by itself: when its shape shows for the first time (F-109). */
   const framing = new Framing();
+  /** The bodies that stand aside for what is new. */
+  const aside = new Aside();
   /** The project the scene shows. */
   let shownFolder: string | null = null;
   const folder = $derived(core.project?.folder ?? null);
@@ -783,8 +786,8 @@
     return shown.filter((part) => current.holds(keysOf([part])));
   }
 
-  /** Where the view was before it first moved for the change that waits, and at which revision of the model. Any other move of the camera ends it. */
-  let before: { at: Viewpoint; users: boolean; revision: number | null } | null = null;
+  /** Where the view was before it first moved for the change under way. Any other move of the camera ends it. */
+  let before: { at: Viewpoint; users: boolean } | null = null;
 
   /** The parts of `bodies` that the view may move for: a piece of a part fills the room of that one (F-803). */
   function framedAlone(bodies: { part: string }[]): string[] {
@@ -792,27 +795,63 @@
     return bodies.map(({ part }) => part).filter((part) => !pieces.has(part));
   }
 
-  /** Frames the parts `which` picks, given whether the picture holds some parts. In Print prep the plate is what shows, not the parts. */
-  function frame(current: ViewportScene, which: (whole: (parts: string[]) => boolean) => string[]): void {
+  /** Frames the parts `which` picks, given what the picture shows of some parts. In Print prep the plate is what shows, not the parts. */
+  function frame(current: ViewportScene, which: (picture: Picture) => string[]): void {
     const plated = sceneMode === 'print';
-    const was = before ?? { at: current.viewpoint, users: framing.users, revision: core.project?.revision ?? null };
-    const parts = which((some) => plated || current.holds(keysOf(some)));
-    if (parts.length === 0 || plated) return;
+    const was = before;
+    const now = was ?? { at: current.viewpoint, users: framing.users };
+    const parts = which({ whole: (some) => plated || current.holds(keysOf(some)), share: (some) => (plated ? 1 : current.shareOf(keysOf(some))) });
+    if (plated) return;
+    if (was && framing.returns((some) => current.holds(keysOf(some), was.at))) {
+      current.goTo(was.at);
+      framing.returned(was.users);
+      return;
+    }
+    if (parts.length === 0) return;
     // The user compares a body with the lines of a drawing, and clicks its sections there.
     current.frameBodies(keysOf(parts), menu.bar === 'traced' ? coveredByForm() : 0);
-    if (core.pendingChange !== null) before = was;
+    if (trying !== null) before = now;
   }
 
-  // After Reject the view goes back to where it was, unless the user moved it
-  // meanwhile. After Accept the model has a new revision, and the view stays
-  // at what the change made.
-  $effect(() => {
-    if (core.pendingChange !== null) return;
+  /** What may show a ghost now, by a name of its own: a change that waits for Accept, a form of the tool bar, a size on the model, or what Balance moves. */
+  const trying = $derived(
+    core.pendingChange !== null
+      ? 'change'
+      : menu.bar !== null
+        ? `${menu.bar} ${menu.opened}`
+        : onModel.active !== null
+          ? `size ${onModel.active}`
+          : balancing && menu.draft !== null
+            ? 'balance'
+            : null,
+  );
+  /** What it was last, and the model's revision when that began. */
+  let tried: { name: string | null; revision: number | null } = { name: null, revision: null };
+  /** The model's revision that the change kept last made, while the user looks at what it is about in Design mode. */
+  let keptAt: number | null = null;
+  // After Reject and Cancel the view goes back to where it was, unless the
+  // user moved it meanwhile. After Accept and Add the model has a new
+  // revision, and the view stays at what the change made. This comes before
+  // the next form begins, whose own framing starts from there.
+  $effect.pre(() => {
+    const name = trying;
     const current = scene;
     untrack(() => {
+      if (name === tried.name) return;
+      const revision = core.project?.revision ?? null;
+      const ended = tried.name !== null;
+      const kept = ended && tried.revision !== revision;
+      if (ended) {
+        const stays = kept && sceneMode === 'design';
+        aside.over(stays);
+        keptAt = stays ? revision : null;
+      }
+      tried = { name, revision };
+      // The meshes of what was made are still on their way: the view may have to come closer to them.
+      if (kept && name === null) return;
       const was = before;
       before = null;
-      if (!was || !current || was.revision !== (core.project?.revision ?? null)) return;
+      if (!ended || kept || !was || !current) return;
       current.goTo(was.at);
       framing.undone(was.users);
     });
@@ -850,7 +889,10 @@
   let wasUnderWay = false;
   $effect.pre(() => {
     void core.project?.revision;
-    if (!underWay && !wasUnderWay) framing.edited();
+    if (!underWay && !wasUnderWay) {
+      framing.edited();
+      before = null;
+    }
     wasUnderWay = underWay;
   });
 
@@ -884,30 +926,54 @@
   /** The saved model's bodies that a waiting change replaces. Analyze mode shows the saved model, and a part before a change beside the same after it. */
   const replaced = $derived(view.mode === 'analyze' && !balancing ? [] : replacedBy(stands, replacedParts, view.mode === 'assemble' || balancing ? (drafted?.places ?? []) : []));
 
-  /**
-   * The bodies that hid what a change shows when it came: they stay
-   * see-through until it is decided, wherever the user looks from (F-205).
-   * Another mode stands the parts elsewhere, so it asks again.
-   */
-  let aside = $state.raw<ReadonlySet<string>>(NONE);
-  const ghostWaits = $derived(drafted !== null);
+  // Another mode stands the parts elsewhere, and another project has others.
   $effect.pre(() => {
-    void [ghostWaits, view.mode];
-    aside = NONE;
+    void [view.mode, folder];
+    untrack(() => aside.clear());
   });
+  /** The parts the user picked last, by their names in a row. */
+  const pickedOf = $derived((core.latest === 'feature' && core.selection ? [core.selection.part] : pickedParts(core)).join(' '));
+  $effect.pre(() => {
+    // A pick of what is selected already counts as well.
+    void core.pickedLast;
+    const parts = pickedOf.split(' ').filter((part) => part !== '');
+    // What a form takes is no sign that the user looks elsewhere.
+    untrack(() => {
+      if (trying !== null) return;
+      aside.pick(parts);
+      if (scene) settleAside(scene);
+    });
+  });
+  const settleAside = (current: ViewportScene) => aside.settle((key) => current.holds(new Set([key])));
+  /** The bodies that stand aside now: while a ghost shows, or a part of the model for which they do. */
+  const standing = $derived(
+    drafted !== null || core.meshes.some((m) => aside.parts.has(m.part) && !view.hidden.has(m.part) && (m.state === 'building' || m.bodies.length > 0)) ? aside.bodies : NONE,
+  );
   /** The mode the ghost in the scene was put there for. Its parts and the model's come by themselves after a switch. */
   let ghostMode: typeof sceneMode | null = null;
   /** Print prep and Analyze mode show the parts a change is about alone. */
   const besideOthers = (mode: string) => mode === 'design' || mode === 'assemble';
 
-  /** Takes the bodies aside that hide a part of the ghost from where the view looks now. */
-  function stepAside(current: ViewportScene): void {
-    if (drafted === null || !besideOthers(sceneMode) || ghostMode !== sceneMode || sceneMode !== view.mode) return;
+  /**
+   * Takes the bodies aside that hide a part of the ghost from where the view
+   * looks now (F-205). Without a ghost they are those that hide a part the
+   * model shows for the first time, in Design mode: there it lies among the
+   * others, and not where it belongs. So do the parts of a change that was
+   * kept just now, whose ghost may have shown another size than they got.
+   */
+  function stepAside(current: ViewportScene, made: string[] = []): void {
+    if (sceneMode !== view.mode) return;
     const hidden = hiddenParts();
-    const through = new Set([...replaced, ...aside]);
-    const parts = [...new Set(inGhost.map((s) => s.part))].filter((part) => !hidden.has(part));
-    const more = parts.flatMap((part) => current.hiding(new Set(inGhost.filter((s) => s.part === part).map((s) => s.key)), through));
-    if (more.length > 0) aside = new Set([...aside, ...more]);
+    const waits = drafted !== null;
+    if (waits ? !besideOthers(sceneMode) || ghostMode !== sceneMode : sceneMode !== 'design') return;
+    const kept = keptAt !== null && keptAt === (core.project?.revision ?? null) && !aside.left ? [...aside.parts] : [];
+    const shown = waits ? inGhost : inScene.filter((s) => made.includes(s.part) || kept.includes(s.part));
+    const parts = [...new Set(shown.map((s) => s.part))].filter((part) => !hidden.has(part));
+    if (parts.length === 0) return;
+    aside.show(parts);
+    const through = new Set([...replaced, ...aside.bodies]);
+    aside.hide(parts.flatMap((part) => current.hiding(new Set(shown.filter((s) => s.part === part).map((s) => s.key)), through)));
+    if (!waits) aside.over(true);
   }
 
   /** The parts the view speaks of: in Print prep those on the plate. */
@@ -1049,6 +1115,7 @@
       clicked = null;
       shownView = current.view;
       before = null;
+      settleAside(current);
       if (byUser) {
         framing.move();
         apart.moved();
@@ -1190,7 +1257,7 @@
         const held = heldBy(current);
         current.resize(entry.contentRect.width, entry.contentRect.height);
         // Such as when the assistant's panel opens beside a preview.
-        frame(current, (whole) => framing.resized(whole, held));
+        frame(current, (picture) => framing.resized(picture, held));
       }
     });
     observer.observe(canvas);
@@ -1263,8 +1330,8 @@
         framing.fitted();
       } else if (appears) current.fitPlate();
       fitCompared(current);
-      frame(current, (whole) => framing.showModel(framedAlone(loaded.bodies), building, whole, held, placed));
-      stepAside(current);
+      frame(current, (picture) => framing.showModel(framedAlone(loaded.bodies), building, picture, held, placed));
+      stepAside(current, framing.fresh);
     });
   });
 
@@ -1346,14 +1413,19 @@
       followShown(current);
       fitCompared(current);
       // The view must not move below a face that is being dragged.
-      if (onModel.drag === null) frame(current, (whole) => framing.showGhost(framedAlone(loaded.bodies), whole, held, coming));
+      if (onModel.drag === null) frame(current, (picture) => framing.showGhost(framedAlone(loaded.bodies), picture, held, coming));
       stepAside(current);
     });
   });
 
   $effect(() => {
     void drawn;
-    scene?.setReplaced(besideOthers(view.mode) ? [...replaced, ...aside] : replaced);
+    scene?.setReplaced(besideOthers(view.mode) ? [...replaced, ...standing] : replaced);
+  });
+  // While a form is open its next click may be for any part, also for one that stands aside.
+  $effect(() => {
+    void drawn;
+    scene?.setAside(standing, keysOf([...aside.parts]), trying === null);
   });
 
   /** The parts where the joints put them that the user moved in the panel, on the bodies of this view (F-111). */
@@ -1849,7 +1921,7 @@
     data-picked={highlighted}
     data-marked={marked}
     data-ghost={ghosted}
-    data-aside={aside.size}
+    data-aside={standing.size}
     data-skeleton={elements}
     data-blueprints={sheeted}
     data-apart={apartNow}
