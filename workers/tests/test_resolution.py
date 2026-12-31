@@ -81,6 +81,7 @@ def farthest_mm(shape: TopoDS_Shape) -> float:
     "profiles/guide",
     "profiles/hub",
     "profiles/intake",  # free-form
+    "curves/duct",  # free-form, where the kernel alone strays by 0.027 mm at the finest
     "shells/nose",
     "gears/spur",  # the flanks of teeth
 ])
@@ -98,10 +99,10 @@ def test_the_mesh_keeps_to_the_distance_that_is_shown(name: str) -> None:
 
 
 def test_the_kernel_alone_would_stray_almost_twice_as_far() -> None:
-    # Why a coarser mesh is measured: the kernel takes the distance as a wish.
-    # It strays by 0.094 mm on Windows and by a little over 0.1 on Linux.
+    # Why the mesh is measured: the kernel takes the distance as a wish. It
+    # strays by 0.094 mm on Windows and by a little over 0.1 on Linux.
     shape = body(golden("shapes/knob"))
-    facets._mesh(shape, STANDARD)
+    facets._lay(shape, STANDARD)
     assert farthest_mm(shape) > 1.8 * STANDARD.max_error_mm
     followed(shape, STANDARD)
     assert farthest_mm(shape) <= STANDARD.max_error_mm
@@ -111,7 +112,7 @@ def test_what_is_measured_is_no_less_than_what_is_there() -> None:
     for name in ("shapes/knob", "profiles/guide", "profiles/intake"):
         shape = body(golden(name))
         for resolution in (FINEST, STANDARD, COARSE):
-            facets._mesh(shape, resolution)
+            facets._lay(shape, resolution)
             # The test's own search looks at some of the triangles only.
             there = farthest_mm(shape)
             assert there * facets.MEASURED_SHARE <= stray_mm(shape) <= there * 1.2
