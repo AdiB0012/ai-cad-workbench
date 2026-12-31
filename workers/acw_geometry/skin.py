@@ -24,7 +24,6 @@ from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepClass3d import BRepClass3d
 from OCP.BRepLib import BRepLib_ToolTriangulatedShape
-from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_Torus
 from OCP.gp import gp_Ax1, gp_Pnt
@@ -33,6 +32,7 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Shape
 
+from acw_geometry.closer import mesh_closely
 from acw_geometry.flat import plane_of
 from acw_geometry.freeform import area_of
 from acw_geometry.mesh import ANGULAR_RAD, deflection
@@ -196,7 +196,7 @@ def _meshed(shape: TopoDS_Shape) -> tuple[float, ShapeSet]:
         # A triangulation the shape carries would make the points depend on
         # what was meshed before (NF-09).
         BRepTools.Clean_s(shape)
-        BRepMesh_IncrementalMesh(shape, fine, False, ANGULAR_RAD, False)
+        mesh_closely(shape, fine, ANGULAR_RAD)
         open_ = [face for face in faces_of(shape) if not _covered(face)]
         if not open_ or tries == FINER_TRIES - 1:
             break

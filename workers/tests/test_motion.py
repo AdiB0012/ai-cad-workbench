@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
+from test_closer import in_a_dent, lofted
 from test_component import SHOCK, component
 from test_gear import gear
 from test_holes_patterns import circle, hole
@@ -92,6 +93,17 @@ def test_an_arm_that_swings_meets_a_wall_where_the_circle_of_its_corner_does() -
             for p in turned("z", [-30, -15, 0, 15, 30, 45, 60])]
     (same,) = met(arm, wall, back, 2)
     assert same["step"] == pytest.approx(up["step"], abs=0.001)
+
+
+def test_a_pin_that_enters_the_side_of_a_leaning_loft_meets_it() -> None:
+    # It goes 0.3 mm into the loft and stayed clear of the kernel's own mesh
+    # (ACW-262).
+    foot, out, _ = in_a_dent()
+    stands = Rotation.align_vectors([out], [[0, 0, 1]])[0].as_matrix()
+    (hit,) = met(lofted("two"), disc("pin", 0.8, 5),
+                 [pose(stands, foot + out * off) for off in (4.0, 2.0, 0.5, -0.3)], 0)
+    assert hit["step"] == pytest.approx(2 + 0.5 / 0.8, abs=0.02)
+    assert hit["at_mm"] == pytest.approx(foot, abs=0.5)
 
 
 def test_each_side_of_the_way_has_its_own_first_meeting() -> None:
