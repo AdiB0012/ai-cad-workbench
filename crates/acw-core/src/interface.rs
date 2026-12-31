@@ -15,23 +15,28 @@
 //! own faces: they come from its rebuild, which would need the holes first.
 //!
 //! **What a side has** follows from the joint ([`Joint::side`]): the hole's
-//! kind and size, or the pin's diameter, length and fit. The feature holds
-//! them too, for everything that reads a part's file, and a rebuild refuses
-//! a feature that says otherwise.
+//! kind and size, the pin's diameter, length and fit, or the hooks and tails
+//! of one side and the catches and slots of the other. The feature holds them
+//! too, for everything that reads a part's file, and a rebuild refuses a
+//! feature that says otherwise.
 
 use std::collections::BTreeSet;
 use std::fmt;
 
+use acw_rules::split::kind::SHORTEST_SLIDE_MM;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::assembly::{OnSkeleton, Pose, unbuilt};
 use crate::error::Error;
-use crate::graph::{FitClass, HoleKind, HolePoint, PinEnd, Point, Quantity};
+use crate::graph::{
+    DovetailEnd, FitClass, HoleKind, PinEnd, Point, Quantity, RunEnd, SnapEnd, SnapUse, SplitEnd,
+    SplitShape,
+};
 use crate::names::is_identifier;
 use crate::params::Evaluation;
 use crate::pieces;
-use crate::rebuild::hole_kind;
+use crate::rebuild::to_nm;
 use crate::shape;
 use crate::skeleton::Element;
 use crate::state::ProjectState;
@@ -59,10 +64,10 @@ pub struct Interface {
     /// axis toward the second.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<Quantity>,
-    /// The hole pattern, around the middle. The ids name the holes on both
-    /// sides.
+    /// The hole pattern, around the middle: where each screw, pin, hook, tail
+    /// or V is. The ids name them on both sides.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub holes: Vec<HolePoint>,
+    pub holes: Vec<JoinedAt>,
     /// What joins the two sides at each hole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joint: Option<Joint>,
@@ -71,13 +76,28 @@ pub struct Interface {
     pub outline: Option<Outline>,
 }
 
+/// One place of an interface where its two sides are joined.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinedAt {
+    pub id: String,
+    pub at: Point,
+    /// Which way it points, from the interface's first axis toward the
+    /// second: the way a hook's barb points, or the way a tail slides in.
+    /// Along the first axis when absent. Screws and pins point nowhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toward: Option<Quantity>,
+}
+
 /// The two sides of an interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
-    /// The side the screws come through, or that takes the pins.
+    /// The side the screws come through, or that takes the pins, the hooks
+    /// or the tails.
     Base,
-    /// The side the screws hold on to, or that the pins stand on.
+    /// The side the screws hold on to, or that the pins, the hooks or the
+    /// tails stand on.
     Attached,
 }
 
@@ -109,6 +129,43 @@ pub enum Joint {
         length: Quantity,
         fit: FitClass,
     },
+    /// Hooks on the attached part whose arms go down along the walls of the
+    /// base and spring into catches there. The interface's plane is the face
+    /// the arms stand on, and each place is where the front of an arm meets
+    /// it, flat against its wall.
+    SnapFit {
+        length: Quantity,
+        width: Quantity,
+        undercut: Quantity,
+        #[serde(rename = "use")]
+        use_: SnapUse,
+        fit: FitClass,
+    },
+    /// Tails on the attached part that slide into slots of the base, each
+    /// `length` long with its middle at its place.
+    Dovetail {
+        length: Quantity,
+        depth: Quantity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<Quantity>,
+        fit: FitClass,
+    },
+    /// The same against a stop, with a ridge beside each tail that clicks in
+    /// at the end of the way (F-507).
+    SlideCatch {
+        length: Quantity,
+        depth: Quantity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<Quantity>,
+        fit: FitClass,
+    },
+    /// A V on the attached part in a groove of the base: it lines the two up
+    /// and holds nothing (F-507).
+    VGuide {
+        length: Quantity,
+        width: Quantity,
+        fit: FitClass,
+    },
 }
 
 /// What the attached part has for a screw.
@@ -134,7 +191,7 @@ impl Thread {
     }
 }
 
-/// What one side has at each point of the pattern.
+/// What one feature of a side has at each place of the pattern.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Made<'j> {
     Hole {
@@ -147,66 +204,192 @@ pub enum Made<'j> {
         length: &'j str,
         fit: FitClass,
     },
+    Snap {
+        end: SnapEnd,
+        length: &'j str,
+        width: &'j str,
+        undercut: &'j str,
+        use_: SnapUse,
+        fit: FitClass,
+    },
+    Dovetail {
+        end: DovetailEnd,
+        length: &'j str,
+        depth: &'j str,
+        width: Option<&'j str>,
+        sloped: Option<RunEnd>,
+        fit: FitClass,
+    },
+    Split {
+        shape: SplitShape,
+        end: SplitEnd,
+        /// Of a ridge that clicks in, [`CATCH_LENGTH`].
+        length: &'j str,
+        width: Option<&'j str>,
+        fit: FitClass,
+    },
 }
 
 impl fmt::Display for Made<'_> {
+    /// Such as `clearance holes for M3`, `pins 4 mm wide, 6 mm long, fit
+    /// press`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Hole { kind, size } => {
-                let word = hole_kind(*kind).replace('_', " ");
-                write!(f, "{word} holes for {size}")
-            }
-            Self::Pin {
-                end,
-                diameter,
-                length,
-                fit,
-            } => {
-                let what = match end {
-                    PinEnd::Pin => "pins",
-                    PinEnd::Hole => "holes for pins",
-                };
-                let fit = match fit {
-                    FitClass::Press => "press",
-                    FitClass::Sliding => "sliding",
-                    FitClass::Loose => "loose",
-                };
-                write!(f, "{what} {diameter} wide and {length} long, fit {fit}")
+        let words = self.words();
+        let word = |field: &str| {
+            let one = words.iter().find(|(name, _)| *name == field);
+            let word = one.and_then(|(_, value)| value.as_str());
+            word.unwrap_or_default().replace('_', " ")
+        };
+        if let Self::Hole { size, .. } = self {
+            return write!(f, "{} holes for {size}", word("kind"));
+        }
+        f.write_str(match self {
+            Self::Hole { .. } => "holes",
+            Self::Pin { end, .. } => match end {
+                PinEnd::Pin => "pins",
+                PinEnd::Hole => "holes for pins",
+            },
+            Self::Snap { end, .. } => match end {
+                SnapEnd::Hook => "hooks",
+                SnapEnd::Catch => "catches for hooks",
+            },
+            Self::Dovetail { end, .. } => match end {
+                DovetailEnd::Tail => "tails",
+                DovetailEnd::Slot => "slots for tails",
+            },
+            Self::Split { shape, end, .. } => match (shape, end) {
+                (SplitShape::Catch, SplitEnd::Plug) => "ridges",
+                (SplitShape::Catch, SplitEnd::Socket) => "grooves for ridges",
+                (_, SplitEnd::Plug) => "guides",
+                (_, SplitEnd::Socket) => "grooves for guides",
+            },
+        })?;
+        for (i, (field, size)) in self.sizes().into_iter().enumerate() {
+            f.write_str(if i == 0 { " " } else { ", " })?;
+            match field {
+                "length" => write!(f, "{size} long")?,
+                "depth" => write!(f, "{size} deep")?,
+                "undercut" => write!(f, "undercut {size}")?,
+                _ => write!(f, "{size} wide")?,
             }
         }
+        for field in ["use", "sloped", "fit"] {
+            if !word(field).is_empty() {
+                write!(f, ", {field} {}", word(field))?;
+            }
+        }
+        Ok(())
     }
 }
 
 impl Made<'_> {
+    /// The type of the feature that has it.
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Hole { .. } => "hole",
+            Self::Pin { .. } => "pin",
+            Self::Snap { .. } => "snap_fit",
+            Self::Dovetail { .. } => "dovetail",
+            Self::Split { .. } => "split_joint",
+        }
+    }
+
+    /// What is no length, by the fields of the feature (Appendix B, 4.3).
+    pub fn words(&self) -> Vec<(&'static str, Value)> {
+        match self {
+            Self::Hole { kind, size } => vec![("kind", json!(kind)), ("size", json!(size))],
+            Self::Pin { end, fit, .. } => vec![("end", json!(end)), ("fit", json!(fit))],
+            Self::Snap { end, use_, fit, .. } => vec![
+                ("end", json!(end)),
+                ("use", json!(use_)),
+                ("fit", json!(fit)),
+            ],
+            Self::Dovetail {
+                end, sloped, fit, ..
+            } => {
+                let mut words = vec![("end", json!(end)), ("fit", json!(fit))];
+                words.extend(sloped.map(|end| ("sloped", json!(end))));
+                words
+            }
+            Self::Split {
+                shape, end, fit, ..
+            } => vec![
+                ("shape", json!(shape)),
+                ("end", json!(end)),
+                ("fit", json!(fit)),
+            ],
+        }
+    }
+
+    /// Its lengths as written, by the fields of the feature.
+    pub fn sizes(&self) -> Vec<(&'static str, &str)> {
+        let mut sizes = Vec::new();
+        match self {
+            Self::Hole { .. } => {}
+            Self::Pin {
+                diameter, length, ..
+            } => sizes.extend([("diameter", *diameter), ("length", *length)]),
+            Self::Snap {
+                length,
+                width,
+                undercut,
+                ..
+            } => sizes.extend([
+                ("length", *length),
+                ("width", *width),
+                ("undercut", *undercut),
+            ]),
+            Self::Dovetail {
+                length,
+                depth,
+                width,
+                ..
+            } => {
+                sizes.extend([("length", *length), ("depth", *depth)]);
+                sizes.extend(width.map(|width| ("width", width)));
+            }
+            Self::Split { length, width, .. } => {
+                sizes.push(("length", *length));
+                sizes.extend(width.map(|width| ("width", width)));
+            }
+        }
+        sizes
+    }
+
     /// Whether both make the same, where `equal` compares two quantities as
     /// written.
     pub fn agrees(&self, other: &Made<'_>, equal: impl Fn(&str, &str) -> bool) -> bool {
-        match (self, other) {
-            (
-                Self::Pin {
-                    end,
-                    diameter,
-                    length,
-                    fit,
-                },
-                Made::Pin {
-                    end: other_end,
-                    diameter: other_diameter,
-                    length: other_length,
-                    fit: other_fit,
-                },
-            ) => {
-                (end, fit) == (other_end, other_fit)
-                    && equal(diameter, other_diameter)
-                    && equal(length, other_length)
-            }
-            _ => self == other,
-        }
+        let (mine, theirs) = (self.sizes(), other.sizes());
+        self.type_name() == other.type_name()
+            && self.words() == other.words()
+            && mine.len() == theirs.len()
+            && mine
+                .iter()
+                .zip(&theirs)
+                .all(|((field, a), (other, b))| field == other && equal(a, b))
     }
 }
 
+/// How long the ridge beside a sliding joint's tail is, as a feature writes
+/// it ([`CATCH_LENGTH_MM`]).
+pub const CATCH_LENGTH: &str = "8 mm";
+
 impl Joint {
-    pub fn side(&self, side: Side) -> Made<'_> {
+    /// What the features of one side have, each at every place: one feature,
+    /// or two for a sliding joint with a catch, whose ridge stands beside its
+    /// tail.
+    pub fn side(&self, side: Side) -> Vec<Made<'_>> {
+        let attached = side == Side::Attached;
+        let tail = if attached {
+            DovetailEnd::Tail
+        } else {
+            DovetailEnd::Slot
+        };
+        let plug = if attached {
+            SplitEnd::Plug
+        } else {
+            SplitEnd::Socket
+        };
         match self {
             Self::Screws { size, into } => {
                 let kind = match side {
@@ -218,21 +401,162 @@ impl Joint {
                     HoleKind::HeatInsert => size,
                     _ => size.split('x').next().unwrap_or(size),
                 };
-                Made::Hole { kind, size }
+                vec![Made::Hole { kind, size }]
             }
             Self::Pins {
                 diameter,
                 length,
                 fit,
-            } => Made::Pin {
-                end: match side {
-                    Side::Base => PinEnd::Hole,
-                    Side::Attached => PinEnd::Pin,
-                },
+            } => vec![Made::Pin {
+                end: if attached { PinEnd::Pin } else { PinEnd::Hole },
                 diameter,
                 length,
                 fit: *fit,
-            },
+            }],
+            Self::SnapFit {
+                length,
+                width,
+                undercut,
+                use_,
+                fit,
+            } => vec![Made::Snap {
+                end: if attached {
+                    SnapEnd::Hook
+                } else {
+                    SnapEnd::Catch
+                },
+                length,
+                width,
+                undercut,
+                use_: *use_,
+                fit: *fit,
+            }],
+            Self::Dovetail {
+                length,
+                depth,
+                width,
+                fit,
+            } => vec![Made::Dovetail {
+                end: tail,
+                length,
+                depth,
+                width: width.as_deref(),
+                sloped: None,
+                fit: *fit,
+            }],
+            Self::SlideCatch {
+                length,
+                depth,
+                width,
+                fit,
+            } => vec![
+                Made::Dovetail {
+                    end: tail,
+                    length,
+                    depth,
+                    width: width.as_deref(),
+                    // As at a cut: neither the end of the slot nor the
+                    // tail's is a flat roof, whichever way up it prints.
+                    sloped: Some(RunEnd::End),
+                    fit: *fit,
+                },
+                Made::Split {
+                    shape: SplitShape::Catch,
+                    end: plug,
+                    length: CATCH_LENGTH,
+                    width: None,
+                    fit: *fit,
+                },
+            ],
+            Self::VGuide { length, width, fit } => vec![Made::Split {
+                shape: SplitShape::V,
+                end: plug,
+                length,
+                width: Some(width),
+                fit: *fit,
+            }],
+        }
+    }
+
+    /// The kind, as `interfaces.json` names it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Screws { .. } => "screws",
+            Self::Pins { .. } => "pins",
+            Self::SnapFit { .. } => "snap_fit",
+            Self::Dovetail { .. } => "dovetail",
+            Self::SlideCatch { .. } => "slide_catch",
+            Self::VGuide { .. } => "v_guide",
+        }
+    }
+
+    /// Whether what stands at a place points a way.
+    pub fn points(&self) -> bool {
+        !matches!(self, Self::Screws { .. } | Self::Pins { .. })
+    }
+
+    /// Its lengths, by their fields.
+    fn sizes(&self) -> Vec<(&'static str, &Quantity)> {
+        match self {
+            Self::Screws { .. } => Vec::new(),
+            Self::Pins {
+                diameter, length, ..
+            } => vec![("diameter", diameter), ("length", length)],
+            Self::SnapFit {
+                length,
+                width,
+                undercut,
+                ..
+            } => vec![("length", length), ("width", width), ("undercut", undercut)],
+            Self::Dovetail {
+                length,
+                depth,
+                width,
+                ..
+            }
+            | Self::SlideCatch {
+                length,
+                depth,
+                width,
+                ..
+            } => {
+                let mut sizes = vec![("length", length), ("depth", depth)];
+                sizes.extend(width.as_ref().map(|width| ("width", width)));
+                sizes
+            }
+            Self::VGuide { length, width, .. } => vec![("length", length), ("width", width)],
+        }
+    }
+
+    fn sizes_mut(&mut self) -> Vec<&mut Quantity> {
+        match self {
+            Self::Screws { .. } => Vec::new(),
+            Self::Pins {
+                diameter, length, ..
+            } => vec![diameter, length],
+            Self::SnapFit {
+                length,
+                width,
+                undercut,
+                ..
+            } => vec![length, width, undercut],
+            Self::Dovetail {
+                length,
+                depth,
+                width,
+                ..
+            }
+            | Self::SlideCatch {
+                length,
+                depth,
+                width,
+                ..
+            } => {
+                let mut sizes = vec![length, depth];
+                sizes.extend(width);
+                sizes
+            }
+            Self::VGuide { length, width, .. } => vec![length, width],
         }
     }
 }
@@ -267,9 +591,31 @@ pub struct Resolved {
     /// Where it lies in the project. X and Y of its own space are the axes in
     /// its plane, and Z is the way the plane faces.
     pub pose: Pose,
-    /// The hole pattern around its middle, by id.
-    pub holes: Vec<(String, [f64; 2])>,
+    /// The hole pattern around its middle.
+    pub holes: Vec<Spot>,
     pub outline: Option<Drawn>,
+}
+
+/// One place of an interface as numbers, from the interface's middle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spot {
+    pub id: String,
+    pub at: [f64; 2],
+    /// Which way it points, from the first axis toward the second.
+    pub toward_deg: f64,
+}
+
+impl Spot {
+    /// The place `ahead` further the way it points, and `right` to the right
+    /// of that, seen from the side the interface looks to.
+    pub fn moved(&self, ahead: f64, right: f64) -> [f64; 2] {
+        let [x, y] = shape::direction(self.toward_deg);
+        let [u, v] = self.at;
+        [
+            to_nm(u + ahead * x + right * y),
+            to_nm(v + ahead * y - right * x),
+        ]
+    }
 }
 
 /// An interface's outline as numbers, around its middle.
@@ -313,6 +659,15 @@ impl Interface {
             if !seen.insert(hole.id.as_str()) {
                 return Some(format!("two of its holes have the id {:?}", hole.id));
             }
+            if let (Some(joint), Some(_)) = (&self.joint, &hole.toward)
+                && !joint.points()
+            {
+                return Some(format!(
+                    "hole {:?} says which way it points, and {} point nowhere: leave its toward out",
+                    hole.id,
+                    joint.kind()
+                ));
+            }
         }
         None
     }
@@ -335,13 +690,12 @@ impl Interface {
             for (axis, source) in hole.at.iter().enumerate() {
                 all.push((format!("holes[{i}].at[{axis}]"), source, Takes::Length));
             }
+            if let Some(toward) = &hole.toward {
+                all.push((format!("holes[{i}].toward"), toward, Takes::Angle));
+            }
         }
-        if let Some(Joint::Pins {
-            diameter, length, ..
-        }) = &self.joint
-        {
-            all.push(("joint.diameter".into(), diameter, Takes::Size));
-            all.push(("joint.length".into(), length, Takes::Size));
+        for (field, source) in self.joint.iter().flat_map(Joint::sizes) {
+            all.push((format!("joint.{field}"), source, Takes::Size));
         }
         match &self.outline {
             None => {}
@@ -365,13 +719,11 @@ impl Interface {
         let mut all: Vec<&mut Quantity> = Vec::new();
         all.extend(self.at.iter_mut().flatten());
         all.extend(&mut self.turn);
-        all.extend(self.holes.iter_mut().flat_map(|hole| &mut hole.at));
-        if let Some(Joint::Pins {
-            diameter, length, ..
-        }) = &mut self.joint
-        {
-            all.extend([diameter, length]);
+        for hole in &mut self.holes {
+            all.extend(&mut hole.at);
+            all.extend(&mut hole.toward);
         }
+        all.extend(self.joint.iter_mut().flat_map(Joint::sizes_mut));
         match &mut self.outline {
             None => {}
             Some(Outline::Rect(rect)) => {
@@ -453,9 +805,25 @@ impl Interface {
         let level = Pose::on_plane(*plane, origin);
         let mut holes = Vec::new();
         for hole in &self.holes {
-            holes.push((hole.id.clone(), point(&hole.at)?));
+            let toward = hole.toward.as_ref();
+            let toward = toward.map(|toward| number(toward, Dimension::ANGLE));
+            holes.push(Spot {
+                id: hole.id.clone(),
+                at: point(&hole.at)?,
+                toward_deg: toward.transpose()?.unwrap_or_default().rem_euclid(360.0),
+            });
         }
         let mm = |source: &Quantity| number(source, Dimension::LENGTH);
+        if let Some(Joint::SlideCatch { length, depth, .. }) = &self.joint {
+            // The tail leans at its end, and its ridge stands beside it.
+            let least = SHORTEST_SLIDE_MM.max(mm(depth)?);
+            if mm(length)? < least {
+                return Err(wrong(
+                    "joint.length",
+                    format!("a sliding joint with a catch runs {least} mm or more"),
+                ));
+            }
+        }
         let outline = match &self.outline {
             None => None,
             Some(Outline::Circle(circle)) => Some(Drawn::Circle(mm(&circle.d)?)),
@@ -586,18 +954,10 @@ pub fn taken_by(state: &ProjectState, name: &str) -> Vec<Taken> {
 
 /// The interfaces that the features of `graph` name, each once.
 pub fn named_in(graph: &crate::graph::PartGraph) -> BTreeSet<&str> {
-    use crate::graph::{CrossPartRef, Entity, Feature, HoleAt};
+    use crate::graph::{Entity, Feature};
     let mut names = BTreeSet::new();
     for feature in &graph.features {
-        let at = match feature {
-            Feature::Hole(f) => Some(&f.at),
-            Feature::Pin(f) => Some(&f.at),
-            Feature::AlignmentPin(f) => Some(&f.at),
-            _ => None,
-        };
-        if let Some(HoleAt::CrossPart(CrossPartRef::Interface(on))) = at {
-            names.insert(on.interface.as_str());
-        }
+        names.extend(feature.interface().map(|on| on.interface.as_str()));
         if let Feature::Sketch(sketch) = feature {
             names.extend(sketch.entities.iter().filter_map(|entity| match entity {
                 Entity::Outline(e) => Some(e.outline.interface.as_str()),
