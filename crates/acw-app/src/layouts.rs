@@ -256,8 +256,11 @@ mod tests {
             shown("disc.end", json!({ "offset": ["3 mm", "0 mm", "0 mm"] })),
             beside(json!({ "why": "off", "off_mm": 3.0 }))
         );
+        // A round one is the same however it is turned about its own axis.
+        let turned = |by: Value| shown("disc.end", json!({ "turn": by }));
+        assert_eq!(turned(json!(["0 deg", "0 deg", "30 deg"])), full);
         assert_eq!(
-            shown("disc.end", json!({ "turn": ["0 deg", "0 deg", "30 deg"] })),
+            turned(json!(["0 deg", "30 deg", "0 deg"])),
             beside(json!({ "why": "turned" }))
         );
         assert_eq!(

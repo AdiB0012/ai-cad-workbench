@@ -1219,8 +1219,8 @@ fn a_housing_brings_the_differential_of_its_slot() {
     bench.undo();
     assert_eq!(bench.state(), &alone);
 
-    // A model's change leaves it there, since only the user's click takes a
-    // part out (F-209).
+    // A model's change leaves what the project has there, since only the
+    // user's click takes it out (F-209).
     let mut bench = Bench::measured(alone.clone());
     bench.begin();
     let put = bench.asks("place_part", &stands, false);
@@ -1396,13 +1396,13 @@ fn a_motor_mount_brings_the_motor_of_its_slot() {
     says(
         &mut bench,
         "it stands 3 mm beside the slot. ",
-        "Move motor_mount by that much",
+        r#"with {"offset_mm":[{"expr":"-wheelbase / 2 + drive_centre"},{"expr":"motor_l / 2"},0]}"#,
     );
     let mut round = stands(0.0);
     round["turn_deg"] = json!([0, 0, 180]);
     bench.done("place_part", round);
-    let mend = format!("Turn motor_mount, or {MOTOR} in it");
-    says(&mut bench, "it is turned another way", &mend);
+    let mend = r#"{"expr":"motor_l / 2"},0],"turn_deg":[0,0,0]}"#;
+    says(&mut bench, "it is turned another way", mend);
     // On a side of the foot nobody knows where it is, and no other place for
     // the mount changes that.
     let on = |face: &str| json!({ "part": "motor_mount", "id": "motor", "set": { "on": { "face": face } } });

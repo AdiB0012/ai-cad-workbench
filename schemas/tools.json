@@ -8735,6 +8735,10 @@
                   "maxItems": 5,
                   "type": "array"
                 },
+                "planned": {
+                  "$ref": "#/$defs/id",
+                  "description": "Its id, if the project plan asks it."
+                },
                 "question": {
                   "minLength": 5,
                   "type": "string"
@@ -11695,6 +11699,42 @@
                 "about": {
                   "type": "string"
                 },
+                "brings": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at_mm": {
+                        "description": "Where it lies from the part's origin, with the values so far.",
+                        "items": {
+                          "format": "double",
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      },
+                      "component": {
+                        "type": "string"
+                      },
+                      "turn_deg": {
+                        "items": {
+                          "format": "double",
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "component",
+                      "at_mm",
+                      "turn_deg"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "fields": {
                   "items": {
                     "additionalProperties": false,
@@ -11798,6 +11838,10 @@
                     "type": "object"
                   },
                   "type": "array"
+                },
+                "note": {
+                  "description": "For a part that brings the component it is made for along: that no\nother one goes beside it.",
+                  "type": "string"
                 }
               },
               "required": [

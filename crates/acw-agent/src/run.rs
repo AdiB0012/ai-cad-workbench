@@ -233,6 +233,13 @@ impl Run {
                 failure: None,
             })
             .collect();
+        let mut stages: Vec<Stage> = stages;
+        // What the user has answered before the run is not asked again.
+        for open in asked {
+            for &n in &open.stages {
+                stages[n].answers.extend(open.answer.clone());
+            }
+        }
         let mut run = Self {
             plan,
             stages,

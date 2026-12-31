@@ -1028,6 +1028,28 @@ fn the_motor_of_a_mount_fills_its_slot_and_so_does_the_next_one() {
             .holds("motor", state, &state.params().evaluate())
     };
     assert_eq!(filled(&bench).as_deref(), Some(MABUCHI));
+    // ACW-269: what a plan says of the motor is measured on that one.
+    let state = bench.path.transactions().state().clone();
+    let values = state.params().evaluate();
+    let stands = state.layout().brings("motor", &state, &values).unwrap().0;
+    let high = stands.pose.unwrap().move_mm[2];
+    let plan: SubmitPlanInput = serde_json::from_value(json!({
+        "steps": ["Put the motor on its mount"],
+        "components": [{ "part": "motor", "component": MABUCHI, "held_by": "mount" }],
+        "assertions": [
+            { "id": "free", "kind": "no_collisions", "part": "motor" },
+            { "id": "goes_in", "kind": "can_be_assembled", "part": "motor" },
+            { "id": "high", "kind": "position", "part": "motor", "place": "motor", "axis": "Z",
+              "min_mm": high - 0.01, "max_mm": high + 0.01 },
+        ],
+    }))
+    .unwrap();
+    let checks = bench.path.verify(&plan, Depth::Full, None).checks;
+    let of_motor = ["free", "goes_in", "high", "layout.motor"];
+    for id in of_motor {
+        let check = checks.iter().find(|check| check.id == id).unwrap();
+        assert_eq!(check.status, Status::Passed, "{check:?}");
+    }
     let made = bench.swap("mount", "motor", MOTOR);
     assert!(made.ok, "{:?}", made.error);
     for line in ["motor_l: 50 mm to 52 mm", "mount_gap: 1.6 mm to 1.5 mm"] {

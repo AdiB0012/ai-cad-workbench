@@ -820,10 +820,10 @@ mod tests {
         }
         // The instructions say it all. Only a build gives intents.
         for said in [
-            "an id has lowercase letters, digits and _, and starts with a letter",
+            "An id has lowercase letters, digits and _, and starts with a letter",
             "A face goes by its name or an alias",
             "expect: \"all\" lets one name stand for several faces",
-            "the object is an expression with units: {\"expr\": \"plate_length / 2 - 5 mm\"}",
+            "that is an expression with units: {\"expr\": \"plate_length / 2 - 5 mm\"}",
         ] {
             assert!(crate::SYSTEM.contains(said), "{said}");
         }

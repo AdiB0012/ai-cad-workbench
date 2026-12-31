@@ -68,12 +68,29 @@ pub struct ReadyField {
     pub measure_first: bool,
 }
 
+// A bought component that a ready-made part holds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct ReadyComponent {
+    pub component: String,
+    /// Where it lies from the part's origin, with the values so far.
+    pub at_mm: [f64; 3],
+    pub turn_deg: [f64; 3],
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct ReadyPart {
     pub id: String,
     pub about: String,
+    /// For a part that brings the component it is made for along: that no
+    /// other one goes beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub brings: Vec<ReadyComponent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<ReadyField>,
     /// The parts and features it makes, as a part with this id.

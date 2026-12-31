@@ -599,12 +599,17 @@ test('a plan beyond the limits per request says so before it is approved (F-209)
     'The assistant stopped: 50 of its tool calls changed nothing, or repeated a change it had already made.',
   );
   await expect(card).toContainText('Stopped before the check');
+  // ACW-269: it says what became of the parts that stood in the view.
+  const lost = 'Nothing of this build was kept: the model is as it was before.';
+  await expect(messages(page).last()).toContainText(lost);
   // So does a turn whose model makes one mistake over and over.
   await box(page).fill('A lid for it.');
   await box(page).press('Enter');
   await expect(messages(page).last()).toContainText(
     'The assistant stopped: a tool refused its calls 5 times for the same reason.',
   );
+  // That one built nothing.
+  await expect(messages(page).last()).not.toContainText(lost);
   expect(errors).toEqual([]);
 });
 

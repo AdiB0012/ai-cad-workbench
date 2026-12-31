@@ -450,6 +450,77 @@ fn the_answer_to_a_plan_question_goes_into_the_plan_with_the_stage() {
     assert_eq!(s.slices()["history"]["undo"], json!(["The frame", "Plan"]));
 }
 
+/// ACW-269: a question of the project plan that the assistant asked before it
+/// wrote the plan is answered. The run does not ask it again, by its id or in
+/// the same words, builds with the answer, and keeps it in the plan. One that
+/// nobody asked still waits.
+#[test]
+fn a_plan_question_answered_before_the_run_is_not_asked_again() {
+    let car = json!({
+        "items": [{ "id": "frame" }, { "id": "bed", "needs": ["frame"] }, { "id": "hitch" }],
+        "questions": [
+            { "id": "wall", "question": "How thick are the walls of the bed?",
+              "proposal": "2 mm", "blocks": ["bed"] },
+            { "id": "axle", "question": "Which axle?", "proposal": "4 mm steel",
+              "blocks": ["frame"] },
+            { "id": "ball", "question": "Which tow ball does the car have?",
+              "proposal": "10 mm", "blocks": ["hitch"] }
+        ]
+    });
+    let first = json!({ "questions": [
+        { "question": "Is 2.4 mm right for the bed's walls?", "default": "2.4 mm",
+          "planned": "wall" },
+        { "question": "Which axle?", "default": "4 mm steel" }
+    ] });
+    let mut scripts = vec![
+        Script::reply(&["Here is a plan."]).calling("propose_project_plan", car),
+        Script::reply(&["Two questions first."]).calling("ask_questions", first),
+        submitting(plan()),
+    ];
+    scripts.extend(builds("frame", "300 mm"));
+    scripts.extend(builds("bed", "280 mm"));
+    scripts.extend(builds("hitch", "60 mm"));
+    let s = session(scripts);
+    s.invoke("chat_send", json!({ "text": "Plan a trailer with me." }))
+        .unwrap();
+    let proposed = s.until(|chat| chat["waiting"] == "project_plan");
+    let card = &proposed["proposals"][0];
+    let based_on = s.slices()["project"]["revision"].clone();
+    s.invoke(
+        "chat_proposal_accept",
+        json!({ "reply": card["reply"], "plan": card["plan"], "label": "Plan", "based_on": based_on }),
+    )
+    .unwrap();
+
+    s.invoke("chat_send", json!({ "text": "Build it." }))
+        .unwrap();
+    s.until(|chat| chat["turn"].is_null() && !chat["questions"].is_null());
+    s.invoke("chat_answer", json!({ "answers": [null, "5 mm steel"] }))
+        .unwrap();
+    let planned = s.until(|chat| chat["turn"].is_null() && chat["waiting"] == "approval");
+
+    let waits = s.run(&planned["plans"][0]);
+    assert_eq!(states(&waits), ["built", "built", "asked"]);
+    let stages = &waits["runs"][0]["stages"];
+    let (axle, wall) = (&stages[0]["answers"][0], &stages[1]["answers"][0]);
+    assert_eq!(axle["answer"], "5 mm steel");
+    assert_eq!(wall["question"], "How thick are the walls of the bed?");
+    assert_eq!(wall["answer"], "2.4 mm");
+    // Each stage begins with its own answer.
+    for (request, own) in [
+        (3, r"1. Which axle?\n   5 mm steel"),
+        (6, r"1. How thick are the walls of the bed?\n   2.4 mm"),
+    ] {
+        let asked = format!("{:?}", s.model.requests()[request].messages);
+        assert!(asked.contains(own), "{request}: {asked}");
+    }
+
+    s.accept(&[0, 1]).unwrap();
+    let plan = &s.slices()["plan"];
+    let answers = [0, 1, 2].map(|n| plan["questions"][n]["answer"].clone());
+    assert_eq!(answers, [json!("2.4 mm"), json!("5 mm steel"), Value::Null]);
+}
+
 /// A stage that waited for an answer is built after later ones, and may use
 /// what they made. The ties go that way too, all of it can be kept, and the
 /// undo steps stand in the order of the work.

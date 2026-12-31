@@ -10,10 +10,7 @@
 //! All of them wait while another shock in the car could not be so long.
 //!
 //! **A slot holds one component.** A part that was made for one, such as a
-//! housing for a differential, brings it along. Where one stood by itself,
-//! that one goes out as the part comes, and none is put beside the one a part
-//! brings. For a model, the one that stood there stays, with a note: taking a
-//! part out waits for the user's click (F-209).
+//! housing for a differential, brings it along ([`crate::along`]).
 //!
 //! The command path runs this on every change, whichever tool made it.
 
@@ -25,16 +22,12 @@ use acw_core::layout::{Layout, Slot, SlotSize};
 use acw_core::{ChangeSet, Dimension, Evaluation, Intent, ProjectState, carried, pieces};
 use serde_json::{Value, json};
 
-use crate::core_executor::{author, from_core, invalid};
-use crate::delete::delete_part;
+use crate::core_executor::{author, from_core};
 use crate::envelope::Warning;
 use crate::error::ToolError;
-use crate::motion::joints_that;
 use crate::parameter::intent_record;
 use crate::policy::Context;
 use crate::ready::fill::{component_mm, plain};
-use crate::tools::delete_part::DeletePartInput;
-use crate::types::Id;
 
 /// Sizes of the layout follow the component in a slot.
 pub const SIZES: &str = "SLOT_SIZES";
@@ -44,9 +37,10 @@ pub const SIZES_WAIT: &str = "SLOT_SIZES_WAIT";
 pub const SIZE_KEPT: &str = "SLOT_SIZE_KEPT";
 /// One is of the component before, since the new one has no such size yet.
 pub const SIZE_UNKNOWN: &str = "SLOT_SIZE_UNKNOWN";
-/// The component that stood in the slot by itself went out: a part brings it.
+/// The component that stood at a place by itself went out: a part brings it.
 pub const BROUGHT: &str = "SLOT_BROUGHT";
-/// It stayed, because something hangs on it or a model made the change.
+/// It stayed, because something hangs on it, or the user had it before a
+/// model made the change.
 pub const TWICE: &str = "SLOT_TWICE";
 
 /// What follows from a change.
@@ -59,29 +53,33 @@ pub(crate) struct Followed {
     pub gone: Vec<String>,
 }
 
-/// `change`, a step from `before`, with what follows in the slots. None when
-/// nothing does.
+/// `change`, a step from `before`, with what follows where components stand.
+/// `kept` is the project as the user has it, without the build under way. None
+/// when nothing follows.
 pub(crate) fn follow(
     before: &ProjectState,
+    kept: &ProjectState,
     change: &ChangeSet,
     ctx: &Context,
 ) -> Result<Option<Followed>, ToolError> {
     let fills =
         !(change.parts.is_empty() && change.placements.is_empty() && change.components.is_empty());
-    if before.layout().is_empty() || !fills {
+    if (before.layout().is_empty() && !ctx.actor.is_model()) || !fills {
         return Ok(None);
     }
     let mut after = before.clone();
     // The gate says what is wrong with a change that does not apply.
-    if after.apply(change).is_err() || after.layout().is_empty() {
+    if after.apply(change).is_err() {
         return Ok(None);
     }
     let mut followed = Followed {
         change: change.clone(),
         ..Followed::default()
     };
-    one_each(before, &mut after, &mut followed, ctx)?;
-    sizes(before, &mut after, &mut followed, ctx)?;
+    crate::along::one_each(before, kept, &mut after, &mut followed, ctx)?;
+    if !(before.layout().is_empty() || after.layout().is_empty()) {
+        sizes(before, &mut after, &mut followed, ctx)?;
+    }
     Ok((followed.change != *change || !followed.notes.is_empty()).then_some(followed))
 }
 
@@ -94,93 +92,6 @@ pub(crate) fn sized(
 ) -> Result<ProjectState, ToolError> {
     sizes(before, &mut state, &mut Followed::default(), ctx)?;
     Ok(state)
-}
-
-/// A part that brings the component of a slot takes the place of the one that
-/// stood there by itself.
-fn one_each(
-    before: &ProjectState,
-    after: &mut ProjectState,
-    followed: &mut Followed,
-    ctx: &Context,
-) -> Result<(), ToolError> {
-    let layout = after.layout().clone();
-    let twice = |state: &ProjectState| -> Vec<(String, String, String)> {
-        let doubled = layout.doubled(state, &state.params().evaluate());
-        let doubled = doubled.into_iter();
-        doubled
-            .map(|(slot, it)| (slot.id.clone(), it.part.to_string(), it.component))
-            .collect()
-    };
-    let now = twice(after);
-    if now.is_empty() {
-        return Ok(());
-    }
-    let was = twice(before);
-    let values = before.params().evaluate();
-    for (slot, by, component) in now {
-        if was.iter().any(|(one, ..)| *one == slot) {
-            continue;
-        }
-        // A part brought it before, so what came is the one by itself, new or
-        // from elsewhere.
-        if layout.brings(&slot, before, &values).is_some() {
-            return Err(invalid(
-                "component",
-                format!(
-                    "{by} brings {component} along to the slot {slot:?}, so no other one goes \
-                     there; for another one, set the component of that part with set_feature"
-                ),
-            )
-            .in_part(&by));
-        }
-        let by_model = ctx.actor.is_model();
-        let gone = if by_model {
-            None
-        } else {
-            without(after, &slot, ctx)
-        };
-        let Some(gone) = gone else {
-            let then = if by_model {
-                format!("take the part {slot} out with delete_part, which the user confirms")
-            } else {
-                format!("let what hangs on it go by {by}, and take the part {slot} out")
-            };
-            let said = format!(
-                "{by} brings {component} along to the slot {slot:?}, where another one stands by \
-                 itself: {then}"
-            );
-            let note = Warning::new(TWICE).in_part(&by).at_reference(&slot);
-            followed.notes.push(note.saying(said));
-            continue;
-        };
-        after.apply(&gone).map_err(from_core)?;
-        followed.gone.extend(gone.parts.keys().cloned());
-        followed.change = std::mem::take(&mut followed.change).then(&gone);
-        let said = format!(
-            "{by} brings {component} along, so the one that stood in the slot {slot:?} by itself \
-             was taken out"
-        );
-        let note = Warning::new(BROUGHT).in_part(&by).at_reference(&slot);
-        followed.notes.push(note.saying(said));
-    }
-    Ok(())
-}
-
-/// The change that takes the component at the place `slot` out, when it
-/// stands nowhere else and nothing hangs on it.
-fn without(state: &ProjectState, slot: &str, ctx: &Context) -> Option<ChangeSet> {
-    let part = state.placement(slot)?.part.clone();
-    let places = state.placements().filter(|(_, held)| held.part == part);
-    if places.count() != 1 || !joints_that(state, |joint| joint.names(slot)).is_empty() {
-        return None;
-    }
-    let input = DeletePartInput {
-        part: Id::try_from(part.as_str()).ok()?,
-        intent: None,
-    };
-    let gone = delete_part(&input, ctx, state).ok()?.change?;
-    serde_json::from_value(gone).ok()
 }
 
 /// The parameters that are a size of what is in a slot take it from there.
