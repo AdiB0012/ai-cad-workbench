@@ -60,10 +60,11 @@ use crate::error::{ErrorCode, ToolError};
 use crate::fit_feedback;
 use crate::references::license_warning;
 use crate::tools::check_printability::Orientation;
-use crate::tools::export::{ExportInput, Exported, Format, VERSION_DIGITS};
+use crate::tools::export::{ExportInput, Exported, Format, NOT_A_PLATE, VERSION_DIGITS};
 use crate::tools::export_slicer_3mf::{self, ExportSlicer3mfInput, ExportedForSlicer};
 use crate::tools::find_faces::{FindFacesInput, FoundFace, FoundFaces, Normal};
 use crate::tools::mass_properties::{MassMeasure, MassPropertiesInput};
+use crate::types::Id;
 
 mod answers;
 mod apart;
@@ -71,6 +72,7 @@ mod aside;
 mod balance;
 mod checks;
 mod collisions;
+mod gltf;
 pub mod guided;
 mod loops;
 mod measuring;
@@ -200,6 +202,30 @@ pub trait Geometry {
             ErrorCode::WorkerCrashed,
             "this session has no geometry worker, so nothing can be exported",
         ))
+    }
+
+    /// The worker's `export` of the outline of the flat face `face` of the
+    /// part `request` carries, as a DXF or an SVG (F-703), in a file named
+    /// `<name>-<version>-<face>`. Its answer says what the outline shows. A
+    /// geometry that cannot export refuses.
+    fn export_outline(
+        &mut self,
+        _request: &Value,
+        _face: &str,
+        _format: Format,
+        _label: &FileLabel,
+    ) -> Result<Exported, ToolError> {
+        Err(ToolError::new(
+            ErrorCode::WorkerCrashed,
+            "this session has no geometry worker, so nothing can be exported",
+        ))
+    }
+
+    /// The bytes of the mesh that a rebuild left in the project's cache under
+    /// `handle` (architecture, "Caches and meshes"), for a glTF file (F-703).
+    /// `None` when it is not there, as in a geometry without a cache.
+    fn mesh(&mut self, _handle: &str) -> Option<Vec<u8>> {
+        None
     }
 
     /// The worker's `export` of a 3MF for a slicer (`export_slicer_3mf@1`,
@@ -901,17 +927,19 @@ impl Gate {
         state: &ProjectState,
         input: &ExportInput,
     ) -> Result<Envelope, ToolError> {
-        let part = input.part.as_str();
+        let part = input.part.as_ref().map(Id::as_str);
+        if input.format == Format::Glb {
+            return self.export_gltf(state, part);
+        }
+        let part = part.ok_or_else(|| ToolError::invalid("part", "name the part"))?;
         let request = match Self::request(state, part, &state.params().evaluate()) {
             Request::Made(request) => request,
-            Request::Absent => {
-                return Err(ToolError::invalid(
-                    "part",
-                    format!("there is no part {part:?}"),
-                ));
-            }
+            Request::Absent => return Err(no_part(part)),
             Request::Refused(err) => return Err(export_error(part, err)),
         };
+        if let Some(face) = &input.face {
+            return self.export_face(state, part, &request, face.as_str(), input.format);
+        }
         // The part as modeled is another CAD tool's; only a call that says
         // `best` turns it.
         let wanted = input.orientation.unwrap_or(Orientation::AsModeled);
@@ -925,6 +953,46 @@ impl Gate {
             .map_err(|err| export_error(part, err))?;
         let mut outcome = Envelope::measured(&exported);
         outcome.affected = vec![part.to_string()];
+        outcome.warnings.extend(license_warning(state, part));
+        Ok(outcome)
+    }
+
+    /// The outline of the flat face `face` of `part`, a name or an alias, in
+    /// `format` (F-703), as the part is modeled. An outline of a part that is
+    /// not the same all the way through comes with [`NOT_A_PLATE`].
+    fn export_face(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+        request: &Build,
+        face: &str,
+        format: Format,
+    ) -> Result<Envelope, ToolError> {
+        let behind = state
+            .part(part)
+            .and_then(|graph| graph.get("aliases")?.get(face)?.as_str());
+        let name = behind.unwrap_or(face);
+        let label = FileLabel::of(state, part, request);
+        let exported = self
+            .geometry
+            .export_outline(&request.request, name, format, &label)
+            .map_err(|err| outline_error(part, err))?;
+        let same_through = (exported.outline.as_ref()).is_some_and(|o| o.thickness_mm.is_some());
+        let mut outcome = Envelope::measured(&exported);
+        outcome.affected = vec![part.to_string()];
+        if !same_through {
+            outcome.warnings.push(
+                Warning::new(NOT_A_PLATE)
+                    .in_part(part)
+                    .at_reference(face)
+                    .saying(format!(
+                        "{part} is not the same all the way through below this face: it has a \
+                         pocket, a step, a slope or a hole from the side. Cut from a sheet along \
+                         this outline, it comes out without them, and what is only a pocket \
+                         here goes all the way through"
+                    )),
+            );
+        }
         outcome.warnings.extend(license_warning(state, part));
         Ok(outcome)
     }
@@ -1842,6 +1910,19 @@ fn export_error(part: &str, err: ToolError) -> ToolError {
         _ => {}
     }
     out
+}
+
+/// A failure as `export@1` reports it for the outline of a face: the face
+/// itself may be the one that is not there. Its reference has no feature.
+fn outline_error(part: &str, err: ToolError) -> ToolError {
+    if err.code == ErrorCode::RefNotFound && err.feature.is_none() {
+        return err.in_part(part);
+    }
+    export_error(part, err)
+}
+
+fn no_part(part: &str) -> ToolError {
+    ToolError::invalid("part", format!("there is no part {part:?}"))
 }
 
 /// A failure of the part's rebuild as `mass_properties@1` reports it, in

@@ -33,6 +33,9 @@ test('the menu exports the part and the row names the file', async ({ page }) =>
     /^3MF/,
     /^STEP/,
     /^STL/,
+    /^glTF/,
+    /^DXF/,
+    /^SVG/,
   ]);
   // The whole menu is in the window, over the panel's edge if need be.
   const box = await menu(page).boundingBox();
@@ -66,7 +69,8 @@ test('the keyboard works the menu, and Escape gives the focus back', async ({ pa
   await expect(menu(page).getByRole('menuitem', { name: /^For the slicer/ })).toBeFocused();
   await page.keyboard.press('Home');
   await page.keyboard.press('ArrowUp');
-  await expect(menu(page).getByRole('menuitem', { name: 'STL' })).toBeFocused();
+  // DXF and SVG wait for a flat face, so the keys pass them by.
+  await expect(menu(page).getByRole('menuitem', { name: 'glTF' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu(page)).toBeHidden();
   await expect(trigger(page)).toBeFocused();
@@ -199,4 +203,64 @@ test('any export can be shown in its folder', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await shown()).length).toBe(2);
   expect(errors).toEqual([]);
+});
+
+/** Clicks the canvas where the model's point `at` shows. The motor mount is 60 × 40 × 4 mm, at x 0 to 60 and y -20 to 20. */
+async function clickAt(page: Page, at: [number, number, number], button: 'left' | 'right' = 'left') {
+  const point = await page.evaluate((p) => window.__acwScene?.screenPoint(p), at);
+  if (!point) throw new Error('no scene');
+  await page.getByRole('main').locator('canvas').click({ position: { x: point[0], y: point[1] }, button });
+}
+const TOP: [number, number, number] = [55, 0, 4];
+
+test('a picked flat face goes out as its outline, and the row says what it measures (F-703)', async ({ page }) => {
+  const { errors, outside } = await openGearbox(page);
+  await expect(page.getByRole('main').locator('canvas')).toHaveAttribute('data-bodies', '2');
+  const dxf = menu(page).getByRole('menuitem', { name: /^DXF/ });
+  await trigger(page).click();
+  await expect(dxf).toBeDisabled();
+  await expect(dxf).toHaveText(/click a flat face first/);
+  await expect(dxf).toHaveAttribute('title', 'Click a flat face of this part in the view first. The file holds its outline.');
+  await page.keyboard.press('Escape');
+
+  await clickAt(page, TOP);
+  await trigger(page).click();
+  await expect(dxf).toHaveText(/outline of the picked face/);
+  await dxf.click();
+  await expect(panel(page).getByText(/^Saved exports\/Motor mount-[0-9a-f]{8}-base-end\.dxf/)).toBeVisible();
+  await expect(panel(page).getByText('Outline: 60 × 40 mm, holes: 1. The part is 4 mm thick.')).toBeVisible();
+
+  // The face's own menu has it too.
+  await clickAt(page, TOP, 'right');
+  await page.getByRole('menuitem', { name: 'Export its outline as DXF' }).click();
+  await expect.poll(async () => (await exports(page)).length).toBe(2);
+
+  // A side is no plate's, and that is said.
+  await page.evaluate(async () => {
+    const core = window.__acwMockCore!;
+    const { meshes } = (await core.invoke('project_snapshot')).slices;
+    const { handle, faces } = meshes.find((m) => m.part === 'motor_mount')!.bodies[0]!;
+    await core.invoke('selection_set', { target: { face: { handle, face: faces.findIndex((names) => names.includes('base.side[front]')) } }, add: false });
+  });
+  await trigger(page).click();
+  await menu(page).getByRole('menuitem', { name: /^SVG/ }).click();
+  await expect(panel(page).getByText('Outline: 60 × 4 mm, holes: 0.')).toBeVisible();
+  await expect(panel(page).getByText('The part is not the same all the way through, so a sheet cut along this outline is not this part.')).toBeVisible();
+  const top = { tool: 'export', input: { part: 'motor_mount', format: 'dxf', face: 'base.end' }, label: 'Export the picked flat face of Motor mount as DXF' };
+  expect(await exports(page)).toEqual([
+    top,
+    top,
+    { tool: 'export', input: { part: 'motor_mount', format: 'svg', face: 'base.side[front]' }, label: 'Export the picked flat face of Motor mount as SVG' },
+  ]);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('a part goes out as glTF, and the history calls it that (F-703)', async ({ page }) => {
+  await openGearbox(page);
+  await page.getByRole('tab', { name: 'History' }).click();
+  await trigger(page).click();
+  await menu(page).getByRole('menuitem', { name: /^glTF/ }).click();
+  await expect(panel(page).getByText(/^Saved exports\/Motor mount-[0-9a-f]{8}\.glb/)).toBeVisible();
+  await expect(steps(page).first()).toHaveText('Exported as glTF');
 });

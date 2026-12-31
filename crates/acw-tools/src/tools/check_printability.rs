@@ -21,7 +21,7 @@ pub use acw_checks::{Check as PrintCheck, CheckResult, NotChecked, Status as Che
 #[schemars(inline)]
 pub enum Orientation {
     AsModeled,
-    /// As laid down, else the best way.
+    // `check_printability` says what it is, once for the tools that take it.
     Best,
 }
 
@@ -32,7 +32,7 @@ pub struct CheckPrintabilityInput {
     /// Every check when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<Vec<PrintCheck>>,
-    /// Default: as laid down, or as modeled.
+    /// Default: as laid down, or as modeled. best: as laid down, else the best way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
     /// Also the fixes that work.

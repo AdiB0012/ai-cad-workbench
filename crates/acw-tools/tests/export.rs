@@ -1,16 +1,21 @@
-//! ACW-52 (F-702): `export@1` on the command path. The geometry writes the
-//! file; the core names the version (AD-14) and keeps the tool's contract.
+//! ACW-52 (F-702) and ACW-140 (F-703): `export@1` on the command path. The
+//! geometry writes the file; the core names the version (AD-14) and keeps the
+//! tool's contract. A glTF file the core writes itself, from the meshes of the
+//! rebuilds.
 
 // Tests may unwrap (.claude/rules/rust.md); clippy's test exemption does not
 // reach the helpers below, which are not themselves #[test] functions.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use acw_core::transaction::NoJournal;
-use acw_core::{Author, ChangeSet, Intent, ProjectState, Resolution, Transactions};
+use acw_core::{Author, ChangeSet, Intent, ProjectState, ReferenceFile, Resolution, Transactions};
 use acw_tools::geometry::FileLabel;
-use acw_tools::tools::export::{Exported, Format, VERSION_DIGITS};
+use acw_tools::tools::export::{
+    Exported, Format, NOT_A_PLATE, NOT_PLACED, Outline, VERSION_DIGITS,
+};
 use acw_tools::{
     Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase,
     Registry, Request, Sinks, ToolError,
@@ -27,11 +32,96 @@ struct Files {
     /// How fine each export was asked for.
     fine: Arc<Mutex<Vec<Resolution>>>,
     fails: Option<ToolError>,
+    /// The faces whose outline was asked for.
+    faces: Arc<Mutex<Vec<String>>>,
+    /// How thick the part is below them, when that is one length.
+    thick: Option<f64>,
+    /// The parts that were rebuilt, one after the other.
+    rebuilt: Arc<Mutex<Vec<String>>>,
+    /// The meshes that a rebuild wrote, and what the core saved.
+    cache: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    saved: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+}
+
+/// A mesh file of one triangle that is `size` mm wide.
+fn mesh(size: f32) -> Vec<u8> {
+    let mut bytes = b"ACWM".to_vec();
+    for word in [2_u32, 3, 1, 1, 0, 0, 0] {
+        bytes.extend(word.to_le_bytes());
+    }
+    let points = [[0.0, 0.0, 0.0], [size, 0.0, 0.0], [0.0, size, 0.0]];
+    for number in points.iter().chain(&[[0.0, 0.0, 1.0]; 3]).flatten() {
+        bytes.extend(number.to_le_bytes());
+    }
+    // The triangle, where the face starts and ends, and no edge.
+    for word in [0_u32, 1, 2, 0, 1, 0] {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes
 }
 
 impl Geometry for Files {
-    fn rebuild_part(&mut self, _request: &Value) -> Result<Value, ToolError> {
-        Ok(Value::Null)
+    /// A part's body, and one thing for each feature that stands in it.
+    fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let part = request["part"].as_str().unwrap();
+        self.rebuilt.lock().unwrap().push(part.to_owned());
+        let made = |name: &str, size: f32| {
+            let handle = format!("{part}.{name}");
+            let mut cache = self.cache.lock().unwrap();
+            cache.insert(handle.clone(), mesh(size));
+            json!({ "mesh": { "handle": handle } })
+        };
+        let mut beside = json!({});
+        let mut bodies = json!({});
+        for feature in request["features"].as_array().unwrap() {
+            let id = feature["id"].as_str().unwrap();
+            match feature["type"].as_str().unwrap() {
+                "standard_part" => beside[id] = made(id, 3.0),
+                "import" => {
+                    beside[id] = made(id, 9.0);
+                    beside[id]["imported"] = json!(true);
+                }
+                "extrude" => bodies["main"] = made("main", 20.0),
+                _ => {}
+            }
+        }
+        Ok(json!({ "part": part, "bodies": bodies, "standard_parts": beside }))
+    }
+
+    fn mesh(&mut self, handle: &str) -> Option<Vec<u8>> {
+        self.cache.lock().unwrap().get(handle).cloned()
+    }
+
+    fn save_export(
+        &mut self,
+        name: &str,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<(String, u64), ToolError> {
+        let file = format!("exports/{name}.{extension}");
+        let mut saved = self.saved.lock().unwrap();
+        saved.insert(file.clone(), bytes.to_vec());
+        Ok((file, bytes.len() as u64))
+    }
+
+    fn export_outline(
+        &mut self,
+        request: &Value,
+        face: &str,
+        format: Format,
+        label: &FileLabel,
+    ) -> Result<Exported, ToolError> {
+        self.faces.lock().unwrap().push(face.to_owned());
+        Ok(Exported {
+            triangles: None,
+            volume_mm3: None,
+            outline: Some(Outline {
+                size_mm: [20.0, 20.0],
+                holes: 0,
+                thickness_mm: self.thick,
+            }),
+            ..self.export(request, format, label)?
+        })
     }
 
     fn export(
@@ -59,6 +149,7 @@ impl Geometry for Files {
             bytes: 10,
             triangles: (format != Format::Step).then_some(12),
             volume_mm3: Some(1000.0),
+            outline: None,
         })
     }
 }
@@ -66,7 +157,8 @@ impl Geometry for Files {
 /// A round plate of thickness `t`, 4 mm, at revision 1.
 fn project(files: &Files) -> CommandPath {
     let graph = json!({
-        "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
+        "schema_version": 1, "part": "plate", "bodies": ["main"],
+        "aliases": { "top": "body.end" },
         "features": [
             { "type": "sketch", "id": "outline", "intent": "i-1", "on": { "plane": "XY" },
               "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "20 mm" } }] },
@@ -291,4 +383,299 @@ fn failures_keep_to_the_tool_s_error_codes() {
         assert_eq!(err.part.as_deref(), Some("plate"));
         assert!(err.message.ends_with("why"), "{}", err.message);
     }
+}
+
+// ---- Outlines (F-703) --------------------------------------------------------
+
+/// ACW-140: the outline of the face that is named, by an alias too, at the
+/// part's version. The export resolution is no matter of it.
+#[test]
+fn an_outline_is_of_one_face_and_says_how_thick_the_part_is() {
+    let files = Files {
+        thick: Some(4.0),
+        ..Files::default()
+    };
+    let mut path = project(&files);
+    let whole = hand(&mut path, "export", &step());
+    for (face, format) in [("body.end", "dxf"), ("top", "svg")] {
+        let input = json!({ "part": "plate", "format": format, "face": face });
+        let done = hand(&mut path, "export", &input);
+        assert!(done.ok && done.change.is_none(), "{done:?}");
+        assert!(done.warnings.is_empty(), "{done:?}");
+        assert_eq!(done.affected, ["plate"]);
+        assert_eq!(done.measure["version"], whole.measure["version"]);
+        let shown = json!({ "size_mm": [20.0, 20.0], "holes": 0, "thickness_mm": 4.0 });
+        assert_eq!(done.measure["outline"], shown);
+        assert_eq!(done.measure.get("triangles"), None);
+    }
+    assert_eq!(*files.faces.lock().unwrap(), ["body.end", "body.end"]);
+}
+
+/// ACW-140: whoever cuts such a part from a sheet gets another one.
+#[test]
+fn the_outline_of_a_part_that_is_no_plate_says_so() {
+    let mut path = project(&Files::default());
+    let input = json!({ "part": "plate", "format": "dxf", "face": "top" });
+    let done = hand(&mut path, "export", &input);
+    let [warning] = done.warnings.as_slice() else {
+        panic!("one warning: {done:?}");
+    };
+    assert_eq!(warning.code, NOT_A_PLATE);
+    assert_eq!(warning.part.as_deref(), Some("plate"));
+    assert_eq!(warning.reference.as_deref(), Some("top"));
+}
+
+/// ACW-140: a face that is not there is named as such, and a part that does
+/// not rebuild is another fault.
+#[test]
+fn a_face_that_is_gone_is_told_from_a_part_that_does_not_rebuild() {
+    let gone = ToolError::new(ErrorCode::RefNotFound, "why").at_reference("body.top");
+    for (fails, code) in [
+        (gone.clone(), ErrorCode::RefNotFound),
+        (gone.at_feature("body"), ErrorCode::InvalidInput),
+        (
+            ToolError::new(ErrorCode::InvalidInput, "why").at_reference("body.side"),
+            ErrorCode::InvalidInput,
+        ),
+    ] {
+        let mut path = project(&Files {
+            fails: Some(fails.clone()),
+            ..Files::default()
+        });
+        let input = json!({ "part": "plate", "format": "dxf", "face": "body.top" });
+        let err = hand(&mut path, "export", &input).error.unwrap();
+        assert_eq!((err.code, err.part.as_deref()), (code, Some("plate")));
+        assert_eq!(err.reference, fails.reference);
+    }
+}
+
+#[test]
+fn a_call_that_mixes_a_solid_with_an_outline_is_refused() {
+    let mut path = project(&Files::default());
+    for (input, field) in [
+        (json!({ "part": "plate", "format": "dxf" }), "face"),
+        (
+            json!({ "part": "plate", "format": "step", "face": "top" }),
+            "face",
+        ),
+        (
+            json!({ "part": "plate", "format": "glb", "face": "top" }),
+            "face",
+        ),
+        (json!({ "format": "stl" }), "part"),
+        (json!({ "format": "svg", "face": "top" }), "part"),
+        (
+            json!({ "part": "plate", "format": "glb", "orientation": "best" }),
+            "orientation",
+        ),
+        (
+            json!({ "part": "plate", "format": "dxf", "face": "top", "orientation": "as_modeled" }),
+            "orientation",
+        ),
+    ] {
+        let err = hand(&mut path, "export", &input).error.unwrap();
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{input}");
+        assert_eq!(err.field.as_deref(), Some(field), "{input}");
+    }
+}
+
+// ---- glTF (F-703) --------------------------------------------------------------
+
+/// What the glTF file `name` describes.
+fn described(files: &Files, name: &Value) -> Value {
+    let saved = files.saved.lock().unwrap();
+    let bytes = &saved[name.as_str().unwrap()];
+    let long = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    serde_json::from_slice(&bytes[20..20 + long]).unwrap()
+}
+
+/// The numbers of a colour, with three digits.
+fn color_of(scene: &Value, mesh: usize, piece: usize) -> Vec<i64> {
+    let material = &scene["meshes"][mesh]["primitives"][piece]["material"];
+    let number = usize::try_from(material.as_u64().unwrap()).unwrap();
+    let color = &scene["materials"][number]["pbrMetallicRoughness"]["baseColorFactor"];
+    let all = color.as_array().unwrap().iter();
+    all.map(|one| (one.as_f64().unwrap() * 1000.0).round() as i64)
+        .collect()
+}
+
+/// A part of one 8 mm disc, then `more`.
+fn block(part: &str, more: Vec<Value>) -> Value {
+    let mut features = vec![
+        json!({ "type": "sketch", "id": "outline", "intent": "i-1", "on": { "plane": "XY" },
+                "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "20 mm" } }] }),
+        json!({ "type": "extrude", "id": "body", "intent": "i-1", "profile": "outline",
+                "distance": "8 mm", "operation": "new" }),
+    ];
+    features.extend(more);
+    json!({ "schema_version": 1, "part": part, "bodies": ["main"], "aliases": {},
+            "features": features })
+}
+
+/// The project with `more` in it.
+fn project_and(files: &Files, more: &ChangeSet) -> CommandPath {
+    let mut state = project(files).transactions().state().clone();
+    state.apply(more).unwrap();
+    CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(files.clone()),
+        Transactions::new(state, 1),
+    )
+}
+
+/// A second part, a holder with a screw, and a third that stands nowhere.
+fn car(files: &Files) -> CommandPath {
+    let screw = json!({ "type": "standard_part", "id": "bolt", "intent": "i-1", "kind": "screw",
+        "style": "socket_head", "size": "M3", "length": "10 mm", "on": { "face": "body.end" },
+        "at": [{ "id": "a", "at": ["0 mm", "0 mm"] }] });
+    let parts = ChangeSet::default()
+        .set_part("holder", block("holder", vec![screw]))
+        .set_part("spare", block("spare", Vec::new()));
+    project_and(files, &parts)
+}
+
+fn place(path: &mut CommandPath, part: &str, place: &str, at: [f64; 3]) {
+    let input = json!({ "part": part, "place": place, "on": { "skeleton": "floor" },
+                        "offset_mm": at, "intent": "Its place" });
+    let done = hand(path, "place_part", &input);
+    assert!(done.ok, "{done:?}");
+}
+
+/// F-709: a file the user brought in is not passed on, neither with its part
+/// nor with the whole assembly.
+#[test]
+fn a_file_the_user_brought_in_is_in_no_gltf() {
+    let files = Files::default();
+    let file = format!("{}.step", "ab".repeat(32));
+    let motor = json!({ "type": "import", "id": "motor", "intent": "i-1", "file": file,
+                        "on": { "face": "body.end" } });
+    let brought = ReferenceFile {
+        name: "motor.step".into(),
+        bytes: 1200,
+        pixels: None,
+        source: None,
+        license: None,
+        may_share: false,
+    };
+    let mount = ChangeSet::default()
+        .set_part("mount", block("mount", vec![motor]))
+        .set_reference(&file, brought);
+    let mut path = project_and(&files, &mount);
+    let floor = json!({ "name": "floor", "plane": { "plane": "XY" } });
+    assert!(hand(&mut path, "set_skeleton", &floor).ok);
+    place(&mut path, "mount", "mount", [0.0; 3]);
+    for call in [
+        json!({ "format": "glb" }),
+        json!({ "part": "mount", "format": "glb" }),
+    ] {
+        let done = hand(&mut path, "export", &call);
+        assert!(done.ok, "{done:?}");
+        assert!(files.cache.lock().unwrap().contains_key("mount.motor"));
+        assert_eq!(done.measure["triangles"], 1, "{call}");
+        // The answer still says that the part was built round it.
+        let codes: Vec<_> = done.warnings.iter().map(|w| w.code.as_str()).collect();
+        assert!(codes.contains(&"REFERENCE_LICENSE"), "{codes:?}");
+    }
+}
+
+/// ACW-140: one part is its own bodies, where they were modeled.
+#[test]
+fn a_part_as_gltf_is_its_own_bodies() {
+    let files = Files::default();
+    let mut path = car(&files);
+    let input = json!({ "part": "holder", "format": "glb" });
+    let done = hand(&mut path, "export", &input);
+    assert!(done.ok && done.warnings.is_empty(), "{done:?}");
+    let version = done.measure["version"].as_str().unwrap();
+    assert_eq!(
+        done.measure["file"],
+        format!("exports/Holder-{version}.glb")
+    );
+    assert_eq!(done.measure["triangles"], 1);
+    let scene = described(&files, &done.measure["file"]);
+    assert_eq!(scene["nodes"][1], json!({ "name": "Holder", "mesh": 0 }));
+    // Without its screw, as in every other export (F-401).
+    assert_eq!(
+        scene["meshes"][0]["primitives"].as_array().unwrap().len(),
+        1
+    );
+    // The first part of the project has the first colour of the section view.
+    assert_eq!(color_of(&scene, 0, 0), [6, 376, 296, 1000]);
+}
+
+/// ACW-140: every part where it stands, each place a node of its own, with
+/// what was bought.
+#[test]
+fn the_whole_assembly_holds_every_place_and_what_was_bought() {
+    let files = Files::default();
+    let mut path = car(&files);
+    let whole = json!({ "format": "glb" });
+    let refused = hand(&mut path, "export", &whole).error.unwrap();
+    assert_eq!(refused.code, ErrorCode::InvalidInput);
+    assert_eq!(refused.field.as_deref(), Some("part"));
+
+    let floor = json!({ "name": "floor", "plane": { "plane": "XY" } });
+    assert!(hand(&mut path, "set_skeleton", &floor).ok);
+    place(&mut path, "plate", "plate", [0.0, 0.0, 0.0]);
+    place(&mut path, "holder", "holder", [0.0, 0.0, 4.0]);
+    place(&mut path, "holder", "holder_right", [50.0, 0.0, 4.0]);
+    files.rebuilt.lock().unwrap().clear();
+    let done = hand(&mut path, "export", &whole);
+    assert!(done.ok, "{done:?}");
+    assert_eq!(done.affected, ["holder", "plate"]);
+    let version = done.measure["version"].as_str().unwrap().to_owned();
+    assert_eq!(version.len(), VERSION_DIGITS);
+    assert_eq!(
+        done.measure["file"],
+        format!("exports/assembly-{version}.glb")
+    );
+    // The holder's body and its screw twice, and the plate.
+    assert_eq!(done.measure["triangles"], 5);
+    // The part that stands nowhere is left out, and the answer says so.
+    let [warning] = done.warnings.as_slice() else {
+        panic!("one warning: {done:?}");
+    };
+    assert_eq!(warning.code, NOT_PLACED);
+    assert!(warning.message.as_ref().unwrap().contains("spare"));
+
+    let scene = described(&files, &done.measure["file"]);
+    let nodes = scene["nodes"].as_array().unwrap();
+    let names: Vec<_> = nodes.iter().map(|node| &node["name"]).collect();
+    assert_eq!(names, ["assembly", "Holder", "holder_right", "Plate"]);
+    assert_eq!(scene["nodes"][1]["mesh"], scene["nodes"][2]["mesh"]);
+    assert_eq!(scene["nodes"][2]["matrix"][12], 50.0);
+    assert_eq!(scene["nodes"][2]["matrix"][14], 4.0);
+    assert_eq!(scene["meshes"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        scene["meshes"][0]["primitives"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(color_of(&scene, 0, 1), [133, 162, 212, 1000]);
+    assert_ne!(color_of(&scene, 0, 0), color_of(&scene, 1, 0));
+
+    // A part that moves makes another version, and one put back the first
+    // again.
+    place(&mut path, "holder", "holder_right", [60.0, 0.0, 4.0]);
+    let moved = hand(&mut path, "export", &whole);
+    assert_ne!(moved.measure["version"], version.as_str());
+    place(&mut path, "holder", "holder_right", [50.0, 0.0, 4.0]);
+    let back = hand(&mut path, "export", &whole);
+    assert_eq!(back.measure, done.measure);
+    // Nothing was rebuilt for it that was kept.
+    assert_eq!(files.rebuilt.lock().unwrap().len(), 0);
+}
+
+/// ACW-140: the cache may be cleared while the rebuilds are kept.
+#[test]
+fn a_mesh_that_is_gone_is_made_again() {
+    let files = Files::default();
+    let mut path = car(&files);
+    let input = json!({ "part": "plate", "format": "glb" });
+    let first = hand(&mut path, "export", &input);
+    files.cache.lock().unwrap().clear();
+    files.rebuilt.lock().unwrap().clear();
+    let again = hand(&mut path, "export", &input);
+    assert_eq!(again.measure, first.measure);
+    assert_eq!(*files.rebuilt.lock().unwrap(), ["plate"]);
 }

@@ -155,6 +155,7 @@ import { mockSwapFacts, mockSwapped, mockSwaps } from './mock-swaps';
 import { mockAnswers, mockFacts, mockFailedPrint, mockFailure, mockPrintFixes, mockReportFailure } from './mock-print-failures';
 import { mockWeight } from './mock-mass';
 import { mockTargetChange, retargeted, type ShownModel } from './mock-target-change';
+import { mockOutline } from './mock-outline';
 import { MockPrinters } from './mock-printers';
 import { MockProblems } from './mock-problems';
 import { mockReadyCalls, mockReadyParts, type ReadyRefusal } from './mock-ready';
@@ -5921,7 +5922,8 @@ export function createMockCore(
       if (opens && !confirmed) {
         return Promise.resolve(refusal(tool, 'DENIED', `${tool} waits for the user's click`, {}).result);
       }
-      const { part, format } = input as { part: string; format?: string };
+      const { part, format, face } = input as { part?: string; format?: string; face?: string };
+      if (part === undefined) return exportAssembly();
       if (!state.parts.some((p) => p.id === part)) {
         return Promise.resolve(refusal(tool, 'INVALID_INPUT', `there is no part "${part}"`, { field: 'part' }).result);
       }
@@ -5931,10 +5933,21 @@ export function createMockCore(
       const { name } = state.parts.find((p) => p.id === part) as PartView;
       const fine = mockResolutionTag(state.project.resolution.now, format ?? null);
       if (tool === 'export') {
-        const measure = { file: `exports/${name}-${version}${fine}.${format}`, version, bytes: 48_213 };
+        // F-703: the outline of a face, whose name the file has too.
+        const of = face === undefined ? '' : `-${face.replaceAll('.', '-')}`;
+        const outline = face === undefined ? null : mockOutline(face);
+        const measure = {
+          // The resolution is only for what has triangles of its own.
+          file: `exports/${name}-${version}${of || (format === 'glb' ? '' : fine)}.${format}`,
+          version,
+          bytes: 48_213,
+          ...(outline ? { outline } : {}),
+        };
+        // A face of a feature on top is of a part that is more than a sheet.
+        const warnings = outline && outline.thickness_mm === undefined ? [{ code: 'NOT_A_PLATE', part, message: `${part} is not the same all the way through` }] : [];
         tellExport(tool, part, format ?? null, measure.file, null);
         publish();
-        return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], rebuilt: [], moves: [], error: null });
+        return Promise.resolve({ ok: true, measure, warnings, affected: [part], rebuilt: [], moves: [], error: null });
       }
       // F-509: the slicer's 3MF goes on the plate of the part's target, and
       // the answer names the target and the settings it suggests.
@@ -6092,6 +6105,21 @@ export function createMockCore(
     timeline.exported({ kind: 'export', tool, format: null, file, slicer: to, at: RECORDED_AT, parts });
     publish();
     return Promise.resolve({ ok: true, measure, warnings, affected: names, rebuilt: [], moves: [], error: null });
+  }
+
+  /** `export` of the whole assembly as glTF (F-703): what stands nowhere is left out and named. */
+  function exportAssembly(): Promise<EditResult> {
+    const { parts, places } = state;
+    const standing = places.filter((place) => !place.error && !place.waits);
+    if (standing.length === 0) return Promise.resolve(refusal('export', 'INVALID_INPUT', 'no part stands anywhere yet: name one, or place the parts with place_part', { field: 'part' }).result);
+    const version = mockHandle(JSON.stringify([modelRevision, standing])).slice(0, 8);
+    const measure = { file: `exports/assembly-${version}.glb`, version, bytes: 1_204_880 };
+    const missing = parts.filter((part) => part.piece === undefined && !standing.some((place) => place.part === part.id));
+    const warnings = missing.length === 0 ? [] : [{ code: 'NOT_PLACED', message: `the file is without ${missing.map(({ id }) => id).join(', ')}` }];
+    tellExport('export', null, 'glb', measure.file, null);
+    publish();
+    const affected = [...new Set(standing.map(({ part }) => part))];
+    return Promise.resolve({ ok: true, measure, warnings, affected, rebuilt: [], moves: [], error: null });
   }
 
   /** `export_plate` (F-511): the plate's 3MF, opened in the slicer when asked. */

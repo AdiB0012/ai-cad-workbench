@@ -16,6 +16,7 @@
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { selectionLabel } from '../lib/selection-label';
   import { shortcutText } from '../lib/shortcuts';
+  import { outlineEntries } from '../lib/project-actions';
   import { splitEntries } from '../lib/split-actions';
   import type { View } from '../lib/view.svelte';
   import { PART_VIEW_ENTRIES } from '../lib/visibility';
@@ -49,6 +50,8 @@
       const last = listed.findIndex((entry) => entry.group === 'delete');
       listed.splice(last < 0 ? listed.length : last, 0, ...more);
     };
+    // The outline of a picked flat face, for a laser cutter (F-703).
+    if (listed.length > 0) beforeDelete(outlineEntries(core, menu).map((id) => ({ action: actions.get(id), group: 'outline' })));
     // The other side of a part, or the way from a mirrored part to its original (F-101).
     if (listed.length > 0) beforeDelete(mirrorEntries(actions, core).map((id) => ({ action: actions.get(id), group: 'mirror' })));
     // A split part whole again, cut anew or in pieces, or the split of one that is too big (F-803).

@@ -44,6 +44,7 @@ impl Geometry for Worker {
             bytes: 10,
             triangles: None,
             volume_mm3: Some(1000.0),
+            outline: None,
         })
     }
 
@@ -65,6 +66,7 @@ impl Geometry for Worker {
             bytes: 10,
             triangles: Some(12),
             volume_mm3: Some(1000.0),
+            outline: None,
         })
     }
 }

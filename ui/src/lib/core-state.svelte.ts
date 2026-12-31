@@ -119,6 +119,7 @@ import type {
   PrintDialogView,
   PrintOf,
 } from './core';
+import { ASSEMBLY } from './assembly';
 import { NO_ORDER } from './assembly-order';
 import { NO_BALANCE } from './balance';
 import { NO_COLLISIONS } from './collisions';
@@ -385,7 +386,7 @@ export class CoreState {
    */
   tools = $state.raw<MenuTool[]>([]);
 
-  /** What is being exported: a part, a build plate by its {@link plateKey}, {@link TEST_PIECE}, {@link PRINT_JOB} or {@link SHOPPING_LIST}, if any (F-702). */
+  /** What is being exported: a part, a build plate by its {@link plateKey}, {@link TEST_PIECE}, {@link PRINT_JOB}, {@link SHOPPING_LIST} or {@link ASSEMBLY}, if any (F-702). */
   exporting = $state<string | null>(null);
   /** The core's answer to the last export, for the row of what was exported. It holds until the model or the project changes. */
   exported = $state<{ part: string; result: EditResult } | null>(null);
@@ -1634,16 +1635,22 @@ export class CoreState {
 
   /**
    * Writes `part` of the committed model to the project's `exports/`
-   * (F-702), or, for `slicer`, as a 3MF on its target's plate (F-509).
+   * (F-702), or, for `slicer`, as a 3MF on its target's plate (F-509). A
+   * `dxf` or an `svg` holds the outline of `face`, a flat one (F-703).
    * `exported` holds the tool's result, which names the file or carries a
    * refusal; a command that failed shows as `failure`.
    */
-  async exportPart(part: string, kind: ExportKind, label: string): Promise<void> {
+  async exportPart(part: string, kind: ExportKind, label: string, face: string | null = null): Promise<void> {
     const call =
       kind === 'slicer'
         ? { tool: 'export_slicer_3mf', input: { part } }
-        : { tool: 'export', input: { part, format: kind } };
+        : { tool: 'export', input: { part, format: kind, ...(face === null ? {} : { face }) } };
     await this.sendExport(part, { ...call, label });
+  }
+
+  /** Writes every part where it stands to one glTF file in the project's `exports/`, for pictures (F-703). `exported` holds the result under {@link ASSEMBLY}. */
+  async exportAssembly(label: string): Promise<void> {
+    await this.sendExport(ASSEMBLY, { tool: 'export', input: { format: 'glb' }, label });
   }
 
   /**

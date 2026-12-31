@@ -188,7 +188,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 ### 2.10 Exporting a part
 
-`export` writes one part, with all its bodies, to the project's `exports/` folder (F-702).
+`export` writes a file for another program to the project's `exports/` folder: one part, with all its bodies, as STEP, STL or 3MF (F-702), the outline of one of its flat faces as DXF or SVG, or a part or the whole assembly as glTF (F-703).
 
 - **Name.** The file is `<name>-<version>.<format>`. `<name>` is what the part is called (D-03), with a hyphen for each character a file name cannot hold on Windows. `<version>` is the first 8 digits of the part's version, its geometry hash (AD-14), in the name and in the answer.
 - **No overwriting** (F-209). An export never replaces a file that differs. If such a file has the name, the export takes the next free one, `<name>-<version>-2.<format>`, and `file` says so. Exporting the same version again gives the same bytes and the same file.
@@ -196,8 +196,12 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Orientation.** The part goes out as modeled, also when it was laid on the plate: another CAD tool wants the model. `best` turns it as 2.24 says, and the file's name then says so: `<name>-<version>-laid<4 digits>.<format>`. The digits stand for the way the part lies.
 - **Resolution.** The triangles of a 3MF or STL file follow the surfaces as closely as the project's export resolution says: `fine` within 0.01 mm, `standard` within 0.05 mm, `coarse` within 0.1 mm. A project starts at `fine`. A coarser file says so in its name, `<name>-<version>-coarse.<format>`, after `-laid<4 digits>` if both are there. A STEP file is exact and knows no resolution.
 - **`set_export_resolution`** picks it for the whole project, in one undo step. It is `never_ai`: how much a round hole may shrink for a smaller file is the user's choice (AD-04). No part's version changes, so no check, print or status becomes outdated (AD-14), and what was exported before stays.
-- **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
-- **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
+- **An outline** (F-703), as `dxf` or `svg`, needs `face`: a flat face of the part's own bodies. The file holds its border and its holes in millimetres, seen from outside, with the lower left corner at zero. A straight edge stays a line and a round one an arc or a circle; any other curve is lines within 0.01 mm of it. The name says which face it is of: `<name>-<version>-<face>.<format>`.
+- **What an outline measures.** `outline` gives its width and height as `size_mm`, its `holes`, and `thickness_mm` when the part is the same all the way through behind the face. When it is not, the warning `NOT_A_PLATE` says that a sheet cut along the outline is another part. The sizes are those of the model, so a hole has the clearance that its fit gives a printed one.
+- **glTF** (F-703), as `glb`, one file with everything in it. It is for pictures: in metres and with Y up, as the format asks, with a colour for each part. Its triangles are those the window shows, so the export resolution does not count. With `part`, it holds that part's own bodies.
+- **The whole assembly** is a `glb` without `part`, `assembly-<version>.glb`. Each part is in it where it stands (2.22), with the standard parts, components and bought gears in it, or the wheels would be missing. Imported models stay out. The warning `NOT_PLACED` names the parts that stand nowhere and so are not in it. The version stands for every part and its place.
+- **Measurements.** `volume_mm3` is the exact volume of the bodies, for STEP, STL and 3MF. `triangles` is there for STL, 3MF and glTF: a STEP file holds exact surfaces.
+- **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature, also when it is one of an assembly. So is a face that is not flat, a `face` with a format that takes none, and an `orientation` with an outline or a glTF. A face that is not there is `REF_NOT_FOUND`. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
 
 ### 2.11 Standard parts
 
@@ -207,7 +211,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **A size there is no table for** is `INVALID_INPUT` at `size`, and the message lists the sizes there are. A screw comes in the lengths it is sold in; another length is refused at `length_mm` with those lengths. A shaft is cut to any length. The other kinds have the length their size gives, so they refuse one.
 - **The dimensions are nominal.** They carry no fit: the clearance of a hole or a seat comes from the fit table, through `add_hole` (F-503). The tool is therefore not `fit_critical`.
 - **It cuts nothing.** A screw through a plate needs its hole from `add_hole`. `at` can name that hole feature, and the parts then stand on the centres of its holes under the ids of its points.
-- **It is no part of the print.** Volume, bounding box, mass, checks and exports leave standard parts out. So the result gives no volume, and a part of standard parts only has no body yet. Editing, copying or deleting in such a part gives `faces_made` alone.
+- **It is no part of the print.** Volume, bounding box, mass, checks and exports leave standard parts out; only the glTF of the whole assembly shows them (2.10). So the result gives no volume, and a part of standard parts only has no body yet. Editing, copying or deleting in such a part gives `faces_made` alone.
 - **Measuring against it.** `measure` and a plan's `clearance` take its faces like any other: the distance from `screws[a].head` to a wall, or from `wheel[b].outer` to its seat.
 
 ### 2.12 Print checks
@@ -523,7 +527,7 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 A component is a bought part to design around: a motor, a servo, a speed controller, a battery (F-400). Its sizes are in the user's component library, and nobody else gives one (AD-04; architecture, "Rules engine").
 
 - **`find_components`** lists the components of the library whose kind, maker or model holds a word of `text`, the best match first, or all of them without `text`. It gives at most 20 and says how many more match. Each comes with the id `add_component` takes, the size of its body, its mounting holes and shaft in words, a wheel's hex, a differential's bearings, the sizes nobody has measured on the real part (`not_measured`) and those nobody knows (`not_known`). A component the library lacks cannot be made up: the user adds it in Settings.
-- **`add_component`** puts one into the part that holds it, on a plane or a flat face (Appendix B, 4.3). It is a reference like a standard part (2.11): in no volume, check or export, and it cuts nothing. The result gives its body, its mounting holes by id with their thread, and the diameters of its shaft and its boss.
+- **`add_component`** puts one into the part that holds it, on a plane or a flat face (Appendix B, 4.3). It is a reference like a standard part (2.11): in no volume or check, in no export but the glTF of the whole assembly (2.10), and it cuts nothing. The result gives its body, its mounting holes by id with their thread, and the diameters of its shaft and its boss.
 - **One that stands by itself** (F-404). `place_part` with `component` makes a part that is this component and nothing else, and puts it at its place, in one change. The part is bought: it is on the shopping list, and never on a build plate or among the parts to check. The result has its box, its mounting holes and its shaft as `add_component` gives them. `keeps_free` lists the zones it needs free.
 - **A shock, a ball joint and a drive shaft have two ends.** `ends` says in words how far these are apart, what the eyes take and what is between them (Appendix B, 4.3).
 - **A shock gets the length its place needs.** `length_mm` of `add_component`, of `place_part` with `component`, and of a component in a plan is the way from eye to eye. Without it, a shock is as long as it goes. One that stands keeps its length until a call gives another, also through `set_feature`, where `null` gives it back its own. A length the maker rules out, or one for a component of a single length, is `INVALID_INPUT` at `length_mm`, with the range.
@@ -698,7 +702,7 @@ A build plate holds several parts that print at once (F-511). `plates.json` hold
 
 - **The pitch** is `module_mm`, or `diametral_pitch`, the teeth on each inch of the pitch circle: 48 for the 48P of RC cars. A gear takes one of the two. It has 8 to 200 teeth, a module from 0.2 to 10 mm and a pressure angle from 14.5 to 25 degrees, 20 without one.
 - **The bore** names the shaft's own diameter and a fit class, `sliding` by default. The fit table makes the hole from it, as for a joint (2.15), so a default table gives `FIT_UNCALIBRATED`. `across_flat_mm` is for a shaft with a flat: from the flat to the far side. A gear with a bore needs a target.
-- **A bought gear**, `bought: true`, is a metal pinion or spur gear. It is a reference like a standard part (2.11): in no volume, check or export, and on the shopping list as "48P 20T 3.17 mm". Its bore is the maker's, so it takes no fit, and no body and no operation either.
+- **A bought gear**, `bought: true`, is a metal pinion or spur gear. It is a reference like a standard part (2.11): in no volume or check, in no export but the glTF of the whole assembly (2.10), and on the shopping list as "48P 20T 3.17 mm". Its bore is the maker's, so it takes no fit, and no body and no operation either.
 - **The measurements** give the circles: `pitch_d_mm`, `tip_d_mm` over the tips and `root_d_mm` over the ground between the teeth. `bore_d_mm` and `across_flat_mm` are the bore as built, and `fit_source` says where it came from.
 - **`backlash_mm`** thins the teeth. It is for a gear that has to run at a distance that is given. A pair gets its play from the distance instead.
 - **`GEAR_UNDERCUT`** warns that the teeth of a printed gear are cut away at their root, which makes them weak: a gear of 17 teeth or fewer at 20 degrees. The gear still meshes.
@@ -1031,7 +1035,7 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `export@1` | yes | io | safe | Writes a part as STEP, STL or 3MF to exports/ (F-702), never over another version of it. | F-702, F-509, F-506 |
+| `export@1` | yes | io | safe | Writes a part to exports/ (F-702): as DXF or SVG the outline of its flat `face`, as glb without `part` all placed parts (F-703). | F-702, F-703, F-509, F-506 |
 | `export_slicer_3mf@1` | yes | io | safe | A 3MF for a slicer in exports/: the part as it lies on its plate (F-509). The answer lists the settings to pick. | F-509, F-800, F-506 |
 | `open_in_slicer@1` | yes | io | confirm | Opens a part in the user's slicer, as export_slicer_3mf writes it (F-509). | F-509, section 4.8, F-800 |
 | `export_shopping_list@1` | yes | io | never_ai | Writes the shopping list as CSV or XLSX to exports/, never over a file that differs (F-706, F-209). | F-706, F-409 |

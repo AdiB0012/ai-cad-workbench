@@ -603,7 +603,7 @@ export type HistoryWhat =
   | {
       kind: 'export';
       tool: string;
-      /** For a plain export: `3mf`, `step` or `stl`. */
+      /** For a plain export: an {@link ExportFormat}. */
       format: string | null;
       /** Its path in the project folder. */
       file: string | null;
@@ -4461,8 +4461,15 @@ export interface AddedJoint {
   fit_sources: string[];
 }
 
-/** The formats `export@1` writes (F-702). */
-export type ExportFormat = 'step' | 'stl' | '3mf';
+/** The formats `export@1` writes: a part (F-702), the outline of a flat face as `dxf` or `svg`, and glTF as `glb` (F-703). */
+export type ExportFormat = 'step' | 'stl' | '3mf' | 'glb' | 'dxf' | 'svg';
+
+/** What the DXF or the SVG of a flat face holds (F-703). The thickness is there when the part is the same all the way through. */
+export interface ExportedOutline {
+  size_mm: [number, number];
+  holes: number;
+  thickness_mm?: number;
+}
 
 /** What the export menu offers: a format of `export@1`, or the 3MF for the slicer of `export_slicer_3mf@1` (F-509). */
 export type ExportKind = ExportFormat | 'slicer';

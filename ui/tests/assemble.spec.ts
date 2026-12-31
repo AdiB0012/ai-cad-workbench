@@ -386,3 +386,16 @@ test('a refusal goes once the value is back', async ({ page }) => {
   await expect(point).not.toContainText('Refused');
   await expect(point.getByRole('button', { name: 'Apply' })).toBeDisabled();
 });
+
+test('the whole assembly goes out as one glTF file, and what stands nowhere is named (F-703)', async ({ page }) => {
+  const { errors } = await assemble(page);
+  await project(page).getByRole('button', { name: 'Export everything as glTF' }).click();
+  const answer = project(page).locator('.share');
+  await expect(answer).toContainText(/Saved exports\/assembly-[0-9a-f]{8}\.glb/);
+  await expect(answer).toContainText('Not in the file, because they stand nowhere yet: Rear wing.');
+  const calls = (command: string) => page.evaluate((c) => window.__acwMockCore!.calls.filter((call) => call.command === c).map((call) => call.args), command);
+  expect(await calls('export_call')).toEqual([{ tool: 'export', input: { format: 'glb' }, label: 'Export the whole assembly as glTF' }]);
+  await answer.getByRole('button', { name: 'Show in folder' }).click();
+  await expect.poll(() => calls('export_show')).toEqual([{ file: expect.stringMatching(/^exports\/assembly-[0-9a-f]{8}\.glb$/) }]);
+  expect(errors).toEqual([]);
+});

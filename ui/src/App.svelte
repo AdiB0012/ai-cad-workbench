@@ -113,7 +113,7 @@
   // The exports of each part belong to the window, not to the project panel,
   // so the palette has them while the panel is closed (F-702, NF-20).
   $effect.pre(() => {
-    const removes = coreState.parts.map((part) => registerExportActions(actions, coreState, view, part.id));
+    const removes = coreState.parts.map((part) => registerExportActions(actions, coreState, view, menu, part.id));
     return () => removes.forEach((remove) => remove());
   });
 

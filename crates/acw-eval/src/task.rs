@@ -538,12 +538,16 @@ pub enum Check {
     },
     /// The project's `exports/` has the file `export` makes of the part as
     /// it is saved (F-702): its name holds the part's version (AD-14), so a
-    /// file of an earlier one does not count.
+    /// file of an earlier one does not count. A `dxf` or an `svg` is the
+    /// outline of any of its flat faces (F-703).
     Exported {
         #[serde(default)]
         part: PartName,
         format: FileFormat,
     },
+    /// The project's `exports/` has a glTF file of the whole assembly
+    /// (F-703).
+    ExportedAssembly {},
     /// The placed parts whose box in the project is `mm` along X, Y and Z
     /// have the middles of their boxes at exactly these points, in any
     /// order (F-111). It counts places, so four wheels may be one part in
@@ -757,6 +761,12 @@ pub enum FileFormat {
     Stl,
     #[serde(rename = "3mf")]
     ThreeMf,
+    #[serde(rename = "dxf")]
+    Dxf,
+    #[serde(rename = "svg")]
+    Svg,
+    #[serde(rename = "glb")]
+    Glb,
 }
 
 impl FileFormat {
@@ -766,6 +776,9 @@ impl FileFormat {
             Self::Step => "step",
             Self::Stl => "stl",
             Self::ThreeMf => "3mf",
+            Self::Dxf => "dxf",
+            Self::Svg => "svg",
+            Self::Glb => "glb",
         }
     }
 }
@@ -912,6 +925,7 @@ impl Check {
             Self::Moves { .. } => "moves",
             Self::Clear { .. } => "clear",
             Self::Assembled {} => "assembled",
+            Self::ExportedAssembly {} => "exported_assembly",
             Self::Balance { .. } => "balance",
             Self::MovesFreely { .. } => "moves_freely",
             Self::InLine { .. } => "in_line",

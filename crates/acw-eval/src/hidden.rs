@@ -127,6 +127,7 @@ pub fn name(check: &Check) -> String {
         Check::Clear { min_mm } if *min_mm > 0.0 => format!("clear {min_mm} mm"),
         Check::Clear { .. } => "clear".into(),
         Check::Assembled {} => "assembled".into(),
+        Check::ExportedAssembly {} => "exported_assembly".into(),
         Check::Balance { front_pct, .. } => format!("balance {front_pct} % in front"),
         Check::MovesFreely { min_mm } => format!("moves_freely {min_mm} mm"),
         Check::InLine { parts, count, .. } => {
@@ -632,6 +633,7 @@ impl<'a> Measurer<'a> {
             Check::Moves { .. } => Some(self.moves(check)),
             Check::Clear { min_mm } => Some(self.clear(*min_mm)),
             Check::Assembled {} => Some(self.assembled()),
+            Check::ExportedAssembly {} => Some(self.exported_assembly()),
             Check::Balance {
                 front_pct,
                 tol_points,
@@ -723,6 +725,7 @@ impl<'a> Measurer<'a> {
             | Check::Moves { .. }
             | Check::Clear { .. }
             | Check::Assembled {}
+            | Check::ExportedAssembly {}
             | Check::Balance { .. }
             | Check::MovesFreely { .. }
             | Check::InLine { .. }
@@ -853,6 +856,7 @@ impl<'a> Measurer<'a> {
             | Check::Moves { .. }
             | Check::Clear { .. }
             | Check::Assembled {}
+            | Check::ExportedAssembly {}
             | Check::Balance { .. }
             | Check::MovesFreely { .. }
             | Check::InLine { .. }
@@ -1013,14 +1017,38 @@ impl<'a> Measurer<'a> {
         let mut version = rebuild::version(&request);
         version.truncate(VERSION_DIGITS);
         let name = display::file_stem(&display::of_part(&self.state, part), part);
-        let file = format!("{name}-{version}.{}", format.ending());
-        if self.files.contains(&file) {
-            Ok(format!("exports/{file}"))
-        } else {
-            Err(format!(
-                "there is no exports/{file}; the folder has [{}]",
+        let ending = format!(".{}", format.ending());
+        match format {
+            // The name says which face the outline is of (F-703).
+            FileFormat::Dxf | FileFormat::Svg => self.file(&format!("{name}-{version}-"), &ending),
+            _ => self.file(&format!("{name}-{version}{ending}"), ""),
+        }
+    }
+
+    /// The glTF file of everything that is placed (F-703).
+    fn exported_assembly(&self) -> Measured {
+        self.file("assembly-", ".glb")
+    }
+
+    /// The file in `exports/` whose name starts and ends so.
+    fn file(&self, start: &str, end: &str) -> Measured {
+        let named = |file: &&String| {
+            let rest = file.strip_prefix(start);
+            rest.is_some_and(|rest| {
+                if end.is_empty() {
+                    rest.is_empty()
+                } else {
+                    rest.ends_with(end)
+                }
+            })
+        };
+        match self.files.iter().find(named) {
+            Some(file) => Ok(format!("exports/{file}")),
+            None => Err(format!(
+                "there is no exports/{start}{}{end}; the folder has [{}]",
+                if end.is_empty() { "" } else { "..." },
                 self.files.join(", ")
-            ))
+            )),
         }
     }
 

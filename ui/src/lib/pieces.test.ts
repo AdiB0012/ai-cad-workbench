@@ -46,7 +46,7 @@ async function open(length = 486) {
     removes = [
       registerSplitActions(actions, state, view, new EditMenu()),
       registerPrintRows(actions, state, view),
-      ...state.parts.flatMap(({ id }) => [registerExportActions(actions, state, view, id), registerPartVisibility(actions, state, view, id)]),
+      ...state.parts.flatMap(({ id }) => [registerExportActions(actions, state, view, new EditMenu(), id), registerPartVisibility(actions, state, view, id)]),
     ];
     seen = followPieces(state, view, seen);
   };

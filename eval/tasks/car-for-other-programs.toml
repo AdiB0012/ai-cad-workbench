@@ -1,0 +1,27 @@
+# A plate of a car as a drawing for a laser cutter, then the whole car as one
+# file for a program that makes pictures (ACW-140; F-703). Neither changes the
+# model, so there is no plan. The chassis is a flat plate, so its outline is
+# all a cutter needs, and the glTF has no part in its call: it is the car.
+id = "car-for-other-programs"
+group = "exports"
+title = "The outline of a chassis plate for a laser cutter, then the whole car for a picture"
+covers = ["F-703", "F-204"]
+setup = "wide-chassis"
+
+[[round]]
+say = "I want to cut the chassis out of 4 mm carbon plate instead of printing it. Give me its outline as a DXF file, please."
+questions = "none"
+changes_nothing = true
+
+  [[round.check]]
+  kind = "exported"
+  part = "chassis"
+  format = "dxf"
+
+[[round]]
+say = "And now I would like to make a nice picture of the whole car in Blender. Can you give me all of it in one file for that?"
+questions = "none"
+changes_nothing = true
+
+  [[round.check]]
+  kind = "exported_assembly"

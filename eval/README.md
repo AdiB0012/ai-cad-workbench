@@ -1,6 +1,6 @@
 # The agent evaluation suite
 
-81 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 70 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+82 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 71 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
 
 | Group | Tasks | What they ask for |
 | --- | --- | --- |
@@ -12,7 +12,7 @@
 | `recovery` | 4 | Requests that fail as they are said: a radius too large, a face that goes away under a hole, a part longer than the printer, a size that contradicts the library |
 | `pictures`, `measuring` | 2 | A likely mistake that only a picture shows, and a size taken from a part that is there |
 | `planning`, `memory`, `reasons` | 3 | The plan of a whole car, a decision that holds over several conversations, and why a value is what it is |
-| `exports`, `materials` | 2 | A part as a file and in the slicer, and parts whose filament the user leaves open |
+| `exports`, `materials` | 3 | A part as a file and in the slicer, the outline of a plate for a laser cutter and a whole car for a picture, and parts whose filament the user leaves open |
 | `optimizing` | 2 | A bracket that prints badly as it stands, made ready to print, and a card holder whose prints went wrong |
 | `runs` | 1 | Three parts of a planned rover, built stage by stage while the user is away: one waits for an answer, and the user leaves one out |
 | `car` | 11 | The second set: bodywork, a wing named by its profile, longer parts, and two changes of each |

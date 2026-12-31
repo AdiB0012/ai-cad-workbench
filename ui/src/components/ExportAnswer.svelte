@@ -1,12 +1,13 @@
 <script lang="ts">
-  // How the last export of a part, a build plate (F-511) or a test piece (F-513), went (F-702,
-  // F-509), below its row in the project tree or in Print prep's list: the file's name, or why there
+  // How the last export of a part, a build plate (F-511), a test piece (F-513) or the whole
+  // assembly (F-703) went (F-702, F-509), below its row in the project tree or in Print prep's list: the file's name, or why there
   // is none. For the slicer, it also says what the user picks there and
   // whether to turn supports on, since the file carries no slicer project. Where no slicer opened the file, it
   // offers to pick the slicer's program and to show the file in its folder.
   // The lines take the whole width of a row that wraps.
   import { getContext } from 'svelte';
-  import type { BuildPlateView, SlicerSettings } from '../lib/core';
+  import { leftOut } from '../lib/assembly';
+  import type { BuildPlateView, ExportedOutline, SlicerSettings } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
   import { piecesTooNear, plateKey, plateSupportNote, type SupportNote } from '../lib/plates';
@@ -67,6 +68,21 @@
   // F-511: the slicer may move two pieces of a plate apart, or warn.
   const near = $derived(file && exported ? piecesTooNear(exported.warnings) : null);
 
+  // F-703: what the outline of a face measures, so that a wrong face or unit
+  // shows before anything is cut, and whether the part is more than a sheet
+  // cut along it.
+  const outline = $derived(file ? ((exported?.measure.outline as ExportedOutline | undefined) ?? null) : null);
+  const notAPlate = $derived(file ? (exported?.warnings.find((w) => w.code === 'NOT_A_PLATE') ?? null) : null);
+  // The parts that stand nowhere are not in the file of the assembly.
+  const missing = $derived(file ? (exported?.warnings.find((w) => w.code === 'NOT_PLACED') ?? null) : null);
+
+  /** What an outline measures, in the user's language. */
+  function outlineLine({ size_mm: [width, height], holes, thickness_mm }: ExportedOutline): string {
+    const number = new Intl.NumberFormat(locale(), { maximumFractionDigits: 2 });
+    const said = { width: number.format(width), height: number.format(height), holes };
+    return thickness_mm === undefined ? t('export.outline', said) : t('export.outlineThick', { ...said, thickness: number.format(thickness_mm) });
+  }
+
   /** The suggested settings in the user's language. */
   function settingsLine(s: SlicerSettings): string {
     const number = new Intl.NumberFormat(locale(), { maximumFractionDigits: 2 });
@@ -100,6 +116,15 @@
     {#if notOpened}<ActionButton id={`slicer.pick.${key}`} variant="text" tone="primary" />{/if}
     <ActionButton id={`export.show.${key}`} variant="text" tone={notOpened ? 'secondary' : undefined} />
   </div>
+  {#if outline}
+    <p class="said">{outlineLine(outline)}</p>
+  {/if}
+  {#if notAPlate}
+    <p class="said warns" title={notAPlate.message ?? undefined}>{t('export.notAPlate')}</p>
+  {/if}
+  {#if missing}
+    <p class="said warns" title={missing.message ?? undefined}>{t('export.notPlaced', { parts: leftOut(core).join(', ') })}</p>
+  {/if}
   {#if madeFor}
     <p class="said">{t('export.madeFor', { target: madeFor })}</p>
   {/if}
