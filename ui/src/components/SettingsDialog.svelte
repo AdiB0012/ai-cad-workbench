@@ -14,7 +14,8 @@
   // is not kept here; the window only learns whether the keychain holds
   // one. F-302: each card shows what its model can do, and the user can
   // set each value by hand. F-305: each card shows what its replies cost,
-  // with the monthly budget and the model's price (CostsSection). F-502:
+  // with the monthly budget and the model's price (CostsSection). F-312:
+  // below them, a model can be tested with design tasks (ModelTest). F-502:
   // the materials section edits and adds materials (MaterialsSettings).
   // F-500: the printers section lists the printers and imports them from a
   // slicer (PrintersSection), above their fit tables (CalibrationSection).
@@ -32,6 +33,7 @@
   import CostsSection from './CostsSection.svelte';
   import MaterialsSettings from './MaterialsSettings.svelte';
   import Icon from './Icon.svelte';
+  import ModelTest from './ModelTest.svelte';
   import Modal from './Modal.svelte';
   import PrintersSection from './PrintersSection.svelte';
   import ProgramsSection from './ProgramsSection.svelte';
@@ -384,6 +386,7 @@
               <div class="card-head">
                 <h4 id={`settings-model-${provider}`}>{t(CARD_TITLES[provider])}</h4>
                 {#if core.models.provider === provider}<span class="badge">{t('model.inUseBadge')}</span>{/if}
+                <span class="test"><ActionButton id={`benchmark.this.${provider}`} variant="text" tone="secondary" /></span>
               </div>
               <p class="note">{t(CARD_ABOUT[provider])}</p>
               {#if provider !== 'openai_compatible' && retained}
@@ -456,6 +459,7 @@
             </div>
           {/each}
           <p class="note">{t('keys.where')}</p>
+          <ModelTest />
           <!-- F-209: the limits of each AI turn. -->
           <div class="card limits" role="group" aria-labelledby="settings-limits">
             <h4 id="settings-limits">{t('limits.title')}</h4>
@@ -722,6 +726,9 @@
   }
   .card-head h4 {
     margin: 0;
+  }
+  .test {
+    margin-left: auto;
   }
   .badge {
     padding: 1px 6px;

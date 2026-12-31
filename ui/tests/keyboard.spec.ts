@@ -218,12 +218,14 @@ test('settings show the section of the project and the six of the app', async ({
 
   await sections.nth(2).click();
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('AI providers');
-  // One card for each way to reach a model (F-300, F-313), then the
-  // limits of each request (F-209) and the pictures of a build (F-206).
+  // One card for each way to reach a model (F-300, F-313), then the test
+  // of a model (F-312), the limits of each request (F-209) and the
+  // pictures of a build (F-206).
   await expect(dialog.getByRole('heading', { level: 4 })).toHaveText([
     'Claude with your plan',
     'Claude with an API key',
     'Local model or other server',
+    'How good is your model?',
     'Limits per request',
     'Pictures of the result',
   ]);

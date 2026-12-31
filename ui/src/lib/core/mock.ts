@@ -132,6 +132,7 @@ import { brokenRules, type MockStart, type MockLayoutFile, mockLayoutView, MockO
 import { deleteParameter, makeParameter, NO_USERS, renameParameter, withSizes } from './mock-parameters';
 import { mockMachine, mockSuggestMaterial, type FilamentQuestion } from './mock-filament';
 import { mockCalibrate, mockFits } from './mock-fits';
+import { MockBenchmark, type MockFacts } from './mock-benchmark';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
 import { MockClients } from './mock-clients';
@@ -1803,6 +1804,8 @@ export interface MockCore extends Core {
   breakPrinter(id: string, error: string): void;
   /** Puts replies of earlier sessions in the ledger: their tokens, and their cost in US dollars, `null` when unpriced (F-305). */
   addCosts(provider: ModelProvider, folder: string, tokens: number, cost: number | null): void;
+  /** Tells the mocked test of a model what happens to it (F-312). */
+  testModel(tell: (test: MockBenchmark) => void): void;
   /** Puts Claude Code on this computer or takes it away, signed in or not; the next check finds it so (F-313). */
   setClaudeCode(found: boolean, signedIn: boolean | null): void;
   /** The models the local server offers; `null` when nobody answers there. */
@@ -3037,6 +3040,7 @@ function emptySlices(): Slices {
     optimize: null,
     fits: mockFits(new MockPrinters().view().printers, new Map()),
     costs: new MockCosts().view(defaultModels(), null, null),
+    benchmark: { offers: [], running: null, runs: [], error: null },
     // As in the core: the built-in materials, until the library opens.
     materials: { ...new MockMaterials().view(), editable: false },
     components: { ...new MockComponents().view(), editable: false },
@@ -3237,6 +3241,7 @@ export function createMockCore(
   const usableOf = (id: string) => printers.view().printers.find((p) => p.id === id)?.profile?.usable;
   /** The ledger, the prices and the budgets (F-305). The library keeps the ledger. */
   const costs = new MockCosts();
+  const benchmark = new MockBenchmark();
   /** The models slice. Like the core's settings, it belongs to the app, not to a project. */
   let models: ModelsView = defaultModels();
   /** The Claude Code on this mocked computer, and whether it is signed in. */
@@ -4011,6 +4016,11 @@ export function createMockCore(
       : { code: 'library', detail: `the saved fit calibrations cannot be read: ${calibrationLibrary}` };
   }
 
+  /** What a test of a model goes by (F-312). */
+  function benchmarkFacts(): MockFacts {
+    return { models, keys, localOnly: privacy.local_only, price: (provider) => costs.price(models, provider), left: (provider) => costs.left(provider) };
+  }
+
   /** Why the library cannot keep the ledger, as the core words it. */
   function costsLibraryError(): Failure | null {
     return calibrationLibrary === null
@@ -4302,6 +4312,7 @@ export function createMockCore(
     state.printers = printers.view();
     state.fits = mockFits(state.printers.printers, calibrated, fitsLibraryError());
     state.costs = costs.view(models, state.project?.folder ?? null, costsLibraryError());
+    state.benchmark = benchmark.view(benchmarkFacts());
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     // NF-18: as in the core, the first part for the slicer stops the clock once.
     const printable = state.parts.some((p) => ['print_ready', 'printed', 'fit_confirmed'].includes(p.lifecycle.status));
@@ -4446,6 +4457,7 @@ export function createMockCore(
       optimize: null,
       fits: mockFits(printers.view().printers, calibrated, fitsLibraryError()),
       costs: costs.view(models, at, costsLibraryError()),
+      benchmark: benchmark.view(benchmarkFacts()),
       materials: materials.view(),
       components: components.view(),
       component_files: componentFiles.view(),
@@ -5337,6 +5349,18 @@ export function createMockCore(
     budget_set: ({ provider, usd }) => {
       const refused = costs.setBudget(provider, usd);
       return refused ? Promise.reject(refused) : savedSettings();
+    },
+    benchmark_start: (asked) => {
+      const refused = benchmark.start(benchmarkFacts(), asked);
+      return refused ? Promise.reject(refused) : applied();
+    },
+    benchmark_stop: () => {
+      benchmark.stop();
+      return applied();
+    },
+    benchmark_remove: ({ id }) => {
+      benchmark.remove(id);
+      return applied();
     },
     limits_set: ({ limits: next }) => {
       const wrong = limitsInvalid(next);
@@ -6285,6 +6309,10 @@ export function createMockCore(
     },
     addCosts(provider, folder, tokens, cost) {
       costs.addEarlier(provider, folder, tokens, cost);
+      publish();
+    },
+    testModel(tell) {
+      tell(benchmark);
       publish();
     },
     closeLibrary(failure) {

@@ -12,7 +12,8 @@ use acw_net::keychain::KeyStore;
 use acw_net::{NetError, Secret};
 
 use crate::Error;
-use crate::task::ReferenceReply;
+use crate::harness::Play;
+use crate::task::{Reference, ReferenceReply};
 
 /// The variable that holds the Anthropic key: the same secret as the
 /// weekly live check (`crates/acw-app/tests/live.rs`).
@@ -264,6 +265,22 @@ impl<P: Provider> Provider for Estimating<P> {
     fn capabilities(&self) -> Detect<'_> {
         self.inner.capabilities()
     }
+}
+
+/// The scripted model that plays a reference solution, reporting the
+/// tokens a real model's replies would take.
+pub fn reference_model(reference: &Reference, cache: &Arc<PromptCache>) -> Arc<dyn Provider> {
+    Arc::new(Estimating::new(
+        Playing::new(&reference.replies),
+        Arc::clone(cache),
+    ))
+}
+
+/// Gives each task its reference solution as the model. `cache` holds what a
+/// prompt cache would, over all the tasks of a run.
+pub fn play(cache: &Arc<PromptCache>) -> Play {
+    let cache = Arc::clone(cache);
+    Arc::new(move |suite, id| Ok(reference_model(&suite.reference(id)?, &cache)))
 }
 
 /// What a reference says to pictures of a build it leaves as it is.

@@ -228,7 +228,7 @@ impl Costs {
 
     /// What `provider`'s replies in the month cost, with the rows the
     /// library has not taken.
-    fn month(&self, provider: &str) -> Tally {
+    pub(crate) fn month(&self, provider: &str) -> Tally {
         let mut total = self.providers.get(provider).copied().unwrap_or_default();
         for row in &self.waiting {
             if row.provider == provider && Some(month_of(&row.at)) == self.month.as_deref() {

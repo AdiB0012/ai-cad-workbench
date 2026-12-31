@@ -61,7 +61,12 @@
     "resources": {
       "../../LICENSE": "LICENSE",
       "../../NOTICE": "NOTICE",
-      "../../licenses/": "licenses/"
+      "../../licenses/": "licenses/",
+      "../../eval/needs.json": "eval/needs.json",
+      "../../eval/tasks/": "eval/tasks/",
+      "../../eval/setup/": "eval/setup/",
+      "../../eval/files/": "eval/files/",
+      "../../eval/library/": "eval/library/"
     },
     "icon": [
       "icons/32x32.png",

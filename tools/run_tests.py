@@ -132,6 +132,7 @@ IGNORED = {
     "workflow": "kernel",
     "feedback": "kernel",
     "eval_tasks": "kernel",
+    "in_the_app": "kernel",
     "stop": "kernel",
     "message_after_accept": "kernel",
     "placed_parts": "kernel",
@@ -238,7 +239,7 @@ LAYERS: tuple[Layer, ...] = (
         "workflow",
         "The Single part flow of spec section 2, a message beside running print checks (NF-05), what a part and a test piece take to print in a real slicer (F-510, F-513), the shopping list of a car (AC-09), its files for other programs (F-703), its parts on build plates (F-511) and the evaluation suite's tasks, with a scripted model and the real worker",
         COMMIT,
-        rust=("workflow", "message_after_accept", "print_time", "shopping", "outlines_and_gltf", "build_plates", "eval_tasks"),
+        rust=("workflow", "message_after_accept", "print_time", "shopping", "outlines_and_gltf", "build_plates", "eval_tasks", "in_the_app"),
     ),
     Layer(
         "ui",

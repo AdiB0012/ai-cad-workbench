@@ -25,6 +25,8 @@
 | `files/` | The files those hand edits bring in, each named by its SHA-256 and drawn for this repository |
 | `library/` | Components a task's user has in their library beside the built-in ones, as the form saves them |
 
+`needs.json` beside them holds how many replies and tokens each reference solution takes. The app names the cost of a test from it, before anything runs (F-312).
+
 No model sees any of these files. Only the user's messages reach it.
 
 ## Run it
@@ -46,7 +48,7 @@ cargo run -p acw-eval -- run --model reference --group car
 cargo run -p acw-eval -- estimate --group car
 ```
 
-`--group` takes every other group as well, such as `--group fits`, and more than one. `list` shows them all.
+`--group` takes every other group as well, such as `--group fits`, and more than one. `list` shows them all. `--short` takes the five tasks of a short test.
 
 A real model:
 
@@ -57,12 +59,14 @@ A real model:
 | A local model | `openai-compatible:<model>@http://127.0.0.1:11434/v1` | none | None |
 | Another server | `openai-compatible:<model>@<base url>` | `ACW_EVAL_OPENAI_KEY`, if it takes one | The server's |
 
-- `cargo run -p acw-eval -- estimate` says what a run costs on each Claude model, from the reference solutions. It plans with twice the least. That held for the 20 tasks of R1: 2.63 and 2.42 US dollars in the two runs of 2026-12-23, where it said about 2.40. The harder tasks may need more.
+- `cargo run -p acw-eval -- estimate` says what a run costs on each Claude model, from the reference solutions. It plans with twice the least. That held for the 20 tasks of R1: 2.63 and 2.42 US dollars in the two runs of 2026-12-23, where it said about 2.40. The harder tasks may need more. `--record` also writes `needs.json`: do it for a new or changed task with `--task <id>`, and for both sets when a test says that the recorded ones no longer hold.
 - `--max-usd 5` starts no further task once the run has cost 5 US dollars. The task that runs still ends, so a run can cost a little more. A model whose price is unknown is not held.
 - `--min-pass 0.70` fails a run below that pass rate: 0.70 for AC-01, 0.40 for AC-02. It counts the 20 tasks of R1, which both name; the other groups show in the summary only. In a run of the car's tasks alone it counts those.
 - `--window` sets the context window the turns go by: `detected` (a server that names it only of a loaded model, such as Ollama, loads the model first), `unknown` (nothing is cut until the server refuses a request as too long) or a number of tokens (F-307). With a number the reference model takes it too, so `--model reference --window 32768` shows for free that every task builds in the window of a small local model.
 - A run of several stages needs a model that calls tools and a window of 64,000 tokens (F-215). For any other model the group `runs` is left out, and the summary says so.
 - `--pictures off` gives the model no pictures of what it built (F-206); `on` is the default, as in the app. The summary says which it was, so two runs of one model show what the pictures are worth. That costs a paid model twice: ask the owner first.
+
+**In the app**, "Test this model" in Settings, AI providers runs the short test or the whole suite on a model the user set up, and keeps the results side by side (F-312). It gives the score of the same run here. It holds a run at twice the cost it named, and `--max-usd` only starts no further task.
 
 On GitHub, "Agent evaluation" (`.github/workflows/eval.yml`) runs either set by hand, and every release runs the suite without the car's tasks.
 

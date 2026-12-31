@@ -5,6 +5,9 @@
 // whole slice, so the slices are raw state: no part of one changes in place.
 import type {
   Applied,
+  BenchmarkOffer,
+  BenchmarkView,
+  SetOffer,
   BuildPlatesView,
   Analysis,
   BuildPictures,
@@ -259,6 +262,8 @@ export class CoreState {
     project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 },
     error: null,
   });
+  /** What a test of each model takes, the one under way, and what the others gave (F-312): the core's benchmark slice. */
+  benchmark = $state.raw<BenchmarkView>({ offers: [], running: null, runs: [], error: null });
   /** Which providers have an API key in the OS keychain (F-306): the core's keys slice. */
   keys = $state.raw<KeysView>({ providers: [], error: null });
   /** Each part's print checks against its target (F-504, F-802): the core's checks slice. */
@@ -571,6 +576,7 @@ export class CoreState {
     if (set.optimize !== undefined) this.optimize = set.optimize;
     if (set.fits !== undefined) this.fits = set.fits;
     if (set.costs !== undefined) this.costs = set.costs;
+    if (set.benchmark !== undefined) this.benchmark = set.benchmark;
     if (set.targets !== undefined) this.targets = set.targets;
     if (set.checks !== undefined) this.checks = set.checks;
     if (set.rebuild !== undefined) this.rebuild = set.rebuild;
@@ -1357,6 +1363,27 @@ export class CoreState {
   /** Sets what `provider`'s replies may cost in a month, or no budget with `null` (F-305). */
   setBudget(provider: ModelProvider, usd: number | null): Promise<boolean> {
     return this.run('budget_set', { provider, usd });
+  }
+
+  /** Starts a test of the model that `offer` is of, at the costs that `set` names (F-312). */
+  startBenchmark(offer: BenchmarkOffer, set: SetOffer): Promise<boolean> {
+    return this.run('benchmark_start', {
+      provider: offer.provider,
+      model: offer.model,
+      set: set.set,
+      about_usd: set.about_usd ?? 0,
+      stop_at_usd: set.stop_at_usd,
+    });
+  }
+
+  /** Stops the test under way, which keeps the tasks that ended (F-312). */
+  stopBenchmark(): Promise<boolean> {
+    return this.run('benchmark_stop');
+  }
+
+  /** Removes what the test `id` gave (F-312). */
+  removeBenchmark(id: number): Promise<boolean> {
+    return this.run('benchmark_remove', { id });
   }
 
   /** Lets the user pick an image in the core's file picker, for the next message. */
