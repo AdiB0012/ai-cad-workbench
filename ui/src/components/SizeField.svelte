@@ -7,6 +7,7 @@
   // the new value goes to the parameter, and so to everything that uses it,
   // or to this feature alone. A refusal shows here and the field stays open.
   import { getContext, onMount } from 'svelte';
+  import type { Actions } from '../lib/actions';
   import type { EditResult } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import type { OnModel } from '../lib/edit/on-model.svelte';
@@ -34,6 +35,7 @@
 
   const core = getContext<CoreState>('core');
   const menu = getContext<EditMenu>('menu');
+  const actions = getContext<Actions>('actions');
   const id = $props.id();
   // svelte-ignore state_referenced_locally
   const tried = onModel.open?.tried ?? null;
@@ -60,6 +62,16 @@
   const locked = $derived(lockedBy(core) !== null);
   let field = $state<HTMLInputElement>();
   let gone = false;
+
+  $effect.pre(() =>
+    actions.register({
+      id: 'size.leave',
+      label: () => 'form.cancel',
+      title: () => 'size.leave',
+      palette: false,
+      run: () => onclose(),
+    }),
+  );
 
   // Another value was never previewed.
   $effect(() => {
