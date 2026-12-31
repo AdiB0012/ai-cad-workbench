@@ -779,7 +779,7 @@
   "run.state.stopped": "Angehalten, wartet auf Sie",
   "run.state.failed": "Das Modell hat nicht geantwortet, die Arbeit wartet auf Sie",
   "run.state.limit": "Grenze erreicht, wartet auf Sie",
-  "run.state.closed": "Beim Schließen des Projekts unterbrochen, wartet auf Sie",
+  "run.state.closed": "Unterbrochen, wartet auf Sie",
   "run.state.outdated": "Nicht behalten: Das Projekt hat sich seitdem geändert",
   "run.state.decided": "Fertig: Sie haben {kept} von {all} Etappen übernommen",
   "run.stage.waiting": "Noch nicht begonnen",

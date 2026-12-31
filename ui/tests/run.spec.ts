@@ -324,13 +324,31 @@ test('a run waits again when its project opens again, unless the project has cha
   await expect(run(page).getByRole('status')).toHaveText('Stage 3 of 3');
   await reopen();
 
-  await expect(run(page).getByRole('status')).toHaveText('Interrupted when the project closed, and waits for you');
+  await expect(run(page).getByRole('status')).toHaveText('Interrupted, and waits for you');
   const stages = run(page).getByRole('list', { name: 'Stages' }).locator(':scope > li');
   for (const [n, state] of ['built', 'built', 'waiting'].entries()) await expect(stages.nth(n)).toHaveAttribute('data-state', state);
   await expect(stages.nth(0)).toContainText('Without it, these go too: Two ribs on the base');
   await expect(page.locator('canvas')).not.toHaveAttribute('data-ghost', '0');
   await expect(box(page)).toBeDisabled();
-  await expect(run(page).getByRole('button', { name: 'Accept 2 of 2' })).toBeEnabled();
+  const accept = run(page).getByRole('button', { name: 'Accept 2 of 2' });
+  await expect(accept).toBeEnabled();
+  // The core works out the card's changes and pictures once the project is open. The buttons stay in sight, and
+  // not because this browser holds what it shows in its place: the app's own on Linux does not.
+  const grow = () =>
+    run(page).evaluate((card) => {
+      card.closest('ol')!.style.overflowAnchor = 'none';
+      const more = document.createElement('p');
+      more.style.height = '2000px';
+      card.prepend(more);
+    });
+  await grow();
+  await expect(accept).toBeInViewport();
+  // The user's place in the card is theirs once they did something in it.
+  await run(page).getByRole('checkbox').nth(1).uncheck();
+  await run(page).getByRole('checkbox').nth(1).check();
+  await grow();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(accept).not.toBeInViewport();
   await script(page, sets('boss_d', '9 mm'));
   await run(page).getByRole('button', { name: 'Go on' }).click();
   await expect(run(page).getByRole('status')).toHaveText('Waits for your review');
