@@ -208,8 +208,6 @@
   // registered once, so on a change of mode they leave the one panel before
   // they show in the other.
   const printing = $derived(view.mode === 'print');
-  /** How high the printer's card is, which covers the lower end of Print prep's lists. */
-  let cardHeight = $state(0);
   /** How high the panel below the model is, which the card of a compared version keeps clear of. */
   let belowHeight = $state(0);
   let printsIn = $state<'tree' | 'side'>('tree');
@@ -527,6 +525,8 @@
   {/if}
 {/snippet}
 
+{#snippet printerCard()}<PrinterCard />{/snippet}
+
 <div class="app" data-theme={view.theme}>
   <Header />
   <div class="body" class:starting class:planning class:beside={view.planChat}>
@@ -539,7 +539,7 @@
       title="panel.project"
       minimizedLabel="panel.project.minimized"
       icon="cube"
-      foot={printing ? cardHeight + 16 : 0}
+      foot={printing ? printerCard : undefined}
     >
       <!-- One for both modes: what the user began in it stays when the mode changes. -->
       {#if view.mode === 'design' || view.mode === 'assemble'}<StartingLayout />{/if}
@@ -548,7 +548,6 @@
       <div class:prep={printing}>
         {#if printing}<PrintPanel />{/if}
         <ProjectTree prints={!printing && printsIn === 'tree'} />
-        {#if printing}<div class="card" bind:clientHeight={cardHeight}><PrinterCard /></div>{/if}
       </div>
     </SidePanel>
     <main class="centre">
@@ -646,18 +645,10 @@
   .body.planning.beside > :global(aside.right) {
     visibility: visible;
   }
-  /* The printer's card stands at the panel's foot, also while the lists scroll. */
   .prep {
-    min-height: 100%;
     display: flex;
     flex-direction: column;
     gap: 14px;
-  }
-  .card {
-    position: sticky;
-    bottom: -4px;
-    margin-top: auto;
-    background: var(--well);
   }
   .chat {
     flex: 1;

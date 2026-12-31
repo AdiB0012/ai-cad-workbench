@@ -107,42 +107,60 @@
 
 <svelte:document onpointerdowncapture={onoutside} onfocusin={onoutside} onkeydowncapture={ondocumentkey} />
 
-<div class="views" bind:this={picker}>
-  <ActionButton id="viewport.views" variant="text" popup={open}>
-    {t('viewport.view', { view: t(shown ? `viewport.view.${shown}` : 'viewport.view.free') })}
-    <Icon name="chevronDown" size={14} />
-  </ActionButton>
-  {#snippet item(action: string, label: string, checked: boolean, key?: string, role: 'menuitemradio' | 'menuitemcheckbox' = 'menuitemradio')}
-    <button type="button" {role} class="item" tabindex="-1" data-action={action} aria-checked={checked} onclick={() => pick(action)}>
-      <span class="mark">{#if checked}<Icon name="check" size={14} />{/if}</span>
-      <span class="label">{label}</span>
-      {#if key}<kbd aria-hidden="true">{shortcutText(key, t)}</kbd>{/if}
-    </button>
-  {/snippet}
-  {#if open}
-    <div bind:this={menu} class="menu" role="menu" tabindex="-1" aria-label={t('viewport.viewsTitle')} {onkeydown}>
-      {#each STANDARD_VIEWS as view (view)}
-        {@render item(`viewport.view.${view}`, t(`viewport.view.${view}`), shown === view, VIEW_KEYS[view])}
-      {/each}
-      <div class="group" role="group" aria-labelledby="{id}-smooth">
-        <span id="{id}-smooth" class="title">{t('viewport.smooth')}</span>
-        {#each SMOOTH_LINES as how (how)}
-          {@render item(`viewport.smooth.${how}`, t(`viewport.smooth.${how}`), smooth === how)}
+<div class="row">
+  <div class="views" bind:this={picker}>
+    <ActionButton id="viewport.views" variant="text" popup={open}>
+      <span class="cube"><Icon name="cube" /></span>
+      <span class="name">{t('viewport.view', { view: t(shown ? `viewport.view.${shown}` : 'viewport.view.free') })}</span>
+      <span class="more"><Icon name="chevronDown" size={14} /></span>
+    </ActionButton>
+    {#snippet item(action: string, label: string, checked: boolean, key?: string, role: 'menuitemradio' | 'menuitemcheckbox' = 'menuitemradio')}
+      <button type="button" {role} class="item" tabindex="-1" data-action={action} aria-checked={checked} onclick={() => pick(action)}>
+        <span class="mark">{#if checked}<Icon name="check" size={14} />{/if}</span>
+        <span class="label">{label}</span>
+        {#if key}<kbd aria-hidden="true">{shortcutText(key, t)}</kbd>{/if}
+      </button>
+    {/snippet}
+    {#if open}
+      <div bind:this={menu} class="menu" role="menu" tabindex="-1" aria-label={t('viewport.viewsTitle')} {onkeydown}>
+        {#each STANDARD_VIEWS as view (view)}
+          {@render item(`viewport.view.${view}`, t(`viewport.view.${view}`), shown === view, VIEW_KEYS[view])}
         {/each}
+        <div class="group" role="group" aria-labelledby="{id}-smooth">
+          <span id="{id}-smooth" class="title">{t('viewport.smooth')}</span>
+          {#each SMOOTH_LINES as how (how)}
+            {@render item(`viewport.smooth.${how}`, t(`viewport.smooth.${how}`), smooth === how)}
+          {/each}
+        </div>
+        <div class="group" role="none">
+          {@render item('viewport.labels', t('viewport.labels'), labels, 'L', 'menuitemcheckbox')}
+        </div>
       </div>
-      <div class="group" role="none">
-        {@render item('viewport.labels', t('viewport.labels'), labels, 'L', 'menuitemcheckbox')}
-      </div>
-    </div>
-  {/if}
+    {/if}
+  </div>
 </div>
 
 <style>
+  /* As wide as the view, to tell how much room there is. Only the button and its menu take clicks. */
+  .row {
+    position: absolute;
+    inset: 12px 12px auto;
+    z-index: 1;
+    height: 0;
+    container-type: inline-size;
+    pointer-events: none;
+  }
   .views {
     position: absolute;
-    top: 12px;
-    right: 12px;
-    z-index: 1;
+    top: 0;
+    right: 0;
+    pointer-events: auto;
+  }
+  .more {
+    display: flex;
+  }
+  .cube {
+    display: none;
   }
   .views > :global(.tb) {
     display: flex;
@@ -225,5 +243,25 @@
     font: inherit;
     font-size: 12px;
     color: var(--muted);
+  }
+  /* In a narrow view the tool bar needs the room: the cube stands for the
+     name, which a screen reader still reads. */
+  @container (max-width: 560px) {
+    .cube {
+      display: flex;
+    }
+    .name {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .more {
+      display: none;
+    }
+    .views > :global(.tb) {
+      padding: 0 8px;
+    }
   }
 </style>

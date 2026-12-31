@@ -268,6 +268,7 @@
     margin-left: auto;
   }
   .picture {
+    box-sizing: border-box;
     flex: none;
     width: 100%;
     height: 132px;
