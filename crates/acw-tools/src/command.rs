@@ -15,7 +15,9 @@
 //!   [`CommandPath::accept`] (one undo step) or [`CommandPath::reject`].
 //!   [`CommandPath::step_back`] drops the last call's change (F-214). A run
 //!   of several stages ends with [`CommandPath::accept_stages`], one undo
-//!   step for each stage the user keeps (F-215).
+//!   step for each stage the user keeps (F-215). Its changes can wait in a
+//!   file while the project is closed: [`CommandPath::staged_calls`] gives
+//!   them, and [`CommandPath::resume`] opens the workspace with them again.
 //! - **Undo and redo** are commands too, for any source.
 //! - **A change that breaks a part is refused** before it is committed or
 //!   staged: the [`Gate`] rebuilds the parts it touches (F-104, AD-17). A
@@ -49,7 +51,9 @@ use crate::error::ToolError;
 use crate::explain::explain_value;
 use crate::geometry::{Enough, Gate, Geometry, Jointed, NoWorker, Placed, Shown};
 use crate::layout::Tried;
-use crate::log::{AcceptedStage, ActionLog, Event, holds_redacted, redact, was_redacted};
+use crate::log::{
+    AcceptedStage, ActionLog, Event, MemoryLog, holds_redacted, redact, was_redacted,
+};
 use crate::optimize::Optimization;
 use crate::policy::{Actor, Confirm, Context};
 use crate::print_failure::FailureSearch;
@@ -104,6 +108,11 @@ struct Turn {
     actor: Actor,
     /// A savepoint before each call that staged a change.
     savepoints: Vec<Savepoint>,
+    /// Those calls, as the log holds them.
+    calls: Vec<Event>,
+    /// The calls of an earlier session are staged as a file had them, and
+    /// nothing has rebuilt them here yet.
+    resumed: bool,
     /// Once a call of the turn has read outside text, the rest of the turn
     /// is held to NF-12, whatever later calls say.
     read_outside_text: bool,
@@ -1522,6 +1531,8 @@ impl CommandPath {
         self.turn = Some(Turn {
             actor: ctx.actor,
             savepoints: Vec::new(),
+            calls: Vec::new(),
+            resumed: false,
             read_outside_text: ctx.read_outside_text,
         });
         log.record(&Event::Begin {
@@ -1544,6 +1555,7 @@ impl CommandPath {
         request: Request<'_>,
         log: &mut dyn ActionLog,
     ) -> Envelope {
+        let changes = self.changes();
         let mut envelope = self.call_inner(ctx, request);
         // A model that reads what is right sends that, where one that reads
         // only what is wrong sends the same call again (F-201).
@@ -1556,7 +1568,7 @@ impl CommandPath {
                 self.transactions.view(),
             );
         }
-        log.record(&Event::Call {
+        let event = Event::Call {
             at: request.at.to_string(),
             actor: ctx.actor,
             phase: ctx.phase,
@@ -1565,8 +1577,79 @@ impl CommandPath {
             input: request.input.clone(),
             confirmed: request.confirmation.is_some(),
             result: serde_json::to_value(&envelope).unwrap_or_default(),
-        });
+        };
+        log.record(&event);
+        if let Some(turn) = self.turn.as_mut().filter(|t| t.savepoints.len() > changes) {
+            turn.calls.push(event);
+        }
         envelope
+    }
+
+    /// The calls of the open workspace that staged a change, in their order:
+    /// as many as [`CommandPath::changes`]. With the model they were made on,
+    /// they are all that [`CommandPath::resume`] needs.
+    pub fn staged_calls(&self) -> &[Event] {
+        self.turn.as_ref().map_or(&[], |turn| &turn.calls)
+    }
+
+    /// Open the staged workspace with the changes of `calls`, which
+    /// [`CommandPath::staged_calls`] gave in an earlier session, on the same
+    /// model (F-215). No tool runs: each change is staged as it was made. The
+    /// log gets the workspace with those calls, so it can be replayed by
+    /// itself (F-213). When a change does not fit, no workspace is open and
+    /// the log is as before.
+    pub fn resume(
+        &mut self,
+        ctx: &Context,
+        based_on: u64,
+        calls: &[Event],
+        at: &str,
+        log: &mut dyn ActionLog,
+    ) -> Result<(), ToolError> {
+        let unread = || ToolError::denied("the kept calls could not be read");
+        let mut changes = Vec::new();
+        let mut outside = ctx.read_outside_text;
+        for call in calls {
+            let Event::Call {
+                result,
+                read_outside_text,
+                ..
+            } = call
+            else {
+                return Err(unread());
+            };
+            let change = result.get("change").filter(|change| !change.is_null());
+            let change = change.ok_or_else(unread)?;
+            changes.push(serde_json::from_value(change.clone()).map_err(|_| unread())?);
+            outside |= read_outside_text;
+        }
+        let ctx = &Context {
+            read_outside_text: outside,
+            ..*ctx
+        };
+        let mut began = MemoryLog::default();
+        self.begin(ctx, based_on, at, &mut began)?;
+        let mut savepoints = Vec::new();
+        for change in changes {
+            let staged = self.transactions.savepoint().and_then(|savepoint| {
+                savepoints.push(savepoint);
+                self.transactions.stage(change)
+            });
+            if let Err(err) = staged {
+                self.turn = None;
+                self.transactions.reject().map_err(from_core)?;
+                return Err(from_core(err));
+            }
+        }
+        if let Some(turn) = &mut self.turn {
+            turn.savepoints = savepoints;
+            turn.calls = calls.to_vec();
+            turn.resumed = true;
+        }
+        for event in began.events.iter().chain(calls) {
+            log.record(event);
+        }
+        Ok(())
     }
 
     fn call_inner(&mut self, ctx: &Context, request: Request<'_>) -> Envelope {
@@ -1713,6 +1796,7 @@ impl CommandPath {
             .map_err(from_core)?;
         if let Some(turn) = self.turn.as_mut() {
             turn.savepoints.pop();
+            turn.calls.pop();
         }
         log.record(&Event::StepBack {
             at: at.to_string(),
@@ -1853,8 +1937,9 @@ impl CommandPath {
             after.apply(change).map_err(from_core)?;
         }
         // Every call was built on all that came before it. With a stage left
-        // out that says nothing any more.
-        if after != *self.transactions.view() {
+        // out that says nothing any more, and nor does what a file says.
+        let resumed = self.turn.as_ref().is_some_and(|turn| turn.resumed);
+        if resumed || after != *self.transactions.view() {
             self.gate.check(before, &after)?;
             self.gate.check_places(before, &after)?;
         }

@@ -1,5 +1,6 @@
 //! ACW-239 (F-215): the stages of a run in one workspace. The user keeps some
-//! and leaves others out, and what rests on a stage goes with it.
+//! and leaves others out, and what rests on a stage goes with it. ACW-251: the
+//! stages wait in a file while the project is closed.
 
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used)]
@@ -9,6 +10,7 @@ use std::ops::Range;
 use acw_core::project_plan::ProjectPlan;
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Transactions};
+use acw_tools::kept;
 use acw_tools::log::{from_lines, redacted, to_line};
 use acw_tools::project_plan::PlanAnswer;
 use acw_tools::ties::Kind;
@@ -508,4 +510,177 @@ fn a_secret_in_a_stages_label_stays_out_of_the_log() {
     }
     let line = format!("{:?}", redacted(&event));
     assert!(!line.contains("sk-ant"), "{line}");
+}
+
+impl Run {
+    /// The run in a new session that starts from `model`, with its first
+    /// `calls` calls from the text of their file.
+    fn after_restart(&self, model: ProjectState, calls: usize) -> Result<Self, ToolError> {
+        let text = kept::text(5, "base", &self.path.staged_calls()[..calls]);
+        let kept = kept::read(text.as_bytes()).unwrap();
+        assert_eq!((kept.run, kept.base.as_str()), (5, "base"));
+        let mut run = Self {
+            path: start_from(model),
+            log: MemoryLog::default(),
+            stages: self.stages.clone(),
+        };
+        let agent = Context::agent(Phase::Act);
+        let resumed = run
+            .path
+            .resume(&agent, 7, &kept.calls, AT, &mut run.log)
+            .map(|()| assert_eq!(run.path.staged_calls(), kept.calls));
+        if resumed.is_err() {
+            assert!(!run.path.transactions().is_staging());
+            assert!(run.log.events.is_empty());
+        }
+        resumed.map(|()| run)
+    }
+}
+
+/// ACW-251: what was staged comes back as it was, the user keeps some of its
+/// stages, and the new session's log can be replayed by itself.
+#[test]
+fn staged_calls_come_back_in_a_new_session() {
+    let mut before = cart();
+    let mut run = before.after_restart(ProjectState::new(), 10).unwrap();
+    assert_eq!(run.path.changes(), before.path.changes());
+    let staged = |run: &Run| run.path.transactions().view().clone();
+    assert_eq!(staged(&run), staged(&before));
+    assert_eq!(run.ties(), before.ties());
+    // Nothing is in the project before the user's word.
+    assert!(run.parts().is_empty());
+
+    // The turn goes on and steps back over what came from the file.
+    run.stage(&[parameter("rib", "wall / 2")]);
+    let agent = Context::agent(Phase::Act);
+    for _ in 0..2 {
+        run.path.step_back(&agent, AT, &mut run.log).unwrap();
+    }
+    assert_eq!(run.path.staged_calls(), &before.path.staged_calls()[..9]);
+
+    run.keep(&[0, 1]).unwrap();
+    before.keep(&[0, 1]).unwrap();
+    let kept = run.path.transactions().state();
+    assert_eq!(kept, before.path.transactions().state());
+
+    let lines: String = run.log.events.iter().map(to_line).collect();
+    let events = from_lines(&lines).unwrap();
+    let mut replayed = start();
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut MemoryLog::default(),
+    };
+    replayed
+        .replay(&events, ReplayPolicy::default(), &mut sinks)
+        .unwrap();
+    assert_eq!(replayed.transactions().state(), kept);
+}
+
+/// The file has only the calls of the stages that are built.
+#[test]
+fn fewer_calls_come_back_than_were_staged() {
+    let before = cart();
+    let end = before.stages[1].end;
+    let mut run = before.after_restart(ProjectState::new(), end).unwrap();
+    assert_eq!(run.path.changes(), end);
+    run.keep(&[1]).unwrap_err();
+    run.keep(&[0, 1]).unwrap();
+    assert_eq!(run.parts(), ["deck_plate"]);
+    // Also none: the run then starts with its first stage.
+    let run = before.after_restart(ProjectState::new(), 0).unwrap();
+    assert!(run.path.transactions().is_staging());
+}
+
+/// A file somebody changed by hand: what the model cannot hold opens nothing.
+#[test]
+fn a_kept_change_the_model_cannot_hold_opens_no_workspace() {
+    let before = cart();
+    let resume = |calls: &[Event]| {
+        let (mut path, mut log) = (start(), MemoryLog::default());
+        let agent = Context::agent(Phase::Act);
+        let resumed = path.resume(&agent, 7, calls, AT, &mut log);
+        assert_eq!(path.transactions().is_staging(), resumed.is_ok());
+        assert_eq!(log.events.is_empty(), resumed.is_err());
+        resumed
+    };
+    let calls = before.path.staged_calls().to_vec();
+    resume(&calls).unwrap();
+    for change in [
+        json!({ "parts": { "../out": {} } }),
+        json!({ "parts": 3 }),
+        Value::Null,
+    ] {
+        let mut calls = calls.clone();
+        let Event::Call { result, .. } = &mut calls[9] else {
+            panic!("{:?}", calls[9]);
+        };
+        result["change"] = change;
+        assert!(resume(&calls).is_err());
+    }
+    assert!(resume(&before.log.events[..1]).is_err(), "no call");
+}
+
+/// What a file is held against: any difference of the model counts, and the
+/// same model has the same digest.
+#[test]
+fn the_digest_is_of_the_whole_model() {
+    let mut run = Run::begin();
+    run.stage(&[parameter("wall", "3 mm")]);
+    run.keep(&[0]).unwrap();
+    let model = run.path.transactions().state();
+    assert_ne!(kept::digest(model), kept::digest(&ProjectState::new()));
+    assert_ne!(kept::digest(model), kept::digest(&asking()));
+    assert_eq!(kept::digest(model), kept::digest(&model.clone()));
+}
+
+/// F-104: what a file says went through no gate here, so a part that does not
+/// build is refused, also when the user keeps every stage.
+#[test]
+fn what_comes_back_is_built_again_before_it_is_kept() {
+    struct Broken;
+    impl Geometry for Broken {
+        fn rebuild_part(&mut self, _: &Value) -> Result<Value, ToolError> {
+            Err(ToolError::denied("it does not build"))
+        }
+    }
+    let before = cart();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(Broken),
+        Transactions::new(ProjectState::new(), 7),
+    );
+    let agent = Context::agent(Phase::Act);
+    let mut log = MemoryLog::default();
+    path.resume(&agent, 7, before.path.staged_calls(), AT, &mut log)
+        .unwrap();
+    let mut run = Run {
+        path,
+        log,
+        stages: before.stages.clone(),
+    };
+    let refused = run.keep(&[0, 1, 2, 3]).unwrap_err();
+    assert!(refused.message.contains("does not build"), "{refused}");
+    assert!(run.path.transactions().is_staging());
+    assert!(run.parts().is_empty());
+}
+
+/// NF-13: a secret in a call's words stays out of the file. The change itself
+/// is what the project gets, so it stands there as in the journal.
+#[test]
+fn a_secret_in_a_kept_call_stays_out_of_its_words() {
+    let mut run = Run::begin();
+    let secret = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAA";
+    run.stage(&[parameter("wall", "3 mm")]);
+    let mut call = run.path.staged_calls()[0].clone();
+    let Event::Call { input, .. } = &mut call else {
+        panic!("{call:?}");
+    };
+    input["intent"] = json!(format!("Key {secret}"));
+    let text = kept::text(1, "base", &[call]);
+    assert!(!text.contains(secret), "{text}");
+    for bad in ["", "{}", "{\"schema_version\":2}", &text[..text.len() / 2]] {
+        assert!(kept::read(bad.as_bytes()).is_err(), "{bad}");
+    }
+    assert!(kept::read(&[text.as_bytes(), &[0xff]].concat()).is_err());
 }

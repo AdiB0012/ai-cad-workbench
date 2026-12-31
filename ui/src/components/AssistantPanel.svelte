@@ -68,6 +68,8 @@
   let list = $state<HTMLElement>();
   /** Whether the list follows the reply: until the user scrolls up. */
   let following = true;
+  /** Whether the conversation has just opened and the user has done nothing in it yet. */
+  let arriving = false;
   /** The answers typed into the questions card, one per question. */
   let answers = $state<string[]>([]);
   let answering = $state(false);
@@ -314,6 +316,7 @@
     if (!panel) return;
     const watch = new MutationObserver((changes) => {
       if (list && following && changes.some((change) => change.removedNodes.length > 0) && atEnd(list)) stood = list.scrollTop;
+      if (arriving) toEnd();
     });
     watch.observe(panel, { childList: true, subtree: true });
     return () => watch.disconnect();
@@ -341,12 +344,19 @@
 
   // Another conversation shows its end. It is known by its first message: the
   // list of conversations changes with each step of the open one, and names it
-  // anew when its file had to be written anew.
+  // anew when its file had to be written anew. After a restart the card of a
+  // run that waits still grows: the core works out what its stages change once
+  // the project is open (F-215). The end stays in sight until the user does
+  // something here.
   const conversation = $derived(chat.messages[0]?.id);
   $effect(() => {
     void conversation;
+    arriving = true;
     toReply();
   });
+  const acted = (): void => {
+    arriving = false;
+  };
 
   // The list follows the turn under way, unless the user scrolled up: each
   // reply as it grows, its tools, and the card the turn ends with. Without a
@@ -356,6 +366,7 @@
   $effect(() => {
     void count;
     if (replying) {
+      arriving = false;
       void core.chat;
       void core.streamed?.text;
     }
@@ -461,7 +472,7 @@
   }
 </script>
 
-<div class="chat" bind:this={panel}>
+<div class="chat" bind:this={panel} onpointerdowncapture={acted} onkeydowncapture={acted}>
   <ProgramStrip />
   <ol class="messages" bind:this={list} {onscroll} aria-label={t('chat.conversation')}>
     {#each rows as row (row.key)}

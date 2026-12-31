@@ -47,8 +47,12 @@ pub const EXPORTS: &str = "exports";
 /// The files the project brought in, each named by the SHA-256 of its bytes
 /// (F-700). A project gets the folder with its first one.
 pub const REFERENCES: &str = "references";
-/// Journal and project lock. Not versioned.
+/// The journal, the project lock and the runs that wait for the user. Not
+/// versioned.
 pub const ACW: &str = ".acw";
+/// Inside `.acw/`: what a run of the assistant has built and the user has not
+/// decided on, one file for each conversation (F-215).
+pub const RUNS: &str = "runs";
 /// Meshes, solids and renders. Safe to delete. Not versioned.
 pub const CACHE: &str = ".cache";
 /// Inside `.cache/`: display meshes, each named after the SHA-256 of its

@@ -2545,8 +2545,7 @@ impl Workbench {
     /// is empty, and a turn under way stops. The conversation's file holds
     /// every step but the reply under way (D-11).
     fn leave_conversations(&mut self) {
-        self.chats
-            .save_before_leaving(&mut self.chat, self.materials.shared_library());
+        self.save_before_leaving();
         self.chats = Chats::default();
         let empty = Conversation::starting_at(self.chat.next_id());
         self.show_conversation(empty);
@@ -2567,24 +2566,51 @@ impl Workbench {
         chat.set_abilities(self.abilities());
         chat.set_price(self.price);
         self.chat = chat;
+        self.ties = self.run_ties();
         self.guest = None;
     }
 
     /// The project just opened: its conversations are listed, and the last
     /// one is shown again (D-11). When that one cannot be read, the panel
     /// is empty and the list says why.
-    fn show_last_conversation(&mut self) {
+    fn show_last_conversation(&mut self, at: &str) {
         let Phase::Open(open) = &self.phase else {
             return;
         };
         self.chats = Chats::of(open.root());
-        if let Some(last) = self.chats.last() {
-            let next_id = self.chat.next_id();
-            let library = self.materials.shared_library();
-            if let Ok(chat) = self.chats.open(&last, next_id, library) {
-                self.show_conversation(chat);
-            }
+        if let Some(last) = self.chats.last()
+            && let Ok(chat) = self.read_conversation(&last, at)
+        {
+            self.show_conversation(chat);
         }
+    }
+
+    /// Reads the conversation `id` of the open project. A run of it that had
+    /// not ended gets its workspace again (F-215).
+    fn read_conversation(&mut self, id: &str, at: &str) -> Result<Conversation, Failure> {
+        let library = self.materials.shared_library();
+        let Phase::Open(open) = &mut self.phase else {
+            return Err(no_project());
+        };
+        let Open { path, log, .. } = &mut **open;
+        let chat = self
+            .chats
+            .open(id, self.chat.next_id(), library, (path, log), at)?;
+        // The user's word on the run ends its turn, also before the next step.
+        log.chat = self.chats.current().map(str::to_string);
+        Ok(chat)
+    }
+
+    /// Writes a step of the conversation that still waits, before the panel
+    /// shows another.
+    fn save_before_leaving(&mut self) {
+        let path = match &self.phase {
+            Phase::Open(open) => Some(&open.path),
+            Phase::Closed | Phase::Recovering(_) => None,
+        };
+        let library = self.materials.shared_library();
+        self.chats
+            .save_before_leaving(&mut self.chat, library, path);
     }
 
     /// The conversation has a step for its file (D-11, NF-08).
@@ -2599,12 +2625,16 @@ impl Workbench {
     /// once the window has what the command changed: a slow disk must not
     /// hold up a stop (NF-05).
     pub fn save_conversation(&mut self) -> bool {
+        let library = self.materials.shared_library();
+        let Phase::Open(open) = &mut self.phase else {
+            return self.chats.save_due(&mut self.chat, library, None);
+        };
         let saved = self
             .chats
-            .save_due(&mut self.chat, self.materials.shared_library());
+            .save_due(&mut self.chat, library, Some(&open.path));
         // A turn's first step gives its conversation a file: the action log
         // says from then on where the turn came from.
-        if saved && let Phase::Open(open) = &mut self.phase {
+        if saved {
             open.log.chat = self.chats.current().map(str::to_string);
         }
         saved
@@ -2661,8 +2691,7 @@ impl Workbench {
     /// What still cannot be written would be lost, so that takes the
     /// user's word (`drop_unsaved`).
     fn save_or_drop(&mut self, drop_unsaved: bool) -> Result<(), Failure> {
-        self.chats
-            .save_before_leaving(&mut self.chat, self.materials.shared_library());
+        self.save_before_leaving();
         match self.chats.unsaved(&self.chat) {
             Some(why) if !drop_unsaved => Err(Failure::new("chat_unsaved", why)),
             _ => Ok(()),
@@ -2689,16 +2718,19 @@ impl Workbench {
     /// Shows the conversation `id` of the project's list, to read it again
     /// and go on with it (D-11). One that cannot be read leaves the panel
     /// as it is. `drop_unsaved` leaves a conversation that cannot be
-    /// written.
-    pub fn chat_open(&mut self, id: &str, drop_unsaved: bool) -> Result<(), Failure> {
+    /// written. A run that waits in it needs the staged workspace, so no fix
+    /// and no kept version may hold that.
+    pub fn chat_open(&mut self, id: &str, drop_unsaved: bool, at: &str) -> Result<(), Failure> {
         self.open_mut()?;
         self.conversation_is_free()?;
         if self.chats.current() == Some(id) {
             return Ok(());
         }
+        if self.chats.keeps_run(id) {
+            self.nothing_waits()?;
+        }
         self.save_or_drop(drop_unsaved)?;
-        let library = self.materials.shared_library();
-        let mut chat = self.chats.open(id, self.chat.next_id(), library)?;
+        let mut chat = self.read_conversation(id, at)?;
         chat.take_draft(&mut self.chat);
         self.show_conversation(chat);
         Ok(())
@@ -2900,7 +2932,7 @@ impl Workbench {
             }
             Opening::Recover(recovery) => Phase::Recovering(recovery),
         };
-        self.show_last_conversation();
+        self.show_last_conversation(at);
         self.chat.take_draft(&mut next);
         // F-305: what this project has cost so far.
         self.refresh_costs(at);
@@ -3089,6 +3121,7 @@ impl Workbench {
     pub fn close(&mut self) -> Result<(), Failure> {
         self.save_open()?;
         self.switches += 1;
+        self.leave_conversations();
         self.phase = Phase::Closed;
         self.forget_history();
         self.save_error = None;
@@ -3108,7 +3141,6 @@ impl Workbench {
         self.failed = None;
         self.optimizing = None;
         self.kept = Kept::default();
-        self.leave_conversations();
         Ok(())
     }
 
@@ -9781,15 +9813,13 @@ mod tests {
         assert!(!wb.view_waiting());
     }
 
-    /// AD-18, F-215: the card of a run says which stage has a check that
-    /// fails until the user says yes to its correction.
-    #[test]
-    fn a_stage_says_that_a_check_waits_for_the_user() {
-        let dir = TempDir::new().unwrap();
-        let mut wb = meshed(&dir, Meshes::default());
+    /// A run on the plate that waits for the user: its first stage makes the
+    /// base 5 mm thick, and has a check that is to be corrected.
+    fn with_a_thick_base(dir: &TempDir) -> Workbench {
+        let mut wb = meshed(dir, Meshes::default());
         while wb.build_view() {}
         wb.publish();
-        equip(&mut wb, &dir);
+        equip(&mut wb, dir);
         let high = |min: f64, max: f64| {
             serde_json::json!({ "id": "high", "kind": "size", "part": "plate", "axis": "Z",
                                 "min_mm": min, "max_mm": max })
@@ -9828,19 +9858,75 @@ mod tests {
         // The second stage only talks, so it is not built.
         let ended = wb.chat_finish(next.id, "No.".into(), replied("No.", &[]), AT);
         assert!(ended.is_none());
+        wb
+    }
 
-        let stage = |wb: &mut Workbench| {
-            wb.publish();
-            wb.snapshot().slices.chat.runs.remove(0).stages.remove(0)
-        };
-        let base = stage(&mut wb);
+    /// The first stage of the last run, as the window has it.
+    fn first_stage(wb: &mut Workbench) -> crate::run::StageView {
+        wb.publish();
+        let mut runs = wb.snapshot().slices.chat.runs;
+        runs.pop().unwrap().stages.remove(0)
+    }
+
+    /// AD-18, F-215: the card of a run says which stage has a check that
+    /// fails until the user says yes to its correction.
+    #[test]
+    fn a_stage_says_that_a_check_waits_for_the_user() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = with_a_thick_base(&dir);
+        let base = first_stage(&mut wb);
         assert_eq!(base.state, acw_agent::run::StageState::Built);
         assert_eq!((base.sound, base.to_confirm), (true, true));
         let own = base.plan.unwrap();
         for yes in [true, false, true] {
             wb.chat_correct(own, "high", yes, AT).unwrap();
-            assert_eq!(stage(&mut wb).to_confirm, !yes);
+            assert_eq!(first_stage(&mut wb).to_confirm, !yes);
         }
+    }
+
+    /// ACW-251: after a restart the user decides with all they had before: the
+    /// ghost of what a run built, its checks and their corrections (F-205).
+    #[test]
+    fn what_a_run_built_shows_again_after_a_restart() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = with_a_thick_base(&dir);
+        while wb.build_view() {}
+        let before = first_stage(&mut wb);
+        let seen = wb.snapshot().slices.preview.unwrap();
+        assert_eq!((seen.meshes.len(), seen.parameters.len()), (1, 1));
+        let folder = dir.path().join("plate");
+        wb.close().unwrap();
+        wb.publish();
+        assert!(wb.snapshot().slices.preview.is_none());
+
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        while wb.build_view() {
+            wb.publish();
+        }
+        let after = first_stage(&mut wb);
+        // The ids go on from those of the session before.
+        let own = after.plan.unwrap();
+        let before = crate::run::StageView {
+            plan: after.plan,
+            ..before
+        };
+        assert_eq!(after, before);
+        assert_eq!(wb.snapshot().slices.preview.as_ref(), Some(&seen));
+        wb.build_meshes().unwrap();
+        wb.chat_correct(own, "high", true, AT).unwrap();
+        let chosen = [crate::run::Chosen {
+            stage: 0,
+            label: "The base".into(),
+        }];
+        wb.chat_run_accept(&chosen, AT).unwrap();
+        wb.publish();
+        while wb.build_view() {
+            wb.publish();
+        }
+        let slices = wb.snapshot().slices;
+        assert_eq!(slices.meshes[0].bodies, seen.meshes[0].bodies);
+        assert!(slices.preview.is_none());
     }
 
     /// ACW-206: a check of the plan that was wrong, with a right part. The
@@ -12161,7 +12247,7 @@ mod tests {
         let sent_now = format!("{:?}", turn.request.messages);
         assert!(!sent_now.contains("red plate") && !sent_now.contains("Red it is"));
         // While a turn runs, the user stays in its conversation.
-        for refused in [wb.chat_new(false), wb.chat_open(&first, false)] {
+        for refused in [wb.chat_new(false), wb.chat_open(&first, false, AT)] {
             assert_eq!(refused.err().map(|f| f.code), Some("turn_running"));
         }
         wb.chat_finish(turn.id, "Blue.".into(), replied("Blue.", &[]), LATER);
@@ -12172,7 +12258,7 @@ mod tests {
         // An image attached to the next message goes along.
         wb.chat_attach("sketch.png", b"\x89PNG\r\n\x1a\n-sketch".to_vec())
             .unwrap();
-        wb.chat_open(&first, false).unwrap();
+        wb.chat_open(&first, false, AT).unwrap();
         assert_eq!(texts(&wb), ["First: a red plate.", "Red it is."]);
         assert_eq!(chats(&wb).current.as_deref(), Some(first.as_str()));
         assert_eq!(wb.chat.draft().len(), 1);
@@ -12180,7 +12266,7 @@ mod tests {
         wb.chat_detach(id).unwrap();
         assert!(sent(&mut wb, "Go on.").contains("Red it is."));
         assert_eq!(
-            wb.chat_open("../other", false).err().map(|f| f.code),
+            wb.chat_open("../other", false, AT).err().map(|f| f.code),
             Some("no_chat")
         );
     }
@@ -12343,7 +12429,7 @@ mod tests {
         assert_eq!(item.first, "First.");
         assert!(item.error.unwrap().contains("line 2"));
         assert_eq!(
-            wb.chat_open(&item.id, false).err().map(|f| f.code),
+            wb.chat_open(&item.id, false, AT).err().map(|f| f.code),
             Some("chat_unreadable")
         );
         // The next message starts a conversation of its own.

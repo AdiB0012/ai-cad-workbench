@@ -20,6 +20,9 @@
 //!   The stages that need it are left out.
 //! - The run waits for the user when nothing is left to do, when they stop
 //!   it, when it reaches a limit of its own, and when the provider fails.
+//! - It waits for them too once the project is opened again after it closed
+//!   in the middle of a run: with the stages that were built, and the one
+//!   under way to start anew ([`crate::saved`]).
 //!
 //! What a stage said stays in the conversation for the user, marked as the
 //! stage's own ([`StageOf`]). The requests of the other stages leave it out,
@@ -32,6 +35,7 @@ use acw_gateway::{ChatRequest, Role};
 use serde::{Deserialize, Serialize};
 
 use crate::correction;
+use crate::saved::Origin;
 use crate::{
     AgentError, Answer, Approval, Conversation, Entry, Finished, Host, Limit, Limits, Mode, Phase,
     Plan, PlanInput, PlanState, Question, Reached, Selected, State, Status, Verdict, Waiting,
@@ -162,6 +166,8 @@ pub enum Pause {
     Limit(Reached),
     /// The provider failed: the last reply says how.
     Failed,
+    /// The project closed while a stage worked.
+    Closed,
 }
 
 /// Where a run stands.
@@ -177,6 +183,10 @@ pub enum RunState {
     Decided,
     /// The project closed before they did: nothing of it was kept.
     Lost,
+    /// As `Lost`, for now: the project's files are other ones than its stages
+    /// were built on. It comes back when the project is opened with the files
+    /// as they were, unless the conversation goes on before.
+    Outdated,
 }
 
 /// A run: the stages of one approved plan and what came of them.
@@ -186,7 +196,7 @@ pub struct Run {
     pub plan: u64,
     pub stages: Vec<Stage>,
     /// The questions of the project plan that its stages wait for, or waited
-    /// for. One that was read back from a file has none: it is over.
+    /// for.
     pub asked: Vec<Asked>,
     /// What the user approved.
     pub approved: RunLimits,
@@ -349,6 +359,16 @@ impl Run {
             .is_some_and(|cost| cost >= self.limits.cost_usd)
     }
 
+    /// Holds what the user is asked to let it take to what this user allows,
+    /// `own`: a file from elsewhere says what somebody else approved (NF-12).
+    fn hold_to(&mut self, own: RunLimits) {
+        let used = self.cost_usd.unwrap_or(0.0);
+        self.approved.minutes = self.approved.minutes.min(own.minutes);
+        self.approved.cost_usd = self.approved.cost_usd.min(own.cost_usd);
+        self.limits.minutes = self.limits.minutes.min(self.approved.minutes);
+        self.limits.cost_usd = self.limits.cost_usd.min(used + self.approved.cost_usd);
+    }
+
     /// What the model reads of the run in place of its replies: what each
     /// stage came to (F-307).
     fn report(&self) -> String {
@@ -361,7 +381,7 @@ impl Run {
                 StageState::Rejected => "built, and the user rejected it: it is not in the model",
                 StageState::Failed => "could not be built",
                 StageState::Asked => "not built: it had questions for the user",
-                StageState::Built if self.state == RunState::Lost => {
+                StageState::Built if matches!(self.state, RunState::Lost | RunState::Outdated) => {
                     "built, but the project was closed before the user accepted it: it is not in \
                      the model"
                 }
@@ -407,7 +427,7 @@ pub(crate) fn approval_text(edited: bool, input: Option<&PlanInput>, run: &Run) 
             "They let you build it alone: the app starts one stage after the other, each with a \
              note. They review all stages together at the end.",
         ),
-        RunState::Decided | RunState::Lost => text.push_str(&run.report()),
+        RunState::Decided | RunState::Lost | RunState::Outdated => text.push_str(&run.report()),
     }
     text
 }
@@ -641,7 +661,12 @@ impl Conversation {
     }
 
     fn resume(&mut self, host: &mut impl Host) -> Option<(u64, ChatRequest)> {
+        let elsewhere = self.origin != Origin::Own;
+        let limits = self.limits;
         let run = self.run_mut()?;
+        if elsewhere {
+            run.hold_to(RunLimits::for_stages(limits, run.stages.len()));
+        }
         run.pause = None;
         run.state = RunState::Working;
         run.verdict = None;

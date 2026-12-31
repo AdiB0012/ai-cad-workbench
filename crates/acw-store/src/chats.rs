@@ -60,7 +60,7 @@ pub struct Listed {
 
 /// Whether `id` can name a conversation: letters, digits, `-` and `_`, so
 /// it never leaves the folder.
-fn is_id(id: &str) -> bool {
+pub(crate) fn is_id(id: &str) -> bool {
     (1..=MAX_ID_LEN).contains(&id.len())
         && id
             .bytes()
