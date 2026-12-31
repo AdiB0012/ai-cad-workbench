@@ -35,7 +35,7 @@ use crate::error::{ErrorCode, ToolError};
 use crate::geometry::{Collision, Gate, NotCompared};
 use crate::spaces::NoRoom;
 use crate::tools::submit_plan::{PlanComponent, PlanSpace, SubmitPlanInput};
-use crate::verify::{Check, round};
+use crate::verify::{Check, Status, round};
 
 /// How far (mm) a component may stand from where the plan has it, and a
 /// space's wall from its own.
@@ -318,8 +318,20 @@ pub(crate) fn checks(
     let along = along::for_plan(plan, before, state);
     let components = plan.bought().map(|one| {
         let part = one.part.as_str();
+        let id = format!("layout.{part}");
         let came = as_planned(one, along.get(part), before, state);
-        check(format!("layout.{part}"), came)
+        // Verify holds one that stands by itself against `held_by`.
+        let holder = one.held_by.as_ref().map(|holder| holder.as_str());
+        match (&came, holder) {
+            (Ok(Some(by)), Some(holder)) if by != holder => {
+                let why = format!(
+                    "{by} brings it along and holds it, and the plan has {holder} hold it: tell \
+                     the user, whose plan it is"
+                );
+                Check::new(&id, Status::Warned, None, Some(why))
+            }
+            _ => check(id, came.map(drop)),
+        }
     });
     spaces.chain(components).collect()
 }
@@ -370,20 +382,22 @@ pub(crate) fn as_long(made: &Spec, meant: &Spec) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the component `one` stands as the plan has it, and the part that
+/// brings it along, if one does.
 fn as_planned(
     one: &PlanComponent,
     along: Option<&along::Along>,
     before: Option<&ProjectState>,
     state: &ProjectState,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let (part, id) = (one.part.as_str(), one.component.as_str());
     let values = state.params().evaluate();
     let Ok(there) = carried::at(state, part) else {
         // The part that was made for it may bring it along, to its slot in the
         // layout or to where the plan has it.
         let brought = state.layout().brings(part, state, &values);
-        if brought.is_some_and(|(it, _)| it.component == id) {
-            return Ok(());
+        if let Some((it, _)) = brought.filter(|(it, _)| it.component == id) {
+            return Ok(Some(it.part.to_string()));
         }
         if let Some((it, why)) = state.layout().beside(state, &values).get(part)
             && it.component == id
@@ -401,7 +415,8 @@ fn as_planned(
             ));
         }
         if let Some(along) = along {
-            return along::as_planned(one, along, state);
+            along::as_planned(one, along, state)?;
+            return Ok(Some(along.0.part.to_string()));
         }
         return Err(format!(
             "{id} does not stand at a place {part} yet: put it there with place_part"
@@ -453,7 +468,7 @@ fn as_planned(
     if turned {
         return Err("it is turned another way than in the plan".into());
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Where the plan has the component, with the sizes `state` has.

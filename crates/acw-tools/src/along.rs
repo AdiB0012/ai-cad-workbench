@@ -5,7 +5,8 @@
 //! **It counts as the plan's.** One that stands where the approved plan has a
 //! component is that one ([`for_plan`], [`as_planned`]). Beside that place, the
 //! check says with which numbers `place_part` puts its part right
-//! ([`put_there`]): a model that has to guess them moves it to and fro.
+//! ([`put_there`]): a model that has to guess them moves it to and fro. What
+//! the plan asserts of the component is measured all the same ([`instead`]).
 //!
 //! **One component stands at one place.** When a model puts a mount where the
 //! same motor stands by itself, that motor goes out in the same change, and no
@@ -14,10 +15,11 @@
 //! own. What the project had before the build stays, with a note: that is the
 //! user's to take out (F-209).
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use acw_checks::spaces::{Extent, misfit};
-use acw_core::assembly::{Apart, Placement};
+use acw_core::assembly::{Apart, Placement, Pose};
 use acw_core::carried::{self, Brought};
 use acw_core::component::{Spec, at_length};
 use acw_core::expr::{self, Expr};
@@ -36,7 +38,7 @@ use crate::ready::fill::plain;
 use crate::slots::{BROUGHT, Followed, TWICE};
 use crate::spaces::of_spec;
 use crate::tools::delete_part::DeletePartInput;
-use crate::tools::submit_plan::{PlanComponent, SubmitPlanInput};
+use crate::tools::submit_plan::{Assertion, PlanComponent, SubmitPlanInput};
 use crate::types::Id;
 use crate::verify::round;
 
@@ -120,6 +122,109 @@ pub(crate) fn for_plan<'s>(
     found
 }
 
+/// What the plan's checks about a component are measured on while a part
+/// brings it along, since no part of its name is there then.
+pub(crate) struct Instead {
+    /// The part that brings it, by the plan's name for the component.
+    by: BTreeMap<String, String>,
+    /// The model with each of them by itself too, where it is.
+    alone: ProjectState,
+}
+
+/// That for the components of `plan` that its assertions name. `None` where
+/// each of them stands by itself, or nowhere.
+pub(crate) fn instead(
+    plan: &SubmitPlanInput,
+    before: Option<&ProjectState>,
+    state: &ProjectState,
+) -> Option<Instead> {
+    let named = plan.assertions.iter().flat_map(|a| [&a.part, &a.to_part]);
+    let named: BTreeSet<&str> = named.flatten().map(|part| part.as_str()).collect();
+    let mut missing = plan
+        .bought()
+        .filter(|one| named.contains(one.part.as_str()) && state.part(one.part.as_str()).is_none())
+        .peekable();
+    missing.peek()?;
+    let values = state.params().evaluate();
+    let mut along = for_plan(plan, before, state);
+    let (mut by, mut alone) = (BTreeMap::new(), state.clone());
+    for one in missing {
+        let part = one.part.as_str();
+        let in_slot = state.layout().brings(part, state, &values);
+        let in_slot = in_slot.filter(|(it, _)| it.component == one.component.as_str());
+        let Some(it) = in_slot
+            .map(|(it, _)| it)
+            .or_else(|| Some(along.remove(part)?.0))
+        else {
+            continue;
+        };
+        by.insert(part.to_string(), it.part.to_string());
+        if let Some(there) = it
+            .pose
+            .and_then(|pose| set_down(one, it.length.as_deref(), &pose, &alone).ok())
+        {
+            alone = there;
+        }
+    }
+    (!by.is_empty()).then_some(Instead { by, alone })
+}
+
+impl Instead {
+    /// The part that `part` of the plan stands for: the one that brings it.
+    pub(crate) fn part<'a>(&'a self, part: &'a str) -> &'a str {
+        self.by.get(part).map_or(part, String::as_str)
+    }
+
+    /// `a` as it is measured, and on which model. How it goes together with
+    /// the others is asked of the part that brings it, since the two are one
+    /// there. A size, a hole or a distance is its own, as it would be by
+    /// itself.
+    pub(crate) fn of<'a>(
+        &'a self,
+        a: &'a Assertion,
+        state: &'a ProjectState,
+    ) -> (Cow<'a, Assertion>, &'a ProjectState) {
+        let brings = |part: &Option<Id>| self.by.get(part.as_ref()?.as_str());
+        if !a.kind.is_of_assembly() {
+            let its = brings(&a.part).or_else(|| brings(&a.to_part));
+            return (Cow::Borrowed(a), its.map_or(state, |_| &self.alone));
+        }
+        let Some(by) = brings(&a.part).and_then(|by| Id::try_from(by.as_str()).ok()) else {
+            return (Cow::Borrowed(a), state);
+        };
+        let mut of_it = a.clone();
+        of_it.part = Some(by);
+        (Cow::Owned(of_it), state)
+    }
+}
+
+/// `state` with the plan's component `one` by itself at `pose`.
+fn set_down(
+    one: &PlanComponent,
+    length: Option<&str>,
+    pose: &Pose,
+    state: &ProjectState,
+) -> Result<ProjectState, String> {
+    let part = one.part.as_str();
+    let number = |number: f64| json!((number * 1e6).round() / 1e6);
+    let there = json!({
+        "part": part, "component": one.component,
+        "at_mm": pose.move_mm.map(number), "turn_deg": pose.turn_deg().map(number),
+    });
+    let there: PlanComponent = serde_json::from_value(there).map_err(|err| err.to_string())?;
+    let (mut with, place) = meant(&there, state)?;
+    let why = crate::add::feature_record(&with, part, part);
+    let mut said = crate::assembly::record(Some(part), "To measure it", &Context::user());
+    said.feature = Some(part.to_string());
+    let mut graph = carried::graph(part, one.component.as_str(), &why);
+    crate::assembly::set_length(&mut graph, length.map(|length| json!(length)));
+    let change = ChangeSet::default().set_part(part, graph);
+    let change = change.add_intent(&why, said);
+    let change = change.set_placement(part, place);
+    with.apply(&change).map_err(|err| err.to_string())?;
+    Ok(with)
+}
+
 /// Whether that is at the place, as near as a component by itself has to be.
 fn is_there(apart: &Apart) -> bool {
     apart.alike && apart.beside.iter().all(|by| by.abs() <= OFF_MM)
@@ -189,8 +294,10 @@ pub(crate) fn unseen(mount: &str, id: &str) -> String {
 }
 
 /// How `place_part` puts the part that holds `it` so that `it` comes to
-/// `place`, the place `id`, with the numbers in the form the tool takes. What
-/// the user or the model wrote as an expression stays one. None where the part
+/// `place`, the place `id`, with the numbers in the form the tool takes. That
+/// is all the call needs beside the part and what it stands on, since it
+/// replaces the place. What the user or the model wrote as an expression
+/// stays one. None where the part
 /// would have to tip over, and for one turned the wrong way on another part.
 pub(crate) fn put_there(
     it: &Brought,
@@ -210,7 +317,7 @@ pub(crate) fn put_there(
         .map(|axis| further(of(&held.offset, axis), way[axis], Dimension::LENGTH, "mm"))
         .collect();
     let mut set = json!({ "offset_mm": offset });
-    if plain(turn) != "0" {
+    if held.turn.is_some() || plain(turn) != "0" {
         let turns: Vec<Value> = (0..3)
             .map(|axis| {
                 let by = if axis == 2 { turn } else { 0.0 };
@@ -218,6 +325,12 @@ pub(crate) fn put_there(
             })
             .collect();
         set["turn_deg"] = json!(turns);
+    }
+    if let Some(anchor) = &held.anchor {
+        set["anchor"] = json!(anchor);
+    }
+    if held.flip {
+        set["flip"] = json!(true);
     }
     let at = match it.place == it.part {
         true => String::new(),
@@ -318,11 +431,13 @@ pub(crate) fn one_each(
                 true => "so no other one goes there",
                 false => "and that one counts, so place none there by itself",
             };
+            let feature = &pair.held.1;
             return Err(invalid(
                 "component",
                 format!(
                     "{by} brings {component} along to {there}, {then}; for another one, set the \
-                     component of that part with set_feature"
+                     component of that part with set_feature. Where another part has to be drilled \
+                     for it, take {feature} out of {by} first"
                 ),
             )
             .in_part(by));
@@ -333,18 +448,7 @@ pub(crate) fn one_each(
         let ours = !by_model || only_in(after, &part, kept);
         let gone = ours.then(|| without(after, place, ctx)).flatten();
         let Some(gone) = gone else {
-            let then = match (ours, by_model) {
-                (false, _) => {
-                    format!("take the part {part} out with delete_part, which the user confirms")
-                }
-                (true, true) => format!(
-                    "let what hangs on it go by {by}, and take the part {part} out with \
-                     delete_part"
-                ),
-                (true, false) => {
-                    format!("let what hangs on it go by {by}, and take the part {part} out")
-                }
-            };
+            let then = way_out(&pair, &part, after, by_model.then_some(ours));
             let said = format!(
                 "{by} brings {component} along to {there}, where another one stands by itself: \
                  {then}"
@@ -357,11 +461,63 @@ pub(crate) fn one_each(
         followed.change = std::mem::take(&mut followed.change).then(&gone);
         let said = format!(
             "{by} brings {component} along, so the one that stood at {there} by itself was taken \
-             out, and nothing is to be put back there"
+             out, and nothing is to be put back there. Its holes go into {by}. Where another part \
+             has to be drilled for it, take {} out of {by}, and place it by itself again",
+            pair.held.1
         );
         followed.notes.push(note(BROUGHT, said));
     }
     Ok(())
+}
+
+/// How one of the two at the place of `pair` goes, where the one by itself, the
+/// part `part`, cannot go out with the change. `ours` is for a model alone:
+/// whether the open build made that part.
+fn way_out(pair: &Pair, part: &str, state: &ProjectState, ours: Option<bool>) -> String {
+    let (place, by) = (&pair.place, &pair.by);
+    let (feature, by_model) = (&pair.held.1, ours.is_some());
+    let with = |tool: &str| match by_model {
+        true => format!(" with {tool}"),
+        false => String::new(),
+    };
+    let click = match ours {
+        Some(false) => ", which the user confirms",
+        _ => "",
+    };
+    let out = format!("take the part {part} out{}{click}", with("delete_part"));
+    // No other part's hole can go by what `by` holds.
+    let drilled = carried::drilled_for(state, place);
+    if !drilled.is_empty() {
+        let holes = drilled.iter().map(|(of, id)| format!("{id} of {of}"));
+        let holes: Vec<String> = holes.collect();
+        let (holes, are) = (
+            holes.join(", "),
+            if holes.len() == 1 { "is" } else { "are" },
+        );
+        return format!(
+            "{holes} {are} drilled for that one. Keep it, and take {feature} out of {by}{}; or \
+             delete {holes}, and {out}",
+            with("delete_feature")
+        );
+    }
+    let joints = joints_that(state, |joint| joint.names(place));
+    if !joints.is_empty() {
+        return format!(
+            "let {} go by the place {} of {by}{}, and {out}",
+            joints.join(", "),
+            pair.held.0,
+            with("set_moving_joint")
+        );
+    }
+    let mut places = state.placements().filter(|(_, held)| held.part == part);
+    if places.nth(1).is_some() {
+        let how = match by_model {
+            true => ": place_part without `on` does that",
+            false => "",
+        };
+        return format!("take {part} away from {place}{how}");
+    }
+    out
 }
 
 /// A component that stands by itself at `place`, and the one like it that the

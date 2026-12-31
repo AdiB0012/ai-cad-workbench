@@ -9,7 +9,7 @@ use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Transactions, carried};
 use acw_print::Catalog;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
-use acw_tools::verify::Depth;
+use acw_tools::verify::{Depth, Status};
 use acw_tools::{
     CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog,
     Phase, Registry, Request, Sinks, ToolError,
@@ -26,13 +26,26 @@ struct NoWorker;
 
 impl Geometry for NoWorker {
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
-        let ids = request["features"].as_array().into_iter().flatten();
-        let ids = ids.filter_map(|one| one["id"].as_str());
-        let bought = |id: &str| (id.to_string(), json!({ "volume_mm3": 9.0 }));
-        let held: serde_json::Map<String, Value> = ids.map(bought).collect();
+        let all = request["features"].as_array().unwrap();
+        let bought = |one: &Value| {
+            (
+                one["id"].as_str().unwrap().to_string(),
+                json!({ "volume_mm3": 9.0 }),
+            )
+        };
+        let held: serde_json::Map<String, Value> = all.iter().map(bought).collect();
+        let made = all.iter().map(|one| {
+            let id = one["id"].as_str().unwrap();
+            json!({ "id": id, "faces_made": [format!("{id}.start"), format!("{id}.end")] })
+        });
+        let mut bodies = json!({});
+        if all.iter().any(|one| one["type"] == "extrude") {
+            bodies["main"] = json!({ "volume_mm3": 1000.0, "names": {}, "bbox_mm": {
+                "min": [-30.0, -30.0, 0.0], "max": [30.0, 30.0, 5.0], "size": [60.0, 60.0, 5.0] } });
+        }
         Ok(
-            json!({ "part": request["part"], "bodies": {}, "standard_parts": held,
-                   "features": [], "references": [] }),
+            json!({ "part": request["part"], "bodies": bodies, "standard_parts": held,
+                   "features": made.collect::<Vec<_>>(), "references": [] }),
         )
     }
 
@@ -263,8 +276,20 @@ fn a_motor_in_its_mount_is_the_plans() {
         why.contains("5.016 mm beside where the plan has motor"),
         "{why}"
     );
+    // All that the call needs, since it replaces the place.
     let there = json!({ "offset_mm": [40, 5, 6.1], "turn_deg": [0, 0, 90] });
-    assert_eq!(with(right, &numbers(&why)), there);
+    assert_eq!(numbers(&why), there);
+    bench.done("place_part", motor_mount(there));
+    assert_eq!(bench.wrong(&along_x, "motor"), None);
+    let by_axis = json!({ "anchor": { "axis": "Z" }, "offset_mm": [38, 5, 6.1],
+                          "turn_deg": [0, 0, 90] });
+    bench.done("place_part", motor_mount(by_axis));
+    let why = bench.wrong(&along_x, "motor").unwrap();
+    let there = json!({ "anchor": { "axis": "Z" }, "offset_mm": [40, 5, 6.1],
+                        "turn_deg": [0, 0, 90] });
+    assert_eq!(numbers(&why), there);
+    bench.done("place_part", motor_mount(there));
+    assert_eq!(bench.wrong(&along_x, "motor"), None);
 
     // Upright, as the maker draws it, no turn of the mount helps.
     let upright = plan(json!([{ "part": "motor", "component": MOTOR, "at_mm": [40, 5, 40] }]));
@@ -425,6 +450,125 @@ fn a_mount_takes_the_place_of_the_motor_by_itself() {
     assert_eq!(codes(&put), ["SLOT_TWICE"]);
     let note = said(&put, "SLOT_TWICE");
     assert!(note.contains("which the user confirms"), "{note}");
+    assert_eq!(bench.alone(), ["motor"]);
+}
+
+/// What the plan asserts of the motor holds for the one in the mount too, which
+/// has no part of its own: how it goes together is asked of the mount, and its
+/// own sizes are measured as if it stood there by itself.
+#[test]
+fn what_the_plan_says_of_the_motor_is_measured_on_the_one_in_the_mount() {
+    let mut bench = Bench::new();
+    let motor = json!({ "part": "motor", "component": MOTOR, "at_mm": [0, 0, 40],
+                        "turn_deg": [90, 0, 0], "held_by": "motor_mount" });
+    let about = |motor: &Value| -> SubmitPlanInput {
+        serde_json::from_value(json!({
+            "summary": "A mount", "steps": ["All of it"], "components": [motor],
+            "assertions": [
+                { "id": "free", "kind": "no_collisions", "part": "motor" },
+                { "id": "goes_in", "kind": "can_be_assembled", "part": "motor" },
+                { "id": "high", "kind": "position", "part": "motor", "place": "motor",
+                  "axis": "Z", "min_mm": 39.9, "max_mm": 40.1 },
+            ],
+        }))
+        .unwrap()
+    };
+    let plan = about(&motor);
+    let said = |bench: &mut Bench, plan: &SubmitPlanInput, id: &str| {
+        let checks = bench.path.verify(plan, Depth::Full, None).checks;
+        let check = checks.into_iter().find(|check| check.id == id).unwrap();
+        (check.status, check.detail.unwrap_or_default())
+    };
+    bench.begin();
+    let nowhere = "there is no part \"motor\"";
+    assert!(said(&mut bench, &plan, "free").1.contains(nowhere));
+    bench.mount("motor_mount", json!({ "motor": MOTOR }));
+    bench.done(
+        "place_part",
+        motor_mount(json!({ "offset_mm": [0, 0, 6.1] })),
+    );
+    assert_eq!(said(&mut bench, &plan, "layout.motor").0, Status::Passed);
+    for id in ["free", "high"] {
+        let (status, why) = said(&mut bench, &plan, id);
+        assert_eq!(status, Status::Passed, "{id}: {why}");
+    }
+    // The mount is looked at, which takes a worker.
+    let (status, why) = said(&mut bench, &plan, "goes_in");
+    assert_eq!(status, Status::Unchecked, "{why}");
+    assert!(why.starts_with("motor_mount could not"), "{why}");
+    // After a call that moved the mount, they count as about it.
+    let moved = ["motor_mount".to_string()];
+    let checks = bench
+        .path
+        .verify(&plan, Depth::Quick, Some(&moved))
+        .checks
+        .len();
+    assert_eq!(checks, 3);
+
+    // The user hears that another part holds it than they approved.
+    let floor = about(&with(motor, &json!({ "held_by": "floor" })));
+    let (status, why) = said(&mut bench, &floor, "layout.motor");
+    assert_eq!(status, Status::Warned);
+    assert!(why.contains("the plan has floor hold it"), "{why}");
+}
+
+/// A mount of the assistant's own that has the motor as a feature takes its
+/// place too. Another part's holes can only be for one that stands by itself,
+/// so what the core says about those can be done.
+#[test]
+fn holes_of_another_part_keep_the_motor_by_itself() {
+    let mut bench = Bench::new();
+    let motor = json!({ "part": "motor", "component": MOTOR, "on": { "skeleton": "deck" },
+                        "offset_mm": [0, 0, 5], "intent": "It drives the car" });
+    let drill = json!({ "part": "floor", "id": "screws", "kind": "clearance", "size": "M3",
+                        "on": { "face": "plate.end" }, "at": { "component": "motor", "item": "mount.holes" },
+                        "depth_mm": "through", "intent": "The motor's screws" });
+    let own = |bench: &mut Bench, part: &str| {
+        bench.done("create_part", json!({ "part": part }));
+        let outline = json!({ "part": part, "id": "outline", "on": { "plane": "XY" },
+                              "entities": [{ "id": "edge", "circle": { "centre_mm": [0, 0],
+                                             "d_mm": 60 } }], "intent": "Round" });
+        bench.done("add_sketch", outline);
+        let plate = json!({ "part": part, "id": "plate", "profile": "outline",
+                            "distance_mm": 5, "operation": "new", "intent": "The plate" });
+        bench.done("add_extrude", plate);
+    };
+    bench.begin();
+    bench.done("place_part", motor.clone());
+    own(&mut bench, "wall");
+    let held = json!({ "part": "wall", "id": "held", "component": MOTOR,
+                       "on": { "face": "plate.end" }, "at_mm": [0, 0], "intent": "The motor" });
+    bench.done("add_component", held.clone());
+    let place = |part: &str| json!({ "part": part, "on": { "skeleton": "deck" }, "intent": "It stands here" });
+    let put = bench.done("place_part", place("wall"));
+    assert_eq!(codes(&put), ["SLOT_BROUGHT"]);
+    let note = said(&put, "SLOT_BROUGHT");
+    assert!(note.contains("take held out of wall"), "{note}");
+    own(&mut bench, "floor");
+    bench.done("place_part", place("floor"));
+    let err = bench.refused("place_part", motor.clone());
+    assert!(
+        err.message.contains("take held out of wall first"),
+        "{}",
+        err.message
+    );
+    // So it goes: the wall lets go of it, and the floor is drilled for it.
+    bench.done("delete_feature", json!({ "part": "wall", "id": "held" }));
+    bench.done("place_part", motor);
+    bench.done("add_hole", drill);
+    assert_eq!(bench.alone(), ["motor"]);
+
+    // The other way round the note names the holes, and what it says works.
+    let put = bench.done("add_component", held);
+    assert_eq!(codes(&put), ["SLOT_TWICE"]);
+    let note = said(&put, "SLOT_TWICE");
+    assert!(
+        note.contains(
+            "screws of floor is drilled for that one. Keep it, and take held out of wall"
+        ),
+        "{note}"
+    );
+    bench.done("delete_feature", json!({ "part": "wall", "id": "held" }));
     assert_eq!(bench.alone(), ["motor"]);
 }
 
