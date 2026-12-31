@@ -644,8 +644,8 @@ fn an_opening_a_little_too_narrow_is_said() {
     let scratch = tempfile::TempDir::new().unwrap();
     let mut bench = project(&scratch.path().join("swaps"));
     let empty = bench.path.transactions().state().clone();
-    // The motor of 28 mm goes, and the one of 36 mm comes.
-    for (inner, wants) in [(35.9, Some(0.1)), (36.2, None)] {
+    // The motor of 28 mm goes, and the one of 36 mm comes. The size is for a side.
+    for (inner, wants) in [(35.9, Some(0.05)), (36.2, None)] {
         bench.plate("mount", 60, 60);
         bench.on_it("mount", "small-motor", "plate.end");
         let circle =
@@ -672,7 +672,7 @@ fn an_opening_a_little_too_narrow_is_said() {
             "{inner}: {said:?}"
         );
         if let (Some(wants), Some((_, mm, _))) = (wants, tight.first()) {
-            assert!((mm.unwrap() - wants).abs() < 0.02, "{said:?}");
+            assert!((mm.unwrap() - wants).abs() < 0.005, "{said:?}");
         }
         assert!(
             !said.iter().any(|(code, ..)| code == "SWAP_HITS"),
