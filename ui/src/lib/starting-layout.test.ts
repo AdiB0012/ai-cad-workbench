@@ -126,6 +126,7 @@ describe('a project that starts from a layout', () => {
 
   it('says why a component beside its place is not in it', () => {
     expect(besideText({ why: 'off', off_mm: 3.004 })).toBe('It stands 3.00 mm away from this place.');
+    expect(besideText({ why: 'off', off_mm: 0.00002 })).toContain('0.01 mm');
     expect(besideText({ why: 'turned' })).toContain('turned');
     expect(besideText({ why: 'unseen' })).toContain('on a face');
   });

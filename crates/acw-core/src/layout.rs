@@ -452,45 +452,49 @@ impl Layout {
 
     /// The empty slots that a part holds a component for, which stands
     /// elsewhere or nobody knows where, by their ids. Each such component is
-    /// said of one slot: the one that its part is to hold, or else the
-    /// nearest.
+    /// said of one slot, and each slot says one: first those in the part that
+    /// is to hold the slot, then the nearest.
     pub fn beside<'s>(
         &self,
         state: &'s ProjectState,
         values: &Evaluation,
     ) -> BTreeMap<&str, (Brought<'s>, Beside)> {
-        let (inside, outside): (Vec<_>, Vec<_>) = carried::brought(state, values)
-            .into_iter()
-            .map(|it| (self.taking(&it, state, values).map(|(slot, _)| slot), it))
-            .partition(|(slot, _)| slot.is_some());
-        let full = |slot: &Slot| {
-            let brought = inside.iter().filter_map(|(there, _)| *there);
-            slot.holds(state).is_some() || brought.map(|there| &there.id).any(|id| *id == slot.id)
-        };
-        let mut found: BTreeMap<&str, (Brought<'s>, Beside, [f64; 2])> = BTreeMap::new();
-        for (_, it) in outside {
-            let empty = self.slots.iter().filter(|slot| !full(slot));
-            let near = empty.filter_map(|slot| {
-                let (why, away) = slot.beside(&it, state, values)?;
-                let meant = slot.held_by.as_deref() == Some(it.part);
-                Some((slot, why, [f64::from(!meant), away]))
-            });
-            let closer = |one: &[f64; 2], other: &[f64; 2]| {
-                let [first, second] = [0, 1].map(|i| one[i].total_cmp(&other[i]));
-                first.then(second)
-            };
-            let Some((slot, why, away)) = near.min_by(|(.., a), (.., b)| closer(a, b)) else {
-                continue;
-            };
-            let there = found.get(slot.id.as_str());
-            if there.is_none_or(|(.., other)| closer(&away, other).is_lt()) {
-                found.insert(&slot.id, (it, why, away));
+        let mut full: BTreeSet<&str> = BTreeSet::new();
+        let alone = self.slots.iter().filter(|slot| slot.holds(state).is_some());
+        full.extend(alone.map(|slot| slot.id.as_str()));
+        let mut outside = Vec::new();
+        for it in carried::brought(state, values) {
+            match self.taking(&it, state, values) {
+                Some((slot, _)) => _ = full.insert(&slot.id),
+                None => outside.push(Some(it)),
             }
         }
-        let found = found.into_iter();
+        let empty = self.slots.iter().filter(|slot| !full.contains(&*slot.id));
+        let mut pairs: Vec<_> = empty
+            .flat_map(|slot| {
+                outside
+                    .iter()
+                    .enumerate()
+                    .map(move |(at, it)| (slot, at, it))
+            })
+            .filter_map(|(slot, at, it)| {
+                let it = it.as_ref()?;
+                let (why, away) = slot.beside(it, state, values)?;
+                let meant = slot.held_by.as_deref() == Some(it.part);
+                Some((!meant, away, slot.id.as_str(), at, why))
+            })
+            .collect();
+        pairs.sort_by(|one, other| one.0.cmp(&other.0).then(one.1.total_cmp(&other.1)));
+        let mut found = BTreeMap::new();
+        for (_, _, slot, at, why) in pairs {
+            if found.contains_key(slot) {
+                continue;
+            }
+            if let Some(it) = outside[at].take() {
+                found.insert(slot, (it, why));
+            }
+        }
         found
-            .map(|(slot, (it, why, _))| (slot, (it, why)))
-            .collect()
     }
 
     /// The slots with a component in them that stands there by itself, and
@@ -1438,6 +1442,15 @@ mod tests {
         };
         assert_eq!(slot, "motor");
         assert!(why.contains("once the part is built"), "{why}");
+        // A second one like it is said of the next slot that would take it.
+        let mut both = state.clone();
+        let second = mount("other_mount", MOTOR, "wall.side[c]", json!({}));
+        both.apply(&second).unwrap();
+        let named = said(&both).into_iter();
+        let named: Vec<(String, String)> = named.map(|(slot, part, _)| (slot, part)).collect();
+        assert_eq!(named.len(), 2);
+        assert_ne!(named[0].1, named[1].1);
+        assert_eq!((&*named[0].0, &*named[1].0), ("motor", "spare"));
         // The part that is to hold a slot is said there, though another slot
         // is nearer. Anything else is said at the nearest.
         let away = json!({ "offset": ["0 mm", "0 mm", "30 mm"] });

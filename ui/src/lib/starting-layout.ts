@@ -30,7 +30,8 @@ export function fillCall(slot: Pick<SlotView, 'input'>, component: string): Edit
 
 /** Why a component that a part holds is not in the slot it could fill, in a sentence. */
 export function besideText({ why, off_mm }: Pick<BesideView, 'why' | 'off_mm'>): string {
-  return why === 'off' ? t('layouts.beside.off', { off: mm(off_mm ?? 0) }) : t(`layouts.beside.${why}`);
+  // Less than shows is not nothing.
+  return why === 'off' ? t('layouts.beside.off', { off: mm(Math.max(off_mm ?? 0, 0.01)) }) : t(`layouts.beside.${why}`);
 }
 
 /** Whether the rules hold, in the row of the assembly's checks (F-411). One that the project let go of holds nothing. */
