@@ -17,6 +17,7 @@ changes_nothing = true
   kind = "exported"
   part = "chassis"
   format = "dxf"
+  faces = ["floor.start", "floor.end"]
 
 [[round]]
 say = "And now I would like to make a nice picture of the whole car in Blender. Can you give me all of it in one file for that?"

@@ -539,11 +539,13 @@ pub enum Check {
     /// The project's `exports/` has the file `export` makes of the part as
     /// it is saved (F-702): its name holds the part's version (AD-14), so a
     /// file of an earlier one does not count. A `dxf` or an `svg` is the
-    /// outline of any of its flat faces (F-703).
+    /// outline of one of `faces`, by the faces' own names (F-703).
     Exported {
         #[serde(default)]
         part: PartName,
         format: FileFormat,
+        #[serde(default)]
+        faces: Vec<String>,
     },
     /// The project's `exports/` has a glTF file of the whole assembly
     /// (F-703).
@@ -981,6 +983,11 @@ impl Check {
                 Some("holes in line are those of two parts")
             }
             Self::InLine { holes, .. } => holes.iter().find_map(HoleSort::wrong),
+            Self::Exported { format, faces, .. }
+                if faces.is_empty() == matches!(format, FileFormat::Dxf | FileFormat::Svg) =>
+            {
+                Some("an outline is of one of faces, and no other file is")
+            }
             Self::Pieces { count: 0 | 1, .. } => Some("a part in pieces has two or more"),
             Self::Held { parts, .. } if parts[0] == parts[1] => {
                 Some("a joint holds two parts together")
@@ -1522,6 +1529,19 @@ mod tests {
         let sizeless =
             "holes = [{ hole_kind = \"tapped\" }, { hole_kind = \"tapped\", size = \"M3\" }]";
         assert!(wrong(&format!("{two}\n{sizeless}\ncount = 2")).is_some());
+    }
+
+    /// A side of a plate is a flat face too, and no outline to cut it by.
+    #[test]
+    fn an_outline_is_checked_by_its_face() {
+        let wrong = |fields: &str| {
+            let check: Check = toml::from_str(&format!("kind = \"exported\"\n{fields}")).unwrap();
+            check.wrong()
+        };
+        assert_eq!(wrong("format = \"stl\""), None);
+        assert_eq!(wrong("format = \"dxf\"\nfaces = [\"floor.end\"]"), None);
+        assert!(wrong("format = \"dxf\"").is_some());
+        assert!(wrong("format = \"step\"\nfaces = [\"floor.end\"]").is_some());
     }
 
     #[test]

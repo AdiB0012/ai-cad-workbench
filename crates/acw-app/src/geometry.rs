@@ -500,7 +500,7 @@ const MAX_FACE_BYTES: usize = 64;
 /// `face`, such as `plate.side[front]`, as a piece of a file's name:
 /// `plate-side-front`. Two faces that come to one name still get two files
 /// ([`place_bytes`]).
-fn face_tag(face: &str) -> String {
+pub(crate) fn face_tag(face: &str) -> String {
     let words = face.split(|c: char| !c.is_alphanumeric() && c != '_');
     let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
     let mut tag = words.join("-");

@@ -33,7 +33,7 @@ use acw_tools::{CommandPath, CoreExecutor, Jointed, Placed, Registry, Shown};
 use acw_workers::Supervisor;
 use serde_json::{Value, json};
 
-use crate::geometry::WorkerGeometry;
+use crate::geometry::{WorkerGeometry, face_tag};
 use crate::lifecycle;
 use crate::turn::Halt;
 
@@ -1007,13 +1007,14 @@ impl<'a> Measurer<'a> {
                     Err(format!("{check} is {}: {result}", result["status"]))
                 }
             }
-            Check::Exported { format, .. } => self.exported(part, *format),
+            Check::Exported { format, faces, .. } => self.exported(part, *format, faces),
         }
     }
 
     /// The file `export` makes of `part` as it is saved, by its name:
-    /// `<name>-<version>.<format>` (F-702, AD-14).
-    fn exported(&self, part: &str, format: FileFormat) -> Measured {
+    /// `<name>-<version>.<format>` (F-702, AD-14), and for an outline
+    /// `<name>-<version>-<face>.<format>` with one of `faces` (F-703).
+    fn exported(&self, part: &str, format: FileFormat, faces: &[String]) -> Measured {
         let values = self.state.params().evaluate();
         let request = rebuild::part_request(&self.state, part, &values)
             .map_err(|e| e.to_string())?
@@ -1021,39 +1022,34 @@ impl<'a> Measurer<'a> {
         let mut version = rebuild::version(&request);
         version.truncate(VERSION_DIGITS);
         let name = display::file_stem(&display::of_part(&self.state, part), part);
-        let ending = format!(".{}", format.ending());
-        match format {
-            // The name says which face the outline is of (F-703).
-            FileFormat::Dxf | FileFormat::Svg => self.file(&format!("{name}-{version}-"), &ending),
-            _ => self.file(&format!("{name}-{version}{ending}"), ""),
+        let (stem, ending) = (format!("{name}-{version}"), format.ending());
+        if faces.is_empty() {
+            return self.file(&[format!("{stem}.{ending}")]);
         }
+        let of = |face: &String| format!("{stem}-{}.{ending}", face_tag(face));
+        self.file(&faces.iter().map(of).collect::<Vec<_>>())
     }
 
-    /// The glTF file of everything that is placed (F-703).
+    /// The glTF file of everything that is placed (F-703). Its version is
+    /// that of the file itself, so any will do: the round changes nothing.
     fn exported_assembly(&self) -> Measured {
-        self.file("assembly-", ".glb")
+        let whole = |file: &&String| file.starts_with("assembly-") && file.ends_with(".glb");
+        let file = self.files.iter().find(whole);
+        file.map(|file| format!("exports/{file}"))
+            .ok_or_else(|| self.no_file("assembly-<version>.glb"))
     }
 
-    /// The file in `exports/` whose name starts and ends so.
-    fn file(&self, start: &str, end: &str) -> Measured {
-        let named = |file: &&String| {
-            let rest = file.strip_prefix(start);
-            rest.is_some_and(|rest| {
-                if end.is_empty() {
-                    rest.is_empty()
-                } else {
-                    rest.ends_with(end)
-                }
-            })
-        };
-        match self.files.iter().find(named) {
-            Some(file) => Ok(format!("exports/{file}")),
-            None => Err(format!(
-                "there is no exports/{start}{}{end}; the folder has [{}]",
-                if end.is_empty() { "" } else { "..." },
-                self.files.join(", ")
-            )),
-        }
+    /// The first of `names` that `exports/` holds.
+    fn file(&self, names: &[String]) -> Measured {
+        let there = names.iter().find(|name| self.files.contains(name));
+        there
+            .map(|name| format!("exports/{name}"))
+            .ok_or_else(|| self.no_file(&names.join(" or ")))
+    }
+
+    fn no_file(&self, wanted: &str) -> String {
+        let there = self.files.join(", ");
+        format!("there is no exports/{wanted}; the folder has [{there}]")
     }
 
     /// A read tool on the saved model.

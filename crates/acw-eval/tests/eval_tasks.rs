@@ -301,6 +301,11 @@ fn a_part_asked_for_as_a_file_needs_no_plan() {
         (call["part"], call["face"]) = (json!("wheel"), json!("tyre.end"));
     });
     assert_eq!(failed(&wheel), ["exported dxf"]);
+    // A side of the plate is flat as well, and no outline to cut it by.
+    let side = planted.run(&mut h, "car-for-other-programs", |a| {
+        input(a, "export", None)["face"] = json!("floor.side[front]");
+    });
+    assert_eq!(failed(&side), ["exported dxf"]);
     let alone = planted.run_rounds(&mut h, "car-for-other-programs", 2, |a| {
         a.replies[2].calls[0].input["part"] = json!("chassis");
     });

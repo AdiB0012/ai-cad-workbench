@@ -13,9 +13,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use acw_core::{ProjectState, display, gist, pieces, rebuild};
-use acw_picture::gltf::{self, Color, Model, Piece, Stand};
-use serde_json::{Map, Value, json};
+use acw_core::{Evaluation, ProjectState, display, gist, pieces, rebuild};
+use acw_picture::gltf::{self, Color, Model, Piece, Scene, Stand};
+use serde_json::{Map, Value};
 
 use acw_core::rebuild::Build;
 
@@ -61,7 +61,8 @@ struct Drawn {
     build: Arc<Build>,
     name: String,
     color: Color,
-    /// The bought parts of the features named here are drawn too.
+    /// What was bought is drawn too, in the colour of the feature here whose
+    /// solids it is.
     bought: Option<BTreeMap<String, Color>>,
 }
 
@@ -99,30 +100,15 @@ impl Gate {
         let models = [model(&drawn, &files)];
         let stands = [Stand::as_modeled(drawn.name.clone(), 0)];
         let stem = format!("{}-{}", label.name, label.version);
-        self.saved(
-            &title,
-            &models,
-            &stands,
-            &stem,
-            label.version,
-            state,
-            &[part],
-        )
-        .map_err(|err| err.in_part(part))
+        let scene = scene(&title, &models, &stands).map_err(|err| err.in_part(part))?;
+        self.saved(&scene, &stem, label.version, state, &[part])
+            .map_err(|err| err.in_part(part))
     }
 
     fn assembly_as_gltf(&mut self, state: &ProjectState) -> Result<Envelope, ToolError> {
         let values = state.params().evaluate();
         let names = display::of_parts(state);
-        let mut bought: BTreeMap<String, BTreeMap<String, Color>> = BTreeMap::new();
-        for kind in gist::bought(state, &values) {
-            let known = BOUGHT.iter().find(|(name, _)| *name == kind.item.kind);
-            let color = known.map_or(COMPONENT, |(_, color)| *color);
-            for at in kind.at {
-                bought.entry(at.part).or_default().insert(at.feature, color);
-            }
-        }
-        // The parts that stand somewhere, each once, in the project's order.
+        // The parts that have a place, each once, in the project's order.
         let mut parts: Vec<(&str, Drawn)> = Vec::new();
         for (number, part) in state.part_ids().enumerate() {
             if !state
@@ -140,7 +126,7 @@ impl Gate {
                 build,
                 name: names.get(part).cloned().unwrap_or_default(),
                 color: PARTS[number % PARTS.len()],
-                bought: Some(bought.remove(part).unwrap_or_default()),
+                bought: Some(bought_in(state, part, &values)),
             };
             parts.push((part, drawn));
         }
@@ -148,43 +134,48 @@ impl Gate {
         let builds: Vec<&Build> = parts.iter().map(|(_, drawn)| &*drawn.build).collect();
         self.rebuild_all(&builds, &|_, err| err.is_none());
 
-        let mut files = Vec::new();
-        for (part, drawn) in &parts {
-            files.push(self.meshes_of(part, drawn)?);
-        }
-        let (mut models, mut model_of) = (Vec::new(), BTreeMap::new());
-        for ((part, drawn), files) in parts.iter().zip(&files) {
-            // Sketches alone have nothing to show.
-            if !files.is_empty() {
-                model_of.insert(*part, models.len());
-                models.push(model(drawn, files));
-            }
-        }
-        let (mut stands, mut standing) = (Vec::new(), Vec::new());
-        let mut left_out: Vec<String> = Vec::new();
+        // Which places there are, now that the faces some stand on are known.
+        let (mut standing, mut left_out) = (Vec::new(), Vec::new());
         for (place, placed) in self.places(state) {
             let Some(placement) = state.placement(&place) else {
                 continue;
             };
-            let part = placement.part.as_str();
-            // As the window calls it: the first place has the part's own id.
-            let name = match names.get(part) {
-                Some(name) if place == part => name.clone(),
-                _ => place.clone(),
-            };
-            match (placed, model_of.get(part)) {
-                (Placed::At(pose), Some(&model)) => {
-                    standing.push(json!([place, parts_version(&parts, part), pose]));
-                    stands.push(Stand {
-                        name,
-                        model,
-                        rotation: pose.rotation,
-                        move_mm: pose.move_mm,
-                    });
-                }
-                (Placed::At(_), None) => {}
-                (Placed::Waits | Placed::Nowhere(_), _) => left_out.push(place),
+            match placed {
+                Placed::At(pose) => standing.push((place, placement.part.clone(), pose)),
+                Placed::Waits | Placed::Nowhere(_) => left_out.push(place),
             }
+        }
+        // A part that stands nowhere is not in the file, not even its mesh.
+        let placed = |part: &str| standing.iter().any(|(_, of, _)| of == part);
+        let mut files = Vec::new();
+        for (part, drawn) in &parts {
+            let of = if placed(part) {
+                self.meshes_of(part, drawn)?
+            } else {
+                Vec::new()
+            };
+            files.push(of);
+        }
+        // Sketches alone have nothing to show.
+        let shown = || parts.iter().zip(&files).filter(|(_, of)| !of.is_empty());
+        let models: Vec<_> = shown().map(|((_, drawn), of)| model(drawn, of)).collect();
+        let ids: Vec<&str> = shown().map(|((part, _), _)| *part).collect();
+        let mut stands = Vec::new();
+        for (place, part, pose) in standing {
+            let Some(model) = ids.iter().position(|id| *id == part) else {
+                continue;
+            };
+            // As the window calls it: the first place has the part's own id.
+            let name = match names.get(&part) {
+                Some(name) if place == part => name.clone(),
+                _ => place,
+            };
+            stands.push(Stand {
+                name,
+                model,
+                rotation: pose.rotation,
+                move_mm: pose.move_mm,
+            });
         }
         if stands.is_empty() {
             return Err(ToolError::invalid(
@@ -200,20 +191,12 @@ impl Gate {
                 .filter(|part| !parts.iter().any(|(id, _)| id == part))
                 .map(str::to_owned),
         );
-        let colors: Vec<_> = models
-            .iter()
-            .map(|model| {
-                json!([
-                    model.name,
-                    model.pieces.iter().map(|p| p.color).collect::<Vec<_>>()
-                ])
-            })
-            .collect();
-        let mut version = rebuild::sha256_hex(json!([standing, colors]).to_string().as_bytes());
+        // The file is all that a change can show in, bought parts included.
+        let scene = scene(ASSEMBLY, &models, &stands)?;
+        let mut version = rebuild::sha256_hex(&scene.bytes);
         version.truncate(VERSION_DIGITS);
         let stem = format!("{ASSEMBLY}-{version}");
-        let ids: Vec<&str> = parts.iter().map(|(part, _)| *part).collect();
-        let mut outcome = self.saved(ASSEMBLY, &models, &stands, &stem, version, state, &ids)?;
+        let mut outcome = self.saved(&scene, &stem, version, state, &ids)?;
         if !left_out.is_empty() {
             outcome
                 .warnings
@@ -260,25 +243,15 @@ impl Gate {
         }
     }
 
-    /// Writes `models` at `stands` to `<stem>.glb` and says what it holds.
-    #[allow(clippy::too_many_arguments)]
+    /// Writes `scene` to `<stem>.glb` and says what it holds.
     fn saved(
         &mut self,
-        title: &str,
-        models: &[Model<'_>],
-        stands: &[Stand],
+        scene: &Scene,
         stem: &str,
         version: String,
         state: &ProjectState,
         parts: &[&str],
     ) -> Result<Envelope, ToolError> {
-        let scene = gltf::glb(title, models, stands).ok_or_else(|| {
-            ToolError::new(
-                ErrorCode::CheckFailed,
-                "a mesh in the project's cache cannot be read, or all of them are too large for \
-                 one glTF file",
-            )
-        })?;
         let (file, bytes) =
             self.geometry
                 .save_export(stem, Format::Glb.extension(), &scene.bytes)?;
@@ -304,9 +277,27 @@ fn number_of(state: &ProjectState, part: &str) -> usize {
     state.part_ids().position(|id| id == part).unwrap_or(0)
 }
 
-fn parts_version<'p>(parts: &'p [(&str, Drawn)], part: &str) -> Option<&'p str> {
-    let (_, drawn) = parts.iter().find(|(id, _)| *id == part)?;
-    Some(drawn.build.version())
+/// The colour of what was bought for `part`, by the feature whose solids it
+/// is: the one that places it, or a pattern or a mirror that copies it.
+fn bought_in(state: &ProjectState, part: &str, values: &Evaluation) -> BTreeMap<String, Color> {
+    let color = |items: Vec<(gist::Item, u32)>| {
+        let kind = items.first().map(|(item, _)| item.kind);
+        let known = BOUGHT.iter().find(|(name, _)| Some(*name) == kind);
+        known.map_or(COMPONENT, |(_, color)| *color)
+    };
+    let under = gist::stand_under(state, part, values).into_iter();
+    under.map(|(feature, of)| (feature, color(of))).collect()
+}
+
+/// `models` at `stands` as one file.
+fn scene(title: &str, models: &[Model<'_>], stands: &[Stand]) -> Result<Scene, ToolError> {
+    gltf::glb(title, models, stands).ok_or_else(|| {
+        ToolError::new(
+            ErrorCode::CheckFailed,
+            "a mesh in the project's cache cannot be read, or all of them are too large for one \
+             glTF file",
+        )
+    })
 }
 
 fn model<'f>(drawn: &Drawn, files: &'f [(Vec<u8>, Color)]) -> Model<'f> {

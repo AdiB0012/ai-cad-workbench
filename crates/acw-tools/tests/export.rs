@@ -76,7 +76,11 @@ impl Geometry for Files {
         for feature in request["features"].as_array().unwrap() {
             let id = feature["id"].as_str().unwrap();
             match feature["type"].as_str().unwrap() {
-                "standard_part" => beside[id] = made(id, 3.0),
+                // As large as it is long, and the copies as the first one.
+                "standard_part" | "pattern" => {
+                    let long = feature["nominal"]["length_mm"].as_f64().unwrap_or(3.0);
+                    beside[id] = made(id, long as f32);
+                }
                 "import" => {
                     beside[id] = made(id, 9.0);
                     beside[id]["imported"] = json!(true);
@@ -664,6 +668,69 @@ fn the_whole_assembly_holds_every_place_and_what_was_bought() {
     assert_eq!(back.measure, done.measure);
     // Nothing was rebuilt for it that was kept.
     assert_eq!(files.rebuilt.lock().unwrap().len(), 0);
+}
+
+/// A project whose files hold a place of `part` on `element`, there or not.
+fn stands(changes: ChangeSet, part: &str, element: &str) -> ChangeSet {
+    let on = json!({ "part": part, "on": { "skeleton": element } });
+    changes.set_placement(part, serde_json::from_value(on).unwrap())
+}
+
+/// ACW-140: a part whose only place is lost is not in the file at all, not
+/// even as a mesh that no place uses, and the answer does not count it.
+#[test]
+fn a_part_whose_place_is_lost_is_in_no_file() {
+    let files = Files::default();
+    let floor = serde_json::from_value(json!({ "kind": "plane", "plane": "XY" })).unwrap();
+    let parts = ChangeSet::default()
+        .set_part("holder", block("holder", Vec::new()))
+        .set_element("floor", floor);
+    let parts = stands(stands(parts, "plate", "floor"), "holder", "gone");
+    let mut path = project_and(&files, &parts);
+    let done = hand(&mut path, "export", &json!({ "format": "glb" }));
+    assert!(done.ok, "{done:?}");
+    assert_eq!(done.affected, ["plate"]);
+    let [warning] = done.warnings.as_slice() else {
+        panic!("one warning: {done:?}");
+    };
+    assert_eq!(warning.code, NOT_PLACED);
+    assert!(warning.message.as_ref().unwrap().contains("holder"));
+    let scene = described(&files, &done.measure["file"]);
+    let [mesh] = scene["meshes"].as_array().unwrap().as_slice() else {
+        panic!("one mesh: {scene:#}");
+    };
+    assert_eq!(mesh["name"], "Plate");
+}
+
+/// ACW-140: the copies of a screw have its colour, and another screw makes
+/// another version of the file, though the part's own version stays.
+#[test]
+fn a_bought_part_counts_with_its_copies_and_in_the_version() {
+    let exported = |length: &str| {
+        let screw = json!({ "type": "standard_part", "id": "bolt", "intent": "i-1",
+            "kind": "screw", "style": "socket_head", "size": "M3", "length": length,
+            "on": { "face": "body.end" }, "at": [{ "id": "a", "at": ["-5 mm", "0 mm"] }] });
+        let row = json!({ "type": "pattern", "id": "row", "intent": "i-1", "features": ["bolt"],
+            "linear": { "direction": { "axis": "X" }, "spacing": "10 mm", "count": 2 } });
+        let floor = serde_json::from_value(json!({ "kind": "plane", "plane": "XY" })).unwrap();
+        let parts = ChangeSet::default()
+            .set_part("holder", block("holder", vec![screw, row]))
+            .set_element("floor", floor);
+        let files = Files::default();
+        let mut path = project_and(&files, &stands(parts, "holder", "floor"));
+        let done = hand(&mut path, "export", &json!({ "format": "glb" }));
+        assert!(done.ok, "{done:?}");
+        let alone = json!({ "part": "holder", "format": "glb" });
+        let alone = hand(&mut path, "export", &alone).measure["version"].clone();
+        let scene = described(&files, &done.measure["file"]);
+        (done.measure["version"].clone(), alone, scene)
+    };
+    let (version, alone, scene) = exported("10 mm");
+    assert_eq!(color_of(&scene, 0, 1), [133, 162, 212, 1000]);
+    assert_eq!(color_of(&scene, 0, 2), color_of(&scene, 0, 1));
+    let (other, same, _) = exported("12 mm");
+    assert_eq!(alone, same);
+    assert_ne!(version, other);
 }
 
 /// ACW-140: the cache may be cleared while the rebuilds are kept.
