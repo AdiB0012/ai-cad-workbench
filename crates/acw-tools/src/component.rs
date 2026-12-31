@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 pub use acw_core::component::Spec;
 use acw_core::component::at_length;
 use acw_core::gist::Named;
-use acw_core::{ChangeSet, ProjectState};
+use acw_core::{ChangeSet, ProjectState, carried};
 use acw_rules::component::{Basis, Category, MountingHole, ShaftSide, Shape, Side, Unmeasured};
 use serde_json::{Value, json};
 
@@ -224,7 +224,10 @@ pub fn add(
     let mut added = added("component", input, ctx, model)?;
     let (change, spec) = chosen(added.change, model, library, id)?;
     if let Some(length) = &input.length_mm {
-        long_enough(&spec, &to_graph("length_mm", &json!(length)), model)?;
+        let part = input.part.as_str();
+        let graph = change.parts.get(part).and_then(Option::as_ref);
+        let alone = graph.is_some_and(|graph| carried::of_graph(part, graph).is_some());
+        long_enough(&spec, &to_graph("length_mm", &json!(length)), alone, model)?;
     }
     added.change = change;
     let mut outcome = rebuilt(added, false);
@@ -336,12 +339,27 @@ pub(crate) fn chosen(
     Ok((change.set_component(id, written(spec)?), spec.clone()))
 }
 
-/// Refuse a length that `spec` cannot have, in the form the graph stores.
+/// Refuse a length that `spec` cannot have, in the form the graph stores: in a
+/// part, or `alone` where it stands by itself. How long the case of a
+/// differential is that nobody has measured is only for the part that is made
+/// for it.
 pub(crate) fn long_enough(
     spec: &Spec,
     length: &Value,
+    alone: bool,
     model: &ProjectState,
 ) -> Result<(), ToolError> {
+    if alone && spec.hides_its_case() {
+        return Err(ToolError::invalid(
+            "length_mm",
+            format!(
+                "nobody has measured how long the case of {} is, so by itself it is as long as \
+                 it is over both outputs: length_mm is for a part that is made for it, once that \
+                 has a body",
+                spec.id
+            ),
+        ));
+    }
     at_length(spec.clone(), length.as_str(), &model.params().evaluate())
         .map(drop)
         .map_err(|why| ToolError::invalid("length_mm", why))
@@ -405,18 +423,22 @@ pub fn unmeasured(spec: &Spec, who: &str) -> Option<String> {
 }
 
 /// The library's spec of the component `spec` pins, where it gives another
-/// shape or another word on what is measured. A price or a note changes
-/// nothing that is built.
+/// shape or another word on what is measured.
 pub fn newer<'l>(spec: &Spec, library: &'l [Spec]) -> Option<&'l Spec> {
     let now = library.iter().find(|entry| entry.id == spec.id)?;
+    (!built_alike(now, spec)).then_some(now)
+}
+
+/// Whether two specs of one component give the same shape and the same word on
+/// what is measured. A price or a note changes nothing that is built.
+pub(crate) fn built_alike(one: &Spec, other: &Spec) -> bool {
     // What of the sizes no shape shows.
     let told = |spec: &Spec| (ends(spec), made(spec).hex_mm, made(spec).bearings);
-    let same = now.solid().ok() == spec.solid().ok()
-        && told(now) == told(spec)
-        && now.mounting_holes() == spec.mounting_holes()
-        && now.unmeasured() == spec.unmeasured()
-        && now.unknown == spec.unknown;
-    (!same).then_some(now)
+    one.solid().ok() == other.solid().ok()
+        && told(one) == told(other)
+        && one.mounting_holes() == other.mounting_holes()
+        && one.unmeasured() == other.unmeasured()
+        && one.unknown == other.unknown
 }
 
 /// The spec `components.lock` holds under `id`, if it does.

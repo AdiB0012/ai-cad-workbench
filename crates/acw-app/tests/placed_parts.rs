@@ -96,6 +96,24 @@ impl Assembly {
         );
     }
 
+    /// Puts what the project's layout proposes into each of its slots.
+    fn fill_slots(&self) {
+        let slots = self.run.slices()["layout"]["slots"].clone();
+        for slot in slots.as_array().unwrap() {
+            let mut call = slot["input"].clone();
+            call["part"] = slot["id"].clone();
+            call["component"] = slot["proposed"].clone();
+            call["intent"] = json!("What the layout proposes");
+            self.edit("place_part", call);
+        }
+    }
+
+    /// The library's component `id` with the sizes the user has measured.
+    fn measure(&self, id: &str, draft: &Value) {
+        let args = json!({ "id": id, "draft": draft, "files_url": null });
+        self.run.invoke("components_save", args).unwrap();
+    }
+
     /// The collisions as the window shows them, once every pair of the model
     /// has its answer.
     fn compared(&self) -> Value {
@@ -935,6 +953,78 @@ fn the_ready_made_front_uprights_hold_the_rods_where_the_steering_has_them() {
 /// The width of the ball joint of the library that the uprights are made for.
 const ROD_END_EYE_MM: f64 = 4.7;
 
+/// The differential that the layout with suspension proposes. Its library entry
+/// has the length over both outputs, and says that nobody measured these.
+const DIFFERENTIAL: &str = "hsp-02024-differential";
+
+/// It as the user measures it: 30 mm between the two bearings, and as long over
+/// both outputs as the library says.
+fn measured_differential() -> Value {
+    json!({
+        "maker": "HSP", "model": "Differential 38T (02024)", "category": "differential",
+        "envelope": { "shape": "cylinder", "diameter_mm": 38.0, "length_mm": 30.0, "measured": true },
+        "shaft": { "diameter_mm": 10.0, "length_mm": 8.5, "side": "both", "measured": true },
+        "bearings": { "size": "6700ZZ", "measured": true },
+    })
+}
+
+/// What the form of the differential housing gets in the layout with suspension.
+fn housing_of_the_car() -> Value {
+    let of = |expr: &str| json!({ "expr": expr });
+    json!({
+        "axis_h": of("axle_h - ride_height - plate_t"), "hinge_y": of("hinge_y"),
+        "hinge_z": of("hinge_drop"),
+    })
+}
+
+/// ACW-264, "Done when": the housing takes the place of a differential whose
+/// case and outputs nobody has measured. It holds it with the sizes that are
+/// known, and nothing runs into it. Measured in the library and taken from
+/// there, it stands in the same housing.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_housing_holds_a_differential_nobody_has_measured() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = steered_car(dir.path());
+    car.fill_slots();
+    let alone = || {
+        let now = car.run.slices();
+        let mut parts = now["parts"].as_array().unwrap().iter();
+        parts.any(|part| part["id"] == "differential")
+    };
+    assert!(alone());
+    car.edit(
+        "add_ready_part",
+        json!({ "ready_part": "differential_housing", "part": "gearbox",
+                "values": housing_of_the_car() }),
+    );
+    for part in ["gearbox", "gearbox_lid"] {
+        car.edit(
+            "place_part",
+            json!({ "part": part, "on": { "skeleton": "rear_axle" }, "intent": "Round the axle" }),
+        );
+    }
+    let holds = || {
+        let compared = car.compared();
+        assert_eq!(compared["findings"], json!([]), "{compared}");
+        assert_eq!(compared["not_compared"], json!([]), "{compared}");
+        let slots = car.run.slices()["layout"]["slots"].clone();
+        let mut slots = slots.as_array().unwrap().iter();
+        let slot = slots.find(|slot| slot["id"] == "differential").unwrap();
+        assert_eq!(slot["component"], DIFFERENTIAL, "{slot}");
+        assert_eq!(slot["brought_by"], "gearbox", "{slot}");
+        assert!(!alone());
+    };
+    holds();
+
+    car.measure(DIFFERENTIAL, &measured_differential());
+    let taken = json!({ "part": "gearbox", "id": "differential", "set": { "component": DIFFERENTIAL },
+                        "intent": "The sizes of ours" });
+    car.edit("set_feature", taken);
+    holds();
+    car.run.stop();
+}
+
 /// ACW-243, "Done when": the ready-made suspension parts hold what is bought
 /// for them. In the car of the layout with suspension, made with the sizes of
 /// that car, they stand where the layout says, with the wheels, the shocks and
@@ -948,15 +1038,7 @@ fn the_ready_made_suspension_holds_what_is_bought_for_it() {
     // No page gives the case and the outputs of the differential or the room
     // in the rim, so the app asks for them, and the user has measured theirs.
     let measured = [
-        (
-            "hsp-02024-differential",
-            json!({
-                "maker": "HSP", "model": "Differential 38T (02024)", "category": "differential",
-                "envelope": { "shape": "cylinder", "diameter_mm": 38.0, "length_mm": 30.0, "measured": true },
-                "shaft": { "diameter_mm": 10.0, "length_mm": 8.5, "side": "both", "measured": true },
-                "bearings": { "size": "6700ZZ", "measured": true },
-            }),
-        ),
+        (DIFFERENTIAL, measured_differential()),
         (
             "arrma-dboots-hoons-42-100",
             json!({
@@ -969,19 +1051,11 @@ fn the_ready_made_suspension_holds_what_is_bought_for_it() {
         ),
     ];
     for (id, draft) in measured {
-        let args = json!({ "id": id, "draft": draft, "files_url": null });
-        car.run.invoke("components_save", args).unwrap();
+        car.measure(id, &draft);
     }
     // Everything goes where the layout has it, the differential too, and its
     // sizes follow what was measured (ACW-247).
-    let slots = car.run.slices()["layout"]["slots"].clone();
-    for slot in slots.as_array().unwrap() {
-        let mut call = slot["input"].clone();
-        call["part"] = slot["id"].clone();
-        call["component"] = slot["proposed"].clone();
-        call["intent"] = json!("What the layout proposes");
-        car.edit("place_part", call);
-    }
+    car.fill_slots();
 
     let of = |expr: &str| json!({ "expr": expr });
     let make = |ready: &str, part: &str, values: Value| {
@@ -1015,13 +1089,7 @@ fn the_ready_made_suspension_holds_what_is_bought_for_it() {
         "rocker",
         json!({ "push_l": of("rocker_arm"), "shock_l": of("rocker_arm") }),
     );
-    make(
-        "differential_housing",
-        "gearbox",
-        json!({
-            "axis_h": of("axle_h - ride_height - plate_t"), "hinge_y": of("hinge_y"), "hinge_z": of("hinge_drop"),
-        }),
-    );
+    make("differential_housing", "gearbox", housing_of_the_car());
 
     let stand = |part: &str, place: &str, on: &str, more: Value| {
         let mut call = json!({ "part": part, "place": place, "on": { "skeleton": on },

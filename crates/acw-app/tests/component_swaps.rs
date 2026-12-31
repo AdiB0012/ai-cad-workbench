@@ -189,8 +189,12 @@ fn empty(root: &Path) -> Bench {
     library.extend(made_up_ones());
     let catalog = Arc::new(RwLock::new(catalog.with_components(library)));
     let state = load_state(&Project::create(root, "Swaps").unwrap()).unwrap();
-    let path = common::worked_on(root, state, Box::new(LibraryExecutor::new(catalog)));
-    let mut bench = Bench { path };
+    let executor = LibraryExecutor::new(catalog.clone());
+    let path = common::worked_on(root, state, Box::new(executor));
+    let mut bench = Bench {
+        path,
+        library: catalog,
+    };
     let pla = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
     bench.does("set_target", pla);
     bench
@@ -209,6 +213,7 @@ fn project(root: &Path) -> Bench {
 
 struct Bench {
     path: CommandPath,
+    library: Arc<RwLock<Catalog>>,
 }
 
 impl Bench {
@@ -216,6 +221,18 @@ impl Bench {
         let made = hand(&mut self.path, tool, &input);
         assert!(made.ok, "{tool} {input}: {:?}", made.error);
         made
+    }
+
+    /// The library's component `id` gets the sizes of `as_large`, as when the
+    /// user has measured it.
+    fn measured(&self, id: &str, as_large: &str) {
+        let mut catalog = self.library.write().unwrap();
+        let mut library = catalog.components().to_vec();
+        let of = |id: &str| library.iter().position(|one| one.id == id).unwrap();
+        let (at, mut spec) = (of(id), library[of(as_large)].clone());
+        spec.id = id.into();
+        library[at] = spec;
+        *catalog = Catalog::builtin().unwrap().with_components(library);
     }
 
     /// A plate `l` by `w` mm and 5 mm thick.
@@ -616,6 +633,33 @@ fn what_no_longer_fits_is_said_with_its_length() {
     let said = misfits(&mut bench, "it", "hot-motor");
     assert_eq!(said.len(), 1, "{said:?}");
     assert_eq!(said[0].0, "SWAP_KEEPS_FREE");
+}
+
+/// ACW-264: a component that takes the sizes somebody has measured since does
+/// so in every part that holds it, and each says what no longer fits.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn new_sizes_say_what_no_longer_fits_in_every_part() {
+    let scratch = tempfile::TempDir::new().unwrap();
+    let mut bench = project(&scratch.path().join("swaps"));
+    for part in ["mount", "twin"] {
+        bench.plate(part, 60, 60);
+        bench.on_it(part, "motor", "plate.end");
+        let through = json!({ "kind": "clearance", "size": "M3" });
+        bench.hole(part, "screws", json!({ "component": "it" }), through);
+    }
+    bench.measured("motor", "huge-motor");
+    let took = bench.swap("mount", "it", "motor");
+    assert!(took.ok, "{:?}", took.error);
+    for line in ["mount/screws: size M3 to M4", "twin/screws: size M3 to M4"] {
+        assert!(took.followed.contains(&line.into()), "{:?}", took.followed);
+    }
+    let edges = says(&took).into_iter().filter(|w| w.code == "SWAP_EDGE");
+    let edges: Vec<_> = edges.map(|w| (w.part.as_deref().unwrap(), w.mm)).collect();
+    assert_eq!(edges, [("mount", Some(0.1)), ("twin", Some(0.1))]);
+    // Taken once more they are the same, and nothing follows.
+    let again = bench.swap("twin", "it", "motor");
+    assert!(again.followed.is_empty() && says(&again).is_empty());
 }
 
 /// A mount that is printed in pieces takes the new motor as a whole one does:

@@ -1239,6 +1239,51 @@ fn a_housing_brings_the_differential_of_its_slot() {
     assert_eq!(slot_notes(&bench.done("place_part", moved)), []);
 }
 
+/// ACW-264: the ready-made housing takes the place of a differential whose
+/// outputs nobody has measured, as the library ships it: its case is as long
+/// as the housing is made for.
+#[test]
+fn a_ready_made_housing_takes_the_differential_nobody_measured() {
+    let shipped = acw_rules::component::builtin().unwrap();
+    let started = Bench::started_from(SUSPENSION_CAR);
+    let mut bench = Bench::with(started.state().clone(), shipped);
+    let held = |bench: &Bench| {
+        let state = bench.state();
+        let values = state.params().evaluate();
+        let (it, past) = state.layout().brings("differential", state, &values)?;
+        Some((it.part.to_string(), it.component, past))
+    };
+    let filled = |past: f64| Some(("gearbox".to_string(), DIFFERENTIAL.to_string(), past));
+    bench.filled(&["differential"]);
+    let alone = bench.state().clone();
+    let stands = json!({ "part": "gearbox", "on": { "skeleton": "rear_axle" },
+                         "intent": "On the axle" });
+    // As the form starts, and with a case the user has measured on theirs.
+    for (values, case) in [(json!({}), 30.0), (json!({ "case_l": 28.4 }), 28.4)] {
+        let made = json!({ "ready_part": "differential_housing", "part": "gearbox",
+                           "values": values });
+        let made = bench.done("add_ready_part", made);
+        // The app says what nobody has measured.
+        let said = made
+            .warnings
+            .iter()
+            .find(|one| one.code == "COMPONENT_UNMEASURED");
+        let said = said.unwrap().message.as_deref().unwrap();
+        assert!(said.contains("the shaft and the bearings"), "{said}");
+        let put = bench.done("place_part", stands.clone());
+        assert_eq!(slot_notes(&put), [("SLOT_BROUGHT", "differential")]);
+        assert!(bench.state().part("differential").is_none());
+        assert_eq!(held(&bench), filled(0.0));
+        assert_eq!(bench.broken(), Vec::<String>::new());
+        assert_eq!(bench.mm("gearbox_case_l"), case);
+        // What nobody knows changes no size of the layout.
+        assert_eq!(bench.mm("differential_case"), 47.0);
+        bench.undo();
+        bench.undo();
+        assert_eq!(bench.state(), &alone);
+    }
+}
+
 /// ACW-253: the ready-made mount holds its motor on a face. It fills the slot
 /// as the housing does, whichever of the two comes first.
 #[test]
