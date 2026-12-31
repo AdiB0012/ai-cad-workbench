@@ -66,6 +66,10 @@ pub struct OpenedInSlicer {
     /// overhang: turn supports on in the slicer (F-900). Left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports: Option<bool>,
+    /// With `supports`: the threshold angle to set there. "Remove small
+    /// overhangs" goes off too, or some places stay without supports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_angle_deg: Option<u32>,
 }
 
 /// Opens the file `exported` names in `slicer`, and says so in the answer.

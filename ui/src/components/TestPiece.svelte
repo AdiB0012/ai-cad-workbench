@@ -16,7 +16,7 @@
   import { featureName, partName } from '../lib/names.svelte';
   import { supportNote } from '../lib/plates';
   import { openInSlicerText, pickSlicer } from '../lib/project-actions';
-  import { filament, printTime, slicedBy, sliceTitle, whyNotSliced } from '../lib/slicing';
+  import { filament, isBare, printTime, slicedBy, sliceTitle, supportSettings, whyNotSliced } from '../lib/slicing';
   import { howToTry, sideKey, TEST_PIECE, tryable } from '../lib/test-piece';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -232,7 +232,8 @@
           {:else if noSlicer}
             <p class="note">{t('slicing.noSlicer')}</p>
           {/if}
-          {#if supports}<p class="note" title={supports.how}>{supports.text}</p>{/if}
+          {#if supports}<p class="note" title={supports.how}>{supports.text} {supportSettings(core.slicer)}</p>{/if}
+          {#if slicing && isBare(slicing.supports, slicing.sliced)}<p class="note warns" data-bare>{t('slicing.bare')}</p>{/if}
           {#if piece.left_out}<p class="note warns">{t('testPiece.leftOut', { side: sideName(piece.left_out) })}</p>{/if}
           <h3>{t('testPiece.how')}</h3>
           {#each ways as way (way)}<p>{t(way)}</p>{/each}

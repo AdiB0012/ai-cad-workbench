@@ -8,15 +8,19 @@
   import { getContext } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import { filament, mayWork, money, printTime, slicedBy, sliceLine, slicerName, sliceState, sliceTitle, supportText, whyNotSliced } from '../lib/slicing';
+  import { filament, isBare, mayWork, money, printTime, slicedBy, sliceLine, slicerName, sliceState, sliceTitle, supportText, whyNotSliced } from '../lib/slicing';
+  import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
 
   let { part, place }: { part: string; place: 'tree' | 'prep' } = $props();
 
   const core = getContext<CoreState>('core');
+  const view = getContext<View>('view');
 
   const row = $derived(core.slicing.parts.find((s) => s.part === part));
   const sliced = $derived(row?.sliced ?? null);
+  /** What hangs over has no supports. In Print prep both places are on show, so the printer's card alone says it there. */
+  const bare = $derived(row !== undefined && isBare(row.supports, sliced) && (place === 'prep' || view.mode !== 'print'));
   const made = $derived(core.parts.find((p) => p.id === part));
   /** A part that prints, on a computer without a slicer. */
   const noSlicer = $derived(core.slicing.on && core.slicer.looked && core.slicer.in_use === null && core.slicer.found.length === 0 && made?.weight != null);
@@ -43,7 +47,7 @@
       {#if mayWork(row.not_sliced)}<ActionButton id="slicing.again" variant="text" />{/if}
     {:else}
       <p>{t('slicing.waiting')}</p>
-    {/if}
+    {/if}{#if bare}<p class="warns" data-bare>{t('slicing.bare')}</p>{/if}
   </div>
 {:else if noSlicer}
   <div class={['slice', place]} data-slicing={part} data-slice-state="none">
@@ -65,6 +69,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .warns {
+    margin-top: 3px;
+    color: var(--warn);
   }
   .slice :global(.tb) {
     padding: 1px 3px;

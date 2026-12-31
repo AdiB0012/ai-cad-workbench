@@ -21,6 +21,7 @@
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { placesCheck } from '../lib/inspector';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
+  import { placeName } from '../lib/names.svelte';
   import { jumpTo } from '../lib/reveal';
   import { rulesCheck } from '../lib/starting-layout';
   import { movedWords, toggleWay, wayDetail, wayKey, wayLabel, wayStatus, waySummary } from '../lib/on-the-way';
@@ -41,6 +42,8 @@
   /** The rules of the layout the project started from, which hold the wheelbase and the gears too. */
   const rules = $derived(core.layout && rulesCheck(core.layout));
   const partAt = (place: string) => core.places.find((one) => one.place === place)?.part ?? place;
+  /** What the project calls each of the `places` something could not be said of. */
+  const placesNamed = (places: string[]) => places.map((place) => placeName(place, partAt(place))).join(', ');
   const vehicle = $derived(vehicleRows(core.vehicle, partAt).filter((row) => view.mode === 'assemble' || row.status === 'warn'));
   /** The wanted split, and whether each battery comes out (F-406). */
   const balance = $derived(balanceRows(core).filter((row) => view.mode === 'assemble' || row.status === 'warn'));
@@ -230,7 +233,7 @@
       <li data-check="not_compared" data-status="not_checked">
         <span class="badge none" aria-hidden="true"></span>
         <span class="label">{t('clash.notCompared')}</span>
-        <span class="detail">{t('clash.notComparedWhy', { places: places.join(', '), why: message })}</span>
+        <span class="detail">{t('clash.notComparedWhy', { places: placesNamed(places), why: message })}</span>
         <span class="status">{t('checks.status.notChecked')}</span>
       </li>
     {/each}
@@ -279,7 +282,7 @@
       <li data-check="not_moved" data-status="not_checked">
         <span class="badge none" aria-hidden="true"></span>
         <span class="label">{t('way.notMoved')}</span>
-        <span class="detail">{t('clash.notComparedWhy', { places: places.join(', '), why: message })}</span>
+        <span class="detail">{t('clash.notComparedWhy', { places: placesNamed(places), why: message })}</span>
         <span class="status">{t('checks.status.notChecked')}</span>
       </li>
     {/each}
@@ -310,7 +313,7 @@
       <li data-check="not_looked_at" data-status="not_checked">
         <span class="badge none" aria-hidden="true"></span>
         <span class="label">{t('order.notLooked')}</span>
-        <span class="detail">{t('clash.notComparedWhy', { places: places.join(', '), why: message })}</span>
+        <span class="detail">{t('clash.notComparedWhy', { places: placesNamed(places), why: message })}</span>
         <span class="status">{t('checks.status.notChecked')}</span>
       </li>
     {/each}

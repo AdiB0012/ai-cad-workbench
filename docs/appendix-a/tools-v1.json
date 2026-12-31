@@ -18186,6 +18186,11 @@
           "supports": {
             "type": "boolean",
             "description": "true when the user accepted a warning that needs it, such as an overhang: turn supports on in the slicer (F-900). Left out otherwise."
+          },
+          "support_angle_deg": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "With supports: the threshold angle to set there. \"Remove small overhangs\" goes off too, or some places stay without supports."
           }
         }
       },
@@ -18321,6 +18326,11 @@
           "supports": {
             "type": "boolean",
             "description": "true when the user accepted a warning that needs it, such as an overhang: turn supports on in the slicer (F-900). Left out otherwise."
+          },
+          "support_angle_deg": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "With supports: the threshold angle to set there. \"Remove small overhangs\" goes off too, or some places stay without supports."
           }
         }
       },

@@ -10,8 +10,9 @@ import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
 import { printsInPieces } from './pieces';
-import { partsOn, plateNumbered } from './plates';
+import { partsOn, plateBareNote, plateNumbered } from './plates';
 import { isMade, notMadeTitle } from './references';
+import { isBare } from './slicing';
 import type { View } from './view.svelte';
 
 /** Stands for the job of the print dialog among what was exported, beside the ids of the parts. No part has it: an id holds no hyphen. */
@@ -115,6 +116,13 @@ export function stillWarns(core: CoreState, of: PrintOf): string[] {
     const accepted = core.checks.find((row) => row.part === part)?.accepted ?? [];
     return accepted.map(({ check }) => ('part' in of ? checkName(check) : t('printDialog.ofPart', { check: checkName(check), part: partName(part) })));
   });
+}
+
+/** That what hangs over has no supports in the job of the dialog, or `null`. */
+export function bareNote(core: CoreState, { of, supports, job }: PrintDialogView): string | null {
+  if ('part' in of) return isBare(supports, job) ? t('slicing.bare') : null;
+  const plate = plateNumbered(core, of.plate);
+  return plate ? plateBareNote(core, plate, job) : null;
 }
 
 /** Registers what opens the dialog for each part and each build plate. Returns what takes them out again. */

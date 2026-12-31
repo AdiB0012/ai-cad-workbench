@@ -1115,6 +1115,7 @@ impl Gate {
             made_for: target.made_for(),
             settings,
             supports,
+            support_angle_deg: supports.and_then(|_| acw_checks::support_angle_deg()),
         });
         if let Some(problem) = placed.problem {
             outcome

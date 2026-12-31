@@ -63,7 +63,7 @@ const EMPTY: Slices = {
   rebuild: null,
   target_change: null,
   first_run: { open: false, printer_picked: false, printable_s: null },
-  slicer: { looked: false, found: [], chosen: null, in_use: null, connect: false },
+  slicer: { looked: false, found: [], chosen: null, in_use: null, connect: false, support_angle_deg: null },
   slicing: { on: true, currency: 'EUR', prices: {}, parts: [], plates: [], test_piece: null },
   print: null,
   splitting: { mode: 'ask', offer: null },

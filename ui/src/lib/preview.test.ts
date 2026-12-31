@@ -158,7 +158,7 @@ describe('the preview list (F-205)', () => {
         grams,
         support_grams: 0,
         support_cm3: 0,
-        profile: { slicer: 'orcaslicer', printer: 'P1S', process: 'Standard', filament: 'PLA', layer_height_mm: 0.2, adjusted: false },
+        profile: { slicer: 'orcaslicer', printer: 'P1S', process: 'Standard', filament: 'PLA', layer_height_mm: 0.2, adjusted: false, support_angle_deg: null },
         cost: null,
         ...also,
       },

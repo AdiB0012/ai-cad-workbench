@@ -30,11 +30,13 @@
 //! - [`gcode`]: the time and the filament in a G-code file.
 //! - [`path`]: the way of the nozzle in it, for a picture.
 //! - [`pack`]: the file for Bambu Connect.
+//! - [`supports`]: supports where the app's checks ask for them.
 
 mod gcode;
 mod pack;
 mod path;
 mod presets;
+mod supports;
 
 use std::ffi::OsString;
 use std::fmt;
@@ -54,6 +56,7 @@ use crate::target::Target;
 use presets::{Full, Kind, Presets, Settings};
 
 pub use path::{Feature, Stretch};
+pub use supports::support_angle_deg;
 
 /// What a slicer worked out for a part.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -80,6 +83,9 @@ pub struct Profile {
     pub layer_height_mm: f64,
     /// Whether some values of the target took the place of the presets'.
     pub adjusted: bool,
+    /// The threshold angle its supports are made with, in degrees from the
+    /// level. `None` when it is sliced without supports.
+    pub support_angle_deg: Option<f64>,
 }
 
 /// Why a slicer cannot slice for a target.
@@ -150,7 +156,8 @@ const BAMBU_LAB: &str = "BBL";
 
 impl Job {
     /// The job for a part made for `target` in the slicer `installed`,
-    /// whose settings are in `places`. `supports` turns them on.
+    /// whose settings are in `places`. `supports` turns them on, at the least
+    /// from that threshold angle on ([`support_angle_deg`]).
     ///
     /// It reads the slicer's preset files, so it never runs on the async
     /// runtime.
@@ -158,7 +165,7 @@ impl Job {
         installed: &Installed,
         places: &Places,
         target: &Target,
-        supports: bool,
+        supports: Option<u32>,
     ) -> Result<Self, Unsuited> {
         let app = installed.app.ok_or(Unsuited::Unknown)?;
         let printer = match &target.printer.imported {
@@ -187,7 +194,7 @@ impl Job {
         presets: &Presets,
         printer: &str,
         target: &Target,
-        supports: bool,
+        supports: Option<u32>,
     ) -> Result<Self, Unsuited> {
         let machine = presets
             .full(Kind::Printer, printer)
@@ -198,10 +205,10 @@ impl Job {
         let adjusted = target
             .print_defaults()
             .is_some_and(|defaults| take_defaults(&mut process.settings, defaults));
-        let mut set = |key: &str, value: Value| {
-            process.settings.insert(key.into(), value);
-        };
-        set("enable_support", if supports { "1" } else { "0" }.into());
+        let on = if supports.is_some() { "1" } else { "0" };
+        process.settings.insert("enable_support".into(), on.into());
+        let support_angle_deg =
+            supports.map(|least| supports::BAMBU.reach(&mut process.settings, least));
         // A preset may leave each support to be painted on by hand.
         let kind = string(process.settings.get("support_type").unwrap_or(&Value::Null));
         if kind.ends_with("(manual)") {
@@ -236,6 +243,7 @@ impl Job {
                 filament: filament.name.clone(),
                 layer_height_mm: number(&process.settings, "layer_height").unwrap_or_default(),
                 adjusted,
+                support_angle_deg,
             },
             filament: gcode::Filament::of(&filament.settings),
             files: vec![
@@ -250,7 +258,7 @@ impl Job {
         presets: &Presets,
         printer: &str,
         target: &Target,
-        supports: bool,
+        supports: Option<u32>,
     ) -> Result<Self, Unsuited> {
         let machine = presets
             .full(Kind::Printer, printer)
@@ -263,9 +271,10 @@ impl Job {
         // Conditions on presets, which a full configuration does not need.
         settings.retain(|key, _| !key.starts_with("compatible_") && !key.starts_with("default_"));
         settings.retain(|key, _| may_travel(key));
-        let on = if supports { "1" } else { "0" };
+        let on = if supports.is_some() { "1" } else { "0" };
         settings.insert("support_material".into(), on.into());
         settings.insert("support_material_auto".into(), "1".into());
+        let support_angle_deg = supports.map(|least| supports::PRUSA.reach(&mut settings, least));
         // Newer printers of Prusa's take a packed file by default.
         settings.insert("binary_gcode".into(), "0".into());
         if let Some(density) = own_density(target, named) {
@@ -285,6 +294,7 @@ impl Job {
                 filament: filament.name,
                 layer_height_mm: number(&settings, "layer_height").unwrap_or_default(),
                 adjusted: false,
+                support_angle_deg,
             },
             filament: gcode::Filament::of(&settings),
             files: vec![(CONFIG, text)],
