@@ -231,6 +231,7 @@ test('Escape, the button and a click elsewhere leave the field, and nothing has 
   await expect(input(page)).toHaveValue('8');
   await field(page).getByRole('button', { name: 'Cancel' }).click();
   await expect(field(page)).toHaveCount(0);
+  await expect(thickness).toBeFocused();
 
   await thickness.click();
   await input(page).fill('12');
