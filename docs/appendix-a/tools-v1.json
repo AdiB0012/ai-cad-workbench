@@ -18190,7 +18190,7 @@
           "support_angle_deg": {
             "type": "integer",
             "minimum": 0,
-            "description": "With supports: the threshold angle to set there. \"Remove small overhangs\" goes off too, or some places stay without supports."
+            "description": "With supports: the threshold angle to set there. What leaves small overhangs or bridges out, or allows supports on the plate alone, goes off too, or some places stay without supports."
           }
         }
       },
@@ -18330,7 +18330,7 @@
           "support_angle_deg": {
             "type": "integer",
             "minimum": 0,
-            "description": "With supports: the threshold angle to set there. \"Remove small overhangs\" goes off too, or some places stay without supports."
+            "description": "With supports: the threshold angle to set there. What leaves small overhangs or bridges out, or allows supports on the plate alone, goes off too, or some places stay without supports."
           }
         }
       },
@@ -19217,6 +19217,11 @@
             "description": "true when a piece hangs over: turn supports on in the slicer. Left out otherwise.",
             "type": "boolean"
           },
+          "support_angle_deg": {
+            "description": "With supports: the threshold angle to set there. What leaves small overhangs or bridges out, or allows supports on the plate alone, goes off too, or some places stay without supports.",
+            "minimum": 0,
+            "type": "integer"
+          },
           "target": {
             "description": "The name of the target the plate is made for (F-800).",
             "type": "string"
@@ -19526,6 +19531,11 @@
           "supports": {
             "description": "true when a block hangs over: turn supports on in the slicer. Left out otherwise.",
             "type": "boolean"
+          },
+          "support_angle_deg": {
+            "description": "With supports: the threshold angle to set there. What leaves small overhangs or bridges out, or allows supports on the plate alone, goes off too, or some places stay without supports.",
+            "minimum": 0,
+            "type": "integer"
           },
           "target": {
             "description": "The name of the target it is made for (F-800).",

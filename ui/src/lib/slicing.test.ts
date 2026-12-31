@@ -62,7 +62,7 @@ describe('what a part takes to print (F-510)', () => {
     expect(title).toHaveLength(3);
     expect(title[1]).toBe('Printer “Bambu Lab P1S 0.4 nozzle”, print settings “0.20mm Standard @BBL X1C”, filament “Bambu PLA Basic @BBL X1C”.');
     expect(sliceTitle({ ...SLICED, profile: { ...SLICED.profile, adjusted: true } })).toContain('not the preset');
-    expect(sliceTitle({ ...SLICED, profile: { ...SLICED.profile, support_angle_deg: 44 } })).toContain('“Threshold angle” is 44°');
+    expect(sliceTitle({ ...SLICED, profile: { ...SLICED.profile, support_angle_deg: 44 } })).toContain('threshold angle is 44°');
   });
 
   it('says that a print takes no support, or how much', () => {

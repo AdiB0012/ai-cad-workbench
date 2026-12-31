@@ -10945,6 +10945,12 @@
             "description": "The slicer the file was opened in. Left out when the call did not ask\nfor it, and with a SLICER_NOT_OPENED warning when none started.",
             "type": "string"
           },
+          "support_angle_deg": {
+            "description": "With `supports`: the threshold angle to set there. What leaves small\noverhangs or bridges out, or allows supports on the plate alone, goes\noff too, or some places stay without supports.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "supports": {
             "description": "true when a piece hangs over: turn supports on in the slicer. Left\nout otherwise.",
             "type": "boolean"
@@ -11160,7 +11166,7 @@
             "description": "The settings to pick in the slicer. Left out when the target pins none."
           },
           "support_angle_deg": {
-            "description": "With `supports`: the threshold angle to set there. \"Remove small\noverhangs\" goes off too, or some places stay without supports.",
+            "description": "With `supports`: the threshold angle to set there. What leaves small\noverhangs or bridges out, or allows supports on the plate alone, goes\noff too, or some places stay without supports.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -11321,6 +11327,12 @@
           "slicer": {
             "description": "The slicer the file was opened in. Left out when the call did not ask\nfor it, and with a SLICER_NOT_OPENED warning when none started.",
             "type": "string"
+          },
+          "support_angle_deg": {
+            "description": "With `supports`: the threshold angle to set there. What leaves small\noverhangs or bridges out, or allows supports on the plate alone, goes\noff too, or some places stay without supports.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           },
           "supports": {
             "description": "true when a block hangs over: turn supports on in the slicer. Left\nout otherwise.",
@@ -13564,7 +13576,7 @@
             "type": "string"
           },
           "support_angle_deg": {
-            "description": "With `supports`: the threshold angle to set there. \"Remove small\noverhangs\" goes off too, or some places stay without supports.",
+            "description": "With `supports`: the threshold angle to set there. What leaves small\noverhangs or bridges out, or allows supports on the plate alone, goes\noff too, or some places stay without supports.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
