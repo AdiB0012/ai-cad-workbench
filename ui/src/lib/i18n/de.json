@@ -350,6 +350,7 @@
   "chat.callOk": "erledigt",
   "chat.callFailed": "fehlgeschlagen",
   "chat.callNotRun": "nicht ausgeführt",
+  "chat.callsRunning": "Läuft…",
   "chat.limit.tool_calls": "Der Assistent hat angehalten: Diese Anfrage hat ihre Grenze von {allowed} Werkzeugaufrufen erreicht. Sie können sie unter Einstellungen, KI-Anbieter erhöhen.",
   "chat.limit.stalled": "Der Assistent hat angehalten: {allowed} seiner Werkzeugaufrufe haben nichts geändert oder eine frühere Änderung wiederholt.",
   "chat.limit.repeated": "Der Assistent hat angehalten: Ein Werkzeug hat seine Aufrufe {allowed} Mal aus demselben Grund abgelehnt. Formulieren Sie die Anfrage anders, oder wählen Sie ein größeres Modell.",

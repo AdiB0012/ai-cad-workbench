@@ -524,9 +524,15 @@ describe('core state', () => {
     expect(state.textOf(state.chat.messages[0]!)).toBe('The ');
     state.piece({ turn: 7, seq: 5, text: '', thinking: true });
     expect(state.thinkingOf(state.chat.messages[0]!)).toBe(true);
+    // Its calls run once it has all been said (F-202).
+    expect(state.runningOf(state.chat.messages[0]!)).toEqual([]);
+    state.piece({ turn: 7, seq: 6, text: '', thinking: false, tools: ['split_part'] });
+    expect(state.thinkingOf(state.chat.messages[0]!)).toBe(false);
+    expect(state.runningOf(state.chat.messages[0]!)).toEqual(['split_part']);
     const ended = { ...reply, text: 'The plate is 4 mm. Done. Later.', state: 'done' as const };
     state.apply({ base: 1, revision: 2, set: { chat: { ...emptyChat('m', abilities), messages: [ended] } } });
     expect(state.thinkingOf(state.chat.messages[0]!)).toBe(false);
+    expect(state.runningOf(state.chat.messages[0]!)).toEqual([]);
     expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm. Done. Later.');
     // The next reply starts afresh with its first piece; one that starts
     // late waits for its end.

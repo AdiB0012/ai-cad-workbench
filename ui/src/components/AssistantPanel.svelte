@@ -555,6 +555,15 @@
               </ReplyText>
             </div>
           {/if}
+          {#if core.runningOf(message).length > 0}
+            <!-- What each came to shows once all of them are done. -->
+            <ul class="calls" aria-label={t('chat.calls')} aria-busy="true">
+              {#each core.runningOf(message) as tool, i (i)}
+                <li class="call"><Icon name="tool" size={12} /><span class="tool">{tool}</span></li>
+              {/each}
+              <li><Working busy text={t('chat.callsRunning')} /></li>
+            </ul>
+          {/if}
           {#if message.calls.length > 0}
             <!-- F-202: the tools the reply called, and what came of each. -->
             <ul class="calls" aria-label={t('chat.calls')}>

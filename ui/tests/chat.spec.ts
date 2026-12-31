@@ -323,6 +323,26 @@ test('the chat goes on following a reply when something above the message box go
   await expect.poll(fromEnd).toBeLessThan(2);
 });
 
+test('while a tool runs for long, the reply names it (F-202)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  const calls = [{ id: 'call-1', tool: 'get_model_summary', input: {}, state: 'ok' as const, code: null, detail: null }];
+  await page.evaluate((script) => {
+    window.__acwMockCore?.scriptReply(script);
+    window.__acwMockCore?.scriptReply({ pieces: ['The base is 4 mm thick.'] });
+  }, { pieces: ['Let me look.'], calls, callMs: 1500 });
+  await box(page).fill('How thick is the base?');
+  await box(page).press('Enter');
+  const tools = messages(page).nth(1).getByRole('list', { name: 'Tools the assistant used' });
+  await expect(tools).toHaveAttribute('aria-busy', 'true');
+  await expect(tools.getByRole('listitem').first()).toHaveText('get_model_summary');
+  await expect(tools.getByRole('status')).toHaveText('Running…');
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'streaming');
+  // Then it says what came of it.
+  await expect(tools.getByRole('listitem')).toHaveText([/get_model_summary\s*done/]);
+  await expect(tools).not.toHaveAttribute('aria-busy');
+});
+
 test('a reply shows the tools it called, and the turn goes on with their results', async ({ page }) => {
   const { errors, outside } = await open(page);
   await openGearbox(page);

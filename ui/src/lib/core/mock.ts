@@ -1874,6 +1874,8 @@ export interface MockReply {
   thinking?: boolean;
   /** Milliseconds between two pieces. Default 30; a fast cloud model sends one every few. */
   pieceMs?: number;
+  /** How long its calls run, in milliseconds. Default none. */
+  callMs?: number;
   /**
    * The reply starts once this is done, so a test can look at what shows
    * before it however slow its machine is. Default: at once.
@@ -4021,6 +4023,15 @@ export function createMockCore(
     });
     const end = script.end ?? 'done';
     if (end === 'hang') return;
+    const over = every * (script.pieces.length + first + 1);
+    const tools = script.calls?.map(({ tool }) => tool) ?? [];
+    if (tools.length > 0) {
+      reply.timers.push(
+        setTimeout(() => {
+          for (const handler of pieceHandlers) handler({ turn, seq: script.pieces.length + first, text: '', thinking: false, tools });
+        }, over),
+      );
+    }
     reply.timers.push(
       setTimeout(
         () => {
@@ -4030,7 +4041,7 @@ export function createMockCore(
             endReply(turn, end, null, script.calls?.map((call) => ({ place: null, fixes: [], ...call })));
           }
         },
-        every * (script.pieces.length + first + 1),
+        over + (script.callMs ?? 0),
       ),
     );
   }

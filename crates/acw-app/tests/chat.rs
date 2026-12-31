@@ -312,7 +312,16 @@ fn a_reply_calls_a_tool_and_the_turn_goes_on_with_its_result() {
         .unwrap();
     let started = s.next_chat();
     let first = started["turn"].as_u64().unwrap();
-    // The first reply ends, its calls run, and the next one streams.
+    // The first reply ends, its calls run, and the next one streams. The
+    // window hears which tools run, since that can take a minute.
+    let mut pieces: Vec<Value> = (0..2).map(|_| s.next_piece()).collect();
+    pieces.sort_by_key(|p| p["seq"].as_u64());
+    assert_eq!(pieces[0]["text"], "Let me look.");
+    assert_eq!(
+        pieces[1],
+        json!({ "turn": first, "seq": 1, "text": "", "thinking": false,
+                "tools": ["get_model_summary", "set_parameter"] })
+    );
     let next = s.next_chat();
     let second = next["turn"].as_u64().unwrap();
     assert!(second > first);

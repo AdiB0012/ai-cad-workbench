@@ -1265,19 +1265,13 @@ impl Bench {
                     return;
                 };
                 let mut seq = 0;
-                let mut sink = |piece: acw_gateway::Piece<'_>| {
-                    let (text, thinking) = match piece {
-                        acw_gateway::Piece::Text(text) => (text, false),
-                        acw_gateway::Piece::Thinking => ("", true),
-                    };
-                    said.lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push_str(text);
+                let mut send = |text: &str, thinking: bool, tools: Vec<String>| {
                     let piece = Piece {
                         turn: id,
                         seq,
                         text: text.to_string(),
                         thinking,
+                        tools,
                     };
                     seq += 1;
                     // A piece that does not arrive leaves a gap; the window
@@ -1286,10 +1280,26 @@ impl Bench {
                         crate::report!("agent:stream {id}/{} not sent: {err}", piece.seq);
                     }
                 };
+                let mut sink = |piece: acw_gateway::Piece<'_>| {
+                    let (text, thinking) = match piece {
+                        acw_gateway::Piece::Text(text) => (text, false),
+                        acw_gateway::Piece::Thinking => ("", true),
+                    };
+                    said.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push_str(text);
+                    send(text, thinking, Vec::new());
+                };
                 let outcome = match turn.provider.chat(&turn.request, &mut sink).await {
                     Ok(reply) => Outcome::Ended(reply),
                     Err(err) => Outcome::Failed(err),
                 };
+                if let Outcome::Ended(reply) = &outcome {
+                    let tools = acw_agent::called(reply);
+                    if !tools.is_empty() {
+                        send("", false, tools);
+                    }
+                }
                 let text = said.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 let ended = tauri::async_runtime::spawn_blocking(move || {
                     let streamer = bench.clone();

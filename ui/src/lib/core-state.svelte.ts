@@ -345,9 +345,10 @@ export class CoreState {
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the
    * reply then shows in full when it ends. `thinking` says the model reasons
-   * now: a thinking piece starts it, and text ends it (F-302).
+   * now: a thinking piece starts it, and text ends it (F-302). `tools` are
+   * those the reply called, while they run.
    */
-  streamed = $state<{ turn: number; seq: number; text: string; gap: boolean; thinking: boolean } | null>(null);
+  streamed = $state<{ turn: number; seq: number; text: string; gap: boolean; thinking: boolean; tools?: string[] } | null>(null);
   /** Commands sent and not answered yet. */
   pending = $state(0);
   /**
@@ -443,14 +444,15 @@ export class CoreState {
       // late waits for the reply's end.
       this.streamed =
         piece.seq === 0
-          ? { turn: piece.turn, seq: 1, text: piece.text, gap: false, thinking: piece.thinking }
-          : { turn: piece.turn, seq: 0, text: '', gap: true, thinking: piece.thinking };
+          ? { turn: piece.turn, seq: 1, text: piece.text, gap: false, thinking: piece.thinking, ...(piece.tools && { tools: piece.tools }) }
+          : { turn: piece.turn, seq: 0, text: '', gap: true, thinking: piece.thinking, ...(piece.tools && { tools: piece.tools }) };
       return;
     }
     // A piece held already changes nothing; one that skips a piece stops
     // the reply's text until it ends, but still says whether it thinks.
     if (piece.seq < held.seq) return;
-    if (piece.thinking || piece.text !== '') held.thinking = piece.thinking;
+    if (piece.thinking || piece.text !== '' || piece.tools) held.thinking = piece.thinking;
+    if (piece.tools) held.tools = piece.tools;
     if (held.gap) return;
     if (piece.seq > held.seq) {
       held.gap = true;
@@ -464,6 +466,12 @@ export class CoreState {
   thinkingOf(message: ChatMessage): boolean {
     const held = this.streamed;
     return message.state === 'streaming' && held?.turn === message.id && held.thinking;
+  }
+
+  /** The tools the reply `message` called, while they run (F-202): a split of a large part takes a minute. */
+  runningOf(message: ChatMessage): string[] {
+    const held = this.streamed;
+    return message.state === 'streaming' && held?.turn === message.id ? (held.tools ?? []) : [];
   }
 
   /** A message's text as the window shows it: a reply under way with the pieces that came since. */

@@ -466,8 +466,8 @@ pub struct SelectedView {
 }
 
 /// One piece of a reply's text, or word that the model has started to
-/// reason, with no text. `seq` counts the turn's pieces from 0, so the
-/// window can tell whether it missed one.
+/// reason or that the reply's calls run now, with no text. `seq` counts the
+/// turn's pieces from 0, so the window can tell whether it missed one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Piece {
     pub turn: u64,
@@ -475,6 +475,10 @@ pub struct Piece {
     pub text: String,
     /// The model reasons now; text that follows ends it.
     pub thinking: bool,
+    /// The tools the reply called, which run now: a split of a large part
+    /// takes a minute, and the reply shows only once all of them are done.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
 }
 
 /// The selection as the conversation takes it.
