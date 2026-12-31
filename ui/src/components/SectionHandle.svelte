@@ -10,6 +10,7 @@
   import { within, type Point, type Rect } from '../lib/viewport/label-places';
   import { panelsAround } from '../lib/viewport/panels';
   import type { ViewportScene } from '../lib/viewport/scene';
+  import { placeText } from '../lib/viewport/section';
 
   let { scene, cutting }: { scene: ViewportScene; cutting: Cutting } = $props();
 
@@ -136,7 +137,7 @@
       aria-valuemin={cutting.extent[0]}
       aria-valuemax={cutting.extent[1]}
       aria-valuenow={cutting.section.at}
-      aria-valuetext={t('viewport.sectionValue', { value: cutting.section.at.toFixed(2) })}
+      aria-valuetext={t('viewport.sectionValue', { value: placeText(cutting.section.at) })}
       {onpointerdown}
       {onpointermove}
       {onpointerup}

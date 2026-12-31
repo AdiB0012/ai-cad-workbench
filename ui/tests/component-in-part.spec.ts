@@ -138,7 +138,8 @@ test('the holes of a mount go where the motor has its own (F-404)', async ({ pag
   await clickAt(page, [55, 0, 4]);
   await expect(where).toHaveValue('component_1/mount.holes');
   await hole.getByLabel('Kind').selectOption({ label: 'Clearance for a screw' });
-  await hole.getByLabel('Size, such as M3').fill('M3');
+  // The holes say which screw they take.
+  await expect(hole.getByLabel('Size, such as M3')).toHaveValue('M3');
   await add(page, 'Hole').click();
   await expect(hole).toHaveCount(0);
   expect((await edits(page)).at(-1)).toEqual({

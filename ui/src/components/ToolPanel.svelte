@@ -107,7 +107,8 @@
   }
   .body {
     min-height: 0;
-    overflow-y: auto;
+    /* A row that is a hair too wide brings no second scroll bar. */
+    overflow: hidden auto;
     padding: 10px 14px 12px;
     display: flex;
     flex-direction: column;

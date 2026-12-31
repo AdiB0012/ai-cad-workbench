@@ -19,6 +19,17 @@ export function fold(text: string): string {
 }
 
 /**
+ * What a word of a query is looked for in: the folded text, and after it the
+ * other spelling of a word German writes both ways. So "Differenzial" is found
+ * from "different" on as well as from "differenz".
+ */
+export function spellings(text: string): string {
+  const folded = fold(text);
+  const other = folded.replace(/[tz]ial/g, (end) => (end === 'tial' ? 'zial' : 'tial'));
+  return other === folded ? folded : `${folded} ${other}`;
+}
+
+/**
  * The actions that match `query`, best first. Every word of the query must
  * occur in the action's title or id. Runnable actions come before disabled
  * ones, then titles that start with the query, then the rest by title.
@@ -39,7 +50,7 @@ export function paletteEntries(
       const enabled = action.enabled?.() ?? true;
       return { id: action.id, title, shortcut: action.shortcut, enabled, folded: fold(title) };
     })
-    .filter((entry) => words.every((w) => entry.folded.includes(w) || entry.id.toLowerCase().includes(w)));
+    .filter((entry) => words.every((w) => spellings(entry.title).includes(w) || fold(entry.id).includes(w)));
   entries.sort(
     (a, b) =>
       Number(b.enabled) - Number(a.enabled) ||

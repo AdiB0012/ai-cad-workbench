@@ -536,7 +536,8 @@
         <p class="bad" role="alert">{failureMessage(refused.code)} {refused.detail}</p>
       {/if}
       {#if asking}
-        <div class="ask" role="group" aria-labelledby="material-ask">
+        <!-- It may open below what shows of a long form. -->
+        <div class="ask" role="group" aria-labelledby="material-ask" {@attach (ask) => ask.scrollIntoView({ block: 'nearest' })}>
           <p id="material-ask">
             {t(asking === 'delete' ? 'materials.askDelete' : 'materials.askRestore', named())}
           </p>

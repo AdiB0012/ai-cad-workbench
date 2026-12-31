@@ -224,6 +224,10 @@ impl FitTable {
     /// hole showed it.
     fn take(&mut self, value: FitValue, (mm, stand_in): (f64, Option<StandIn>)) {
         *value.slot(self) = mm;
+        if value == FitValue::HoleShrink {
+            // Measured anew, or not shown yet: no print has corrected it.
+            self.hole_shrink_even_mm = 0.0;
+        }
         match stand_in {
             Some(stand_in) => self.not_measured.insert(value, stand_in),
             None => self.not_measured.remove(&value),

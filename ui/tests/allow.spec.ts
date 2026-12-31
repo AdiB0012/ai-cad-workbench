@@ -54,10 +54,12 @@ test('the card for a filament names the part, the old and the new one, as the bu
   await expect(card(page)).toContainText('The assistant wants to make “Motor mount” for ASA in place of PLA. Sizes and print checks depend on that, so it waits for your OK.');
   await expect(card(page)).not.toContainText('delete');
 
-  // The call is what runs, so a click shows it.
+  // The call is what runs, so a click shows it. The buttons stay in sight below it, also in a small window.
+  await page.setViewportSize({ width: 1024, height: 640 });
   await expect(call(page)).toBeHidden();
   await card(page).getByText('The exact call: set_target').click();
   await expect(call(page)).toContainText('"material": "asa"');
+  await expect(card(page).getByRole('button', { name: 'Allow', exact: true })).toBeInViewport({ ratio: 0.95 });
 
   // The next card speaks of the model the build has made, and its call is folded again.
   const allow = card(page).getByRole('button', { name: 'Allow', exact: true });

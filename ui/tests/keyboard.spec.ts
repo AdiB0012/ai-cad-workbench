@@ -251,6 +251,19 @@ test('settings show the section of the project and the six of the app', async ({
   expect(errors).toEqual([]);
 });
 
+test('Ctrl+A marks what a field holds, and nothing of the window outside one', async ({ page }) => {
+  await open(page);
+  const marked = () => page.evaluate(() => document.getSelection()?.toString() ?? '');
+  await page.locator('body').click({ position: { x: 5, y: 300 } });
+  await page.keyboard.press('Control+A');
+  expect(await marked()).toBe('');
+  await page.keyboard.press('Control+K');
+  await page.keyboard.type('fillet');
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('x');
+  await expect(page.locator('dialog input')).toHaveValue('x');
+});
+
 test('the palette answers a key press within 100 ms (NF-05)', async ({ page }) => {
   await open(page);
   // Measured in the page, from the key event to the frame that shows the

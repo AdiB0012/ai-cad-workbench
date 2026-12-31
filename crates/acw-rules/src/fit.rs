@@ -145,6 +145,11 @@ pub struct FitTable {
     pub sliding_mm: f64,
     pub loose_mm: f64,
     pub hole_shrink_mm: f64,
+    /// How much of the hole shrink every hole has alike, whatever its size:
+    /// what the user's prints added to the curve, or took from it (F-904).
+    /// The rest follows the curve ([`FitTable::hole_shrink_at_mm`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hole_shrink_even_mm: f64,
     /// The values of a calibrated table the coupon has not measured, and
     /// what stands in for each. Empty for a full calibration, and for a
     /// default table, none of whose values is measured.
@@ -159,9 +164,13 @@ impl FitTable {
     /// curve Bambu Studio compensates holes by, scaled to that measure
     /// ([`hole_compensation_mm`]). Small holes shrink more than large
     /// ones: on the P1S default, a 4 mm insert hole by 0.202 mm and a
-    /// 22 mm bearing seat by 0.088 mm.
+    /// 22 mm bearing seat by 0.088 mm. What a report on a print added comes
+    /// on top, the same at every size, as a slicer's own hole compensation
+    /// does ([`FitTable::hole_shrink_even_mm`]).
     pub fn hole_shrink_at_mm(&self, d_mm: f64) -> f64 {
-        self.hole_shrink_mm * hole_compensation_mm(d_mm) / hole_compensation_mm(COUPON.peg_mm)
+        let even = self.hole_shrink_even_mm;
+        let curve = hole_compensation_mm(d_mm) / hole_compensation_mm(COUPON.peg_mm);
+        ((self.hole_shrink_mm - even) * curve + even).max(0.0)
     }
 
     /// The clearance per side for a fit class.
@@ -217,7 +226,8 @@ impl FitTable {
     /// - the clearances are zero or more, no larger than
     ///   [`MAX_CLEARANCE_MM`], and grow from press to sliding to loose;
     /// - the hole shrink is zero or more and no larger than
-    ///   [`MAX_HOLE_SHRINK_MM`];
+    ///   [`MAX_HOLE_SHRINK_MM`], and what every hole has alike is no
+    ///   further from zero than that;
     /// - only a calibrated table names values that are not measured, it
     ///   knows at least one ([`FitTable::knows`]), and only the hole shrink
     ///   rests on the peg's room.
@@ -284,6 +294,13 @@ impl FitTable {
             self.loose_mm,
             self.hole_shrink_mm,
         )?;
+        let even = self.hole_shrink_even_mm;
+        if !even.is_finite() || even.abs() > MAX_HOLE_SHRINK_MM {
+            return Err(format!(
+                "hole_shrink_even must be between -{MAX_HOLE_SHRINK_MM} and \
+                 {MAX_HOLE_SHRINK_MM} mm per side, not {even}"
+            ));
+        }
         if self.not_measured.is_empty() {
             return Ok(());
         }
@@ -305,6 +322,11 @@ impl FitTable {
             None => Ok(()),
         }
     }
+}
+
+/// So that a table no print corrected is written as before.
+fn is_zero(mm: &f64) -> bool {
+    *mm == 0.0
 }
 
 /// The value rules of [`FitTable::validate`], shared with the default
@@ -446,6 +468,7 @@ impl DefaultFits {
             sliding_mm: t.sliding.mm,
             loose_mm: t.loose.mm,
             hole_shrink_mm: t.hole_shrink.mm,
+            hole_shrink_even_mm: 0.0,
             not_measured: BTreeMap::new(),
         })
     }

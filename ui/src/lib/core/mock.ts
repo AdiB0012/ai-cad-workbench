@@ -804,13 +804,19 @@ function withFeatures(tool: string, part: PartView, features: FeatureView[], mod
   const change = Math.round((after - volume(part, model.parameters)) * 10) / 10;
   // A feature that is new or changed says when a default table sized it, as in the core (F-501).
   const sized = part.made_for?.target?.calibrated === false ? features.filter((f) => takesFits(f) && !part.features.includes(f)) : [];
+  // A sketch on a face looks out of the part, so a cut that runs forward from it misses (F-101).
+  const onFace = (id: unknown) => 'face' in Object(features.find((f) => f.id === id)?.inputs.on);
+  const misses = features.filter((f) => f.kind === 'extrude' && !part.features.includes(f) && f.inputs.operation === 'cut' && f.inputs.direction !== 'reverse' && onFace(f.inputs.profile));
   const brought = features.find((f) => f.kind === 'import' && !part.features.includes(f));
   return {
     model: next,
     result: {
       ok: true,
       measure: brought ? importMeasure(brought, changed, next) : { volume_mm3: after, volume_change_mm3: change, faces_made: [] },
-      warnings: sized.map((f) => ({ code: 'FIT_UNCALIBRATED', part: part.id, feature: f.id, message: `"${f.id}" is sized by a default fit table` })),
+      warnings: [
+        ...misses.map((f) => ({ code: 'CUTS_NOTHING', part: part.id, feature: f.id, message: 'the cut takes nothing away' })),
+        ...sized.map((f) => ({ code: 'FIT_UNCALIBRATED', part: part.id, feature: f.id, message: `"${f.id}" is sized by a default fit table` })),
+      ],
       affected: [part.id],
       rebuilt: [],
       moves: [],
@@ -1874,6 +1880,8 @@ export interface MockReply {
   thinking?: boolean;
   /** Milliseconds between two pieces. Default 30; a fast cloud model sends one every few. */
   pieceMs?: number;
+  /** How long its calls run, in milliseconds. Default none. */
+  callMs?: number;
   /**
    * The reply starts once this is done, so a test can look at what shows
    * before it however slow its machine is. Default: at once.
@@ -4021,6 +4029,15 @@ export function createMockCore(
     });
     const end = script.end ?? 'done';
     if (end === 'hang') return;
+    const over = every * (script.pieces.length + first + 1);
+    const tools = script.calls?.map(({ tool }) => tool) ?? [];
+    if (tools.length > 0) {
+      reply.timers.push(
+        setTimeout(() => {
+          for (const handler of pieceHandlers) handler({ turn, seq: script.pieces.length + first, text: '', thinking: false, tools });
+        }, over),
+      );
+    }
     reply.timers.push(
       setTimeout(
         () => {
@@ -4030,7 +4047,7 @@ export function createMockCore(
             endReply(turn, end, null, script.calls?.map((call) => ({ place: null, fixes: [], ...call })));
           }
         },
-        every * (script.pieces.length + first + 1),
+        over + (script.callMs ?? 0),
       ),
     );
   }

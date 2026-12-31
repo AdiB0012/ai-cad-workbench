@@ -320,6 +320,7 @@
     margin: 0;
   }
   svg {
+    box-sizing: border-box;
     display: block;
     width: 100%;
     border: 1px solid var(--card-line);

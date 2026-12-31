@@ -99,6 +99,10 @@ pub struct Field {
     /// When the field counts at all ([`crate::ready::fill::Form::holds`]).
     #[serde(default)]
     pub when: Option<String>,
+    /// When nothing of the part goes by it, a condition as `when` is: the
+    /// form does not ask, and sizes that name it go by what it starts with.
+    #[serde(default)]
+    pub spare: Option<String>,
     /// What it is: the reason its parameter keeps.
     pub why: Words,
 }

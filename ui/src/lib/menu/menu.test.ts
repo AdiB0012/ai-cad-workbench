@@ -10,6 +10,7 @@ import {
   bodyAfter,
   choicesOf,
   componentPoints,
+  screwAt,
   cutsAway,
   formFor,
   formsFor,
@@ -644,6 +645,10 @@ describe("the tool bar's forms", () => {
     const screws = send(form, part, { kind: 'clearance', size: 'M3', at: 'motor/mount.holes' });
     expect(screws).toMatchObject({ on: { face: 'base.end' }, at: { component: 'motor', item: 'mount.holes' } });
     expect(holds(tool('add_hole').input, screws)).toBe(true);
+    // Its screws say the size, for a hole that takes one.
+    const size = (at: string, kind: string) => screwAt({ at, kind }, componentPoints(part, library), library);
+    expect(['clearance', 'heat_insert', 'bearing_seat', 'plain'].map((kind) => size('motor/mount.holes', kind))).toEqual(['M3', 'M3', '', '']);
+    expect([size('motor/shaft', 'clearance'), size('', 'clearance'), size('steering/mount.holes', 'clearance')]).toEqual(['', '', '']);
     // An undo that takes the motor away leaves the form asking for positions.
     expect(stillOffered(form, PART, { at: 'motor/shaft' }).at).toEqual(['', '']);
     expect(stillOffered(form, part, { at: 'motor/shaft' }).at).toBe('motor/shaft');

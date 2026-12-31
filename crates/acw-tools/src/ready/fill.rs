@@ -191,7 +191,11 @@ impl<'r> Form<'r, '_> {
     ) -> Result<Self, ToolError> {
         let recipe = self.recipe;
         for field in &recipe.fields {
-            if self.holds(field.when.as_deref())? {
+            if field.spare.is_some() && self.holds(field.spare.as_deref())? {
+                let asked = self.fields.len();
+                self.ask(field, None, library)?;
+                self.fields.truncate(asked);
+            } else if self.holds(field.when.as_deref())? {
                 self.ask(field, values.get(&field.id), library)?;
             }
         }

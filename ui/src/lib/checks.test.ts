@@ -91,7 +91,7 @@ describe('the words for a check result (F-504)', () => {
     );
     const pass: CheckResult = { check: 'min_wall', status: 'pass', value_mm: 4, limit_mm: 0.84, faces: [] };
     expect(resultLabel(pass)).toBe('Minimum wall');
-    expect(resultDetail(pass)).toBe('The thinnest wall is 4.00 mm; from 0.84 mm a wall prints well.');
+    expect(resultDetail(pass)).toBe('Within a layer the thinnest wall is 4.00 mm; from 0.84 mm a wall prints well.');
     // No face stands like a wall, or each ray met a corner: the core measures nothing.
     expect(resultDetail({ check: 'min_wall', status: 'pass', limit_mm: 0.84, faces: [] })).toBe(
       'No wall is thinner than 0.84 mm.',
@@ -117,7 +117,7 @@ describe('the words for a check result (F-504)', () => {
       "fin.start is thinner than the nozzle's 0.40 mm, 0.30 mm at the thinnest, and does not print.",
     );
     expect(resultDetail({ ...fail, status: 'pass', value_mm: 4, faces: [] })).toBe(
-      'The thinnest detail is 4.00 mm; the nozzle draws down to 0.40 mm.',
+      'Within a layer the thinnest detail is 4.00 mm; the nozzle draws down to 0.40 mm.',
     );
     expect(statusName('fail')).toBe('Fail');
   });

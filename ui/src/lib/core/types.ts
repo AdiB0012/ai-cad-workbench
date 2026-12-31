@@ -825,6 +825,8 @@ export interface SlotView {
   brought_by: string | null;
   /** While it waits: what a part holds that would do for it, and why that is not in it. */
   beside: BesideView | null;
+  /** Why the component that was put into it by itself is not in its place any more: moved in Balance, for one. */
+  moved: Pick<BesideView, 'why' | 'off_mm'> | null;
   /** The component of the library the layout proposes, by its id. */
   proposed: string | null;
   /** Its place as `place_part@1` takes it, without the component. */
@@ -4323,13 +4325,16 @@ export interface ChatAbilities {
 
 /**
  * `agent:stream`: one piece of a reply, or word that the model has started
- * to reason (`thinking`, with no text). `seq` counts the turn's pieces from 0.
+ * to reason (`thinking`) or that the calls of the reply run now (`tools`),
+ * with no text. `seq` counts the turn's pieces from 0.
  */
 export interface Piece {
   turn: number;
   seq: number;
   text: string;
   thinking: boolean;
+  /** The tools the reply called, in order. Absent before that. */
+  tools?: string[];
 }
 
 export type SliceName = keyof Slices;

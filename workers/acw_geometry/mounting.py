@@ -22,6 +22,11 @@ mounting face, and says for each mounting hole:
 shaft, how much of the part is where they are, on both sides of the mounting
 face.
 
+`tight_mm` gives how far the part reaches into its body, its ears, its boss or
+its housing, across, where that is too little to be in the way: a pocket drawn
+narrower than the motor's can. Left out where it does not. A shaft and a rod
+are left out, since a press fit on one is meant.
+
 These are measurements. What they mean for the check is the core's to say.
 """
 
@@ -54,10 +59,16 @@ RINGS = (1.0, 1.5)
 HELD = 0.5
 # Two faces of the part within this of each other are one level (mm).
 LEVEL_MM = 0.05
-# How far the pin and what the component takes up are drawn in, so a snug
-# hole is no obstacle (mm to a side).
+# How far the pin is drawn in, and what the component takes up, so that an
+# opening of its own size is no obstacle (mm to a side).
 SNUG_MM = 0.02
+# What reaches further into the component than this is in the way.
 SLACK_MM = 0.2
+# The pieces that do not give and that no fit presses into a part, how close
+# the reach into them is told, and what is noise of the kernel (mm3).
+RIGID = ("body", "ears", "boss", "housing")
+TELL_MM = 0.01
+NOISE_MM3 = 0.5
 # How far off a hole may be and still count as made for this one, and how
 # wide, in widths of the pin.
 NEAR = 2.0
@@ -95,12 +106,37 @@ def measure(bodies: list[TopoDS_Shape], stands: gp_Ax3, solid: dict[str, Any],
     bores = [bore for body in moved for bore in _bores(body)]
     holes = [_hole(hole["id"], hole["at_mm"], pins[hole["id"]], rays, bores)
              for hole in solid.get("holes", []) if hole["id"] in pins]
-    blocked = {}
-    for name, shape in pieces(solid, SLACK_MM).items():
-        volume = sum(_shared(body, shape) for body in moved)
-        if volume > 0:
-            blocked[name] = volume
-    return {"holes": holes, "in_the_way_mm3": blocked}
+    # What is free of the part as wide as it is, is so when it is thinner.
+    met = {name for name, volume in _taken(moved, solid, SNUG_MM).items() if volume > 0}
+    blocked = {name: volume for name, volume in _taken(moved, solid, SLACK_MM, met).items() if volume > 0}
+    tight = {name: _reach(moved, solid, name) for name in sorted(met.intersection(RIGID) - blocked.keys())}
+    return {"holes": holes, "in_the_way_mm3": blocked,
+            "tight_mm": {name: reach for name, reach in tight.items() if reach is not None}}
+
+
+def _taken(bodies: list[TopoDS_Shape], solid: dict[str, Any], slack_mm: float,
+           only: set[str] | None = None) -> dict[str, float]:
+    """How much of the part's `bodies` is where each piece of the component
+    is, `slack_mm` thinner to a side (mm3)."""
+    if only is not None and not only:
+        return {}
+    return {name: sum(_shared(body, shape) for body in bodies)
+            for name, shape in pieces(solid, slack_mm).items() if only is None or name in only}
+
+
+def _reach(bodies: list[TopoDS_Shape], solid: dict[str, Any], name: str) -> float | None:
+    """How far the part's `bodies` reach into the piece `name`, which is free
+    of them when it is `SLACK_MM` thinner to a side. None for noise."""
+    if _taken(bodies, solid, SNUG_MM, {name}).get(name, 0.0) <= NOISE_MM3:
+        return None
+    low, high = round(SNUG_MM / TELL_MM), round(SLACK_MM / TELL_MM)
+    while high - low > 1:
+        middle = (low + high) // 2
+        if _taken(bodies, solid, middle * TELL_MM, {name}).get(name, 0.0) > 0:
+            low = middle
+        else:
+            high = middle
+    return round(high * TELL_MM, 6)
 
 
 def _spans(rays: list[IntCurvesFace_ShapeIntersector], x: float, y: float) -> list[Span]:

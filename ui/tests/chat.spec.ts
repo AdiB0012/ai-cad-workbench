@@ -160,6 +160,46 @@ test('the chat follows a reply until the user scrolls up, and a new message goes
   await expect.poll(fromEnd).toBeLessThan(2);
 });
 
+test('one turn of the wheel leaves the end of a growing reply, also while the browser glides (F-200)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  const list = conversation(page);
+  const fromEnd = () => list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await page.evaluate((pieces) => window.__acwMockCore?.scriptReply({ pieces, pieceMs: 10 }), Array.from({ length: 150 }, (_, n) => `Line ${n}.\n\n`));
+  await box(page).fill('Tell me more.');
+  await box(page).press('Enter');
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
+  // Neither a swipe to the side nor a wheel that a box inside the list takes for itself goes up in it.
+  const goesOn = async () => {
+    const before = await list.evaluate((el) => el.scrollTop);
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(before + 100);
+  };
+  await list.evaluate((el) => el.dispatchEvent(new WheelEvent('wheel', { deltaX: -80, deltaY: -5, bubbles: true })));
+  await goesOn();
+  const inner = await list.evaluate((el) => {
+    const box = el.lastElementChild!.appendChild(document.createElement('div'));
+    const long = box.appendChild(document.createElement('div'));
+    Object.assign(box.style, { height: '20px', overflow: 'auto' });
+    long.style.height = '200px';
+    box.scrollTop = 50;
+    long.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    return box.scrollTop;
+  });
+  expect(inner).toBe(50);
+  await goesOn();
+  // The first small step of a glide, still within what counts as the end.
+  await list.evaluate((el) => {
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    el.scrollBy({ top: -6 });
+  });
+  const top = await list.evaluate((el) => el.scrollTop);
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'done');
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(top);
+  // Down to the end again, it goes on with what comes.
+  await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+  await expect.poll(fromEnd).toBeLessThan(2);
+});
+
 test('what starts or goes on with a reply brings the chat to its end, and so does another conversation (F-200)', async ({ page }) => {
   await open(page);
   await openGearbox(page);
@@ -299,6 +339,26 @@ test('the chat goes on following a reply when something above the message box go
   await expect(messages(page).nth(3)).toHaveAttribute('data-state', 'done');
   await expect(messages(page).nth(3).getByText('It holds the motor.')).toBeInViewport({ ratio: 1 });
   await expect.poll(fromEnd).toBeLessThan(2);
+});
+
+test('while a tool runs for long, the reply names it (F-202)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  const calls = [{ id: 'call-1', tool: 'get_model_summary', input: {}, state: 'ok' as const, code: null, detail: null }];
+  await page.evaluate((script) => {
+    window.__acwMockCore?.scriptReply(script);
+    window.__acwMockCore?.scriptReply({ pieces: ['The base is 4 mm thick.'] });
+  }, { pieces: ['Let me look.'], calls, callMs: 1500 });
+  await box(page).fill('How thick is the base?');
+  await box(page).press('Enter');
+  const tools = messages(page).nth(1).getByRole('list', { name: 'Tools the assistant used' });
+  await expect(tools).toHaveAttribute('aria-busy', 'true');
+  await expect(tools.getByRole('listitem').first()).toHaveText('get_model_summary');
+  await expect(tools.getByRole('status')).toHaveText('Running…');
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'streaming');
+  // Then it says what came of it.
+  await expect(tools.getByRole('listitem')).toHaveText([/get_model_summary\s*done/]);
+  await expect(tools).not.toHaveAttribute('aria-busy');
 });
 
 test('a reply shows the tools it called, and the turn goes on with their results', async ({ page }) => {

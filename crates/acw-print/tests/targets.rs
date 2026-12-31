@@ -51,6 +51,7 @@ fn calibrated(printer: &str, material: &str) -> FitTable {
         sliding_mm: 0.17,
         loose_mm: 0.33,
         hole_shrink_mm: 0.15,
+        hole_shrink_even_mm: 0.0,
         not_measured: Default::default(),
     }
 }
@@ -293,6 +294,7 @@ fn a_calibrated_table_takes_the_default_ones_place() {
 fn a_calibration_that_measured_less_is_no_one_to_move_to() {
     let without = |values: &[FitValue]| FitTable {
         hole_shrink_mm: 0.12,
+        hole_shrink_even_mm: 0.0,
         not_measured: values.iter().map(|v| (*v, StandIn::Default)).collect(),
         ..calibrated(P1S, "petg")
     };

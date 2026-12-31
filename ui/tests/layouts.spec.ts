@@ -167,6 +167,37 @@ test('a place takes the component that is chosen, in one step', async ({ page })
   expect(errors).toEqual([]);
 });
 
+test('a component that was moved keeps its place in the list, without the tick, and says how far', async ({ page }) => {
+  const { errors } = await startCar(page);
+  const battery = slot(page, 'battery');
+  await battery.getByRole('button', { name: /Put in.*Battery/ }).click();
+  await expect(battery.locator('.mark.ok')).toBeVisible();
+  await page.evaluate(async () => {
+    const core = window.__acwMockCore!;
+    const { slices } = await core.invoke('project_snapshot');
+    await core.invoke('edit_call', { tool: 'nudge_part', input: { place: 'battery', by_mm: [119, 0, 0] }, label: 'Forward', based_on: slices.project!.revision });
+  });
+  await expect(battery).toContainText('It stands 119.00 mm away from this place.');
+  await expect(battery).toHaveAttribute('data-filled', 'true');
+  await expect(battery.locator('.mark.ok')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('a project of bought parts alone says what the app can tell of it (F-600, F-802)', async ({ page }) => {
+  const { errors } = await startCar(page);
+  await slot(page, 'battery').getByRole('button', { name: /Put in.*Battery/ }).click();
+  await expect(slot(page, 'battery')).toHaveAttribute('data-filled', 'true');
+  await page.keyboard.press('Control+1');
+  // Nothing of it is printed, so no part has a check, now or later.
+  const checks = page.getByRole('region', { name: 'Checks and history' });
+  await checks.getByRole('tab', { name: /^Checks/ }).click();
+  await expect(checks).toContainText('Nothing to print yet, so no part has a check.');
+  await page.keyboard.press('Control+4');
+  await expect(panel(page)).toContainText('Nothing to weigh yet: the project has bought parts only.');
+  await expect(panel(page)).not.toContainText('No parts yet.');
+  expect(errors).toEqual([]);
+});
+
 test('a place without a proposal offers what the library has for it', async ({ page }) => {
   const { errors } = await startCar(page);
   const row = slot(page, 'differential');

@@ -84,6 +84,17 @@ describe('command palette', () => {
     expect(paletteEntries(actions, 'andern', accented, 'de')).toHaveLength(1);
   });
 
+  it('finds a word that German writes with t or z, while it is typed and either way', () => {
+    const actions = new Actions();
+    actions.register({ id: 'x', label: () => 'settings.close', run: () => {} });
+    for (const title of ['Differenzialgehäuse einfügen', 'Differential housing']) {
+      const named = (key: MessageKey) => (key === 'settings.close' ? title : en[key]);
+      for (const typed of ['differ', 'different', 'differential', 'differenz', 'Differenzial']) {
+        expect(paletteEntries(actions, typed, named, 'de'), `${typed} in ${title}`).toHaveLength(1);
+      }
+    }
+  });
+
   it('reflects the state at the time it is asked', () => {
     const { actions, view } = shell();
     const enabled = () => paletteEntries(actions, 'minimize project', t, 'en')[0]?.enabled;

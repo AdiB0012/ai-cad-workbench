@@ -7,7 +7,7 @@ import type { LayoutView, PartChecks, PartView, ToolWarning } from './core/types
 import { sizeNumber, unmeasuredText } from './component-text';
 import { fitsDetail, fitsLabel, waitingDetail } from './fits';
 import { isMessageKey, t } from './i18n/index.svelte';
-import { featureName, partName, pathName, readable } from './names.svelte';
+import { featureName, isCutFace, partName, pathName, readable } from './names.svelte';
 import { plainMessage } from './refusal';
 
 /** One warning as the window shows it. */
@@ -56,6 +56,8 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
     }
     case 'LOFT_SWINGS':
       return say('warn', t('warning.loft.label'), t('warning.loft.text', names));
+    case 'CUTS_NOTHING':
+      return say('warn', t('warning.idle.label'), t('warning.idle.text', names));
     case 'TRAILING_EDGE_THIN':
       return say('warn', t('warning.tail.label'), t('warning.tail.text', names));
     case 'GEAR_UNDERCUT':
@@ -65,7 +67,7 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
     case 'ORIENTATION_LOST':
       return say('warn', t('warning.lies.label'), t('warning.lies.text', names));
     case 'REF_MOVED':
-      return say('warn', t('warning.moved.label'), t('warning.moved.text', names));
+      return say('warn', t('warning.moved.label'), t(isCutFace(reference) ? 'warning.moved.cut' : 'warning.moved.text', names));
     case 'REF_CHECK_SKIPPED':
       return say('note', t('warning.skipped.label'), t('warning.skipped.text', names));
     case 'AS_MODELED':
@@ -155,6 +157,10 @@ function swapNote({ code, part = '', feature: id = '', reference = '', mm }: Too
     case 'SWAP_IN_THE_WAY': {
       const piece = `swap.piece.${reference}`;
       return say('warn', t('warning.swap.inTheWay.label'), t('warning.swap.inTheWay.text', { ...names, piece: t(isMessageKey(piece) ? piece : 'swap.piece.body') }));
+    }
+    case 'SWAP_TIGHT': {
+      const piece = `swap.piece.${reference}`;
+      return say('warn', t('warning.swap.tight.label'), t('warning.swap.tight.text', { ...names, piece: t(isMessageKey(piece) ? piece : 'swap.piece.body') }));
     }
     case 'SWAP_HITS':
       return mm === undefined

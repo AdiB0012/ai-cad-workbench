@@ -6,7 +6,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { HATCHES } from '../lib/viewport/cut';
   import type { Cutting } from '../lib/viewport/cutting.svelte';
-  import { AXES, axisOf, type Axis } from '../lib/viewport/section';
+  import { AXES, axisOf, placeText, type Axis } from '../lib/viewport/section';
   import ActionButton from './ActionButton.svelte';
 
   interface Props {
@@ -23,7 +23,7 @@
 
   const section = $derived(cutting.section);
   const axis = $derived(section && axisOf(section));
-  const value = $derived(t('viewport.sectionValue', { value: (section?.at ?? 0).toFixed(2) }));
+  const value = $derived(t('viewport.sectionValue', { value: placeText(section?.at ?? 0) }));
   const named = $derived(things.length > MOST + 1 ? things.slice(0, MOST) : things);
 
   /** The swatch as the view fills the cut: its colour with the lines across it, or empty where the cut has no inside. */

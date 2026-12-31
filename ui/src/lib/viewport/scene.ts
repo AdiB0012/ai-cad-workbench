@@ -592,7 +592,7 @@ export class ViewportScene {
       drawn.group.visible = !this.hidden.has(key);
       return;
     }
-    const away = drawn.waiting || this.replaced.has(key) || clash !== null;
+    const away = drawn.waiting || this.replaced.has(key) || (clash !== null && !this.stuck(key));
     const map = drawn.standard ? null : this.overhang.material(key, away);
     // On the overhang map a part nobody knows the print direction of has no colour: it steps back.
     const dim = away || (this.overhang.shown && !drawn.standard && map === null);
@@ -609,6 +609,12 @@ export class ViewportScene {
     }
     drawn.smooth.wanted = this.smoothLines !== 'hidden';
     drawn.group.visible = !this.hidden.has(key);
+  }
+
+  /** Whether the finding in view is about this body and draws it solid. */
+  private stuck(key: string): boolean {
+    const clash = this.clash.shown;
+    return !!clash?.solid && clash.things[0].has(key);
   }
 
   /**
@@ -677,8 +683,9 @@ export class ViewportScene {
   }
 
   /**
-   * Shows the collision `drawing` (F-112): its two things see-through, what
-   * they share or the gap between them marked, and every other body faint.
+   * Shows the collision `drawing` (F-112): its two things see-through, or
+   * the first one solid, what they share or the gap between them marked, and
+   * every other body faint.
    * `null` draws the model as it was.
    */
   setClash(drawing: ClashDrawing | null): void {
@@ -693,12 +700,13 @@ export class ViewportScene {
     this.requestRender();
   }
 
-  /** The collision in view: its bodies, the faint ones, its marked faces and the triangles of what its things share, for tests. */
-  get clashing(): { things: number; faint: number; faces: number; triangles: number } | null {
+  /** The collision in view: its solid bodies where it has any, all its bodies, the faint ones, its marked faces and the triangles of what its things share, for tests. */
+  get clashing(): { solid?: number; things: number; faint: number; faces: number; triangles: number } | null {
     const clash = this.clash.shown;
     if (!clash) return null;
     const about = this.shown().filter(([key]) => clash.things.some((keys) => keys.has(key))).length;
-    return { things: about, faint: this.shown().length - about, faces: this.clashMarks.length, triangles: (clash.shape?.mesh.triangles.length ?? 0) / 3 };
+    const solid = clash.solid ? { solid: this.shown().filter(([, { mesh }]) => mesh.material === this.faces || mesh.material === this.standardFaces).length } : {};
+    return { ...solid, things: about, faint: this.shown().length - about, faces: this.clashMarks.length, triangles: (clash.shape?.mesh.triangles.length ?? 0) / 3 };
   }
 
   /**
@@ -895,7 +903,7 @@ export class ViewportScene {
       // A collision in view is about two things: the faint ones beside them have no cut to look at.
       const model = this.shown().filter(([key]) => !clash || clash.things.some((keys) => keys.has(key)));
       for (const [key, { mesh, group, parsed, waiting, standard }] of model) {
-        const seeThrough = this.transparent || waiting || this.replaced.has(key) || clash !== null;
+        const seeThrough = this.transparent || waiting || this.replaced.has(key) || (clash !== null && !this.stuck(key));
         bodies.push({
           key,
           mesh: parsed,

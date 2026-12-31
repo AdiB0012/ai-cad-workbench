@@ -182,7 +182,7 @@
   </p>
   {#if print}<FailedPrint {print} part="below" />{/if}
   {#if shown}
-    <PreviewList />
+    <PreviewList about={fixedPart(view)} />
     <div class="foot decide">
       <ActionButton id="fix.back" variant="text" tone="secondary" />
       <ActionButton id="fix.accept" variant="text" tone="primary" />

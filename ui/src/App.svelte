@@ -50,7 +50,7 @@
   import { CoreState } from './lib/core-state.svelte';
   import { registerFirstRunActions } from './lib/first-run';
   import { locale, setLocale, systemLocale, t, type MessageKey } from './lib/i18n/index.svelte';
-  import { isTextField, offersReload, runShortcut } from './lib/keyboard';
+  import { isTextField, marksThePage, offersReload, runShortcut } from './lib/keyboard';
   import { registerLayoutActions, registerLayoutRows } from './lib/layout-actions';
   import { registerDesignActions } from './lib/menu/design-bar';
   import { EditMenu } from './lib/menu/edit-menu.svelte';
@@ -208,8 +208,6 @@
   // registered once, so on a change of mode they leave the one panel before
   // they show in the other.
   const printing = $derived(view.mode === 'print');
-  /** How high the printer's card is, which covers the lower end of Print prep's lists. */
-  let cardHeight = $state(0);
   /** How high the panel below the model is, which the card of a compared version keeps clear of. */
   let belowHeight = $state(0);
   let printsIn = $state<'tree' | 'side'>('tree');
@@ -384,8 +382,9 @@
   });
 
   // The pieces of a part stand nowhere by themselves, so a change that cuts
-  // one, or puts it together again, shows in Design mode (F-803, F-205).
-  const showsSplit = $derived(coreState.pendingChange !== null && changesSplit(coreState.pendingChange));
+  // one, or puts it together again, shows in Design mode (F-803, F-205),
+  // unless it places several parts too: those lie inside each other there.
+  const showsSplit = $derived(coreState.pendingChange !== null && !showsPlaced && changesSplit(coreState.pendingChange));
   $effect.pre(() => {
     if (showsSplit) untrack(() => (view.mode = 'design'));
   });
@@ -474,7 +473,8 @@
     if (event.defaultPrevented || event.isComposing || event.repeat) {
       return;
     }
-    if (runShortcut(event, { inTextField: isTextField(event.target) }, actions, view, coreState.picking)) {
+    const inTextField = isTextField(event.target);
+    if (runShortcut(event, { inTextField }, actions, view, coreState.picking) || marksThePage(event, inTextField)) {
       event.preventDefault();
     }
   }
@@ -525,6 +525,8 @@
   {/if}
 {/snippet}
 
+{#snippet printerCard()}<PrinterCard />{/snippet}
+
 <div class="app" data-theme={view.theme}>
   <Header />
   <div class="body" class:starting class:planning class:beside={view.planChat}>
@@ -537,7 +539,7 @@
       title="panel.project"
       minimizedLabel="panel.project.minimized"
       icon="cube"
-      foot={printing ? cardHeight + 16 : 0}
+      foot={printing ? printerCard : undefined}
     >
       <!-- One for both modes: what the user began in it stays when the mode changes. -->
       {#if view.mode === 'design' || view.mode === 'assemble'}<StartingLayout />{/if}
@@ -546,7 +548,6 @@
       <div class:prep={printing}>
         {#if printing}<PrintPanel />{/if}
         <ProjectTree prints={!printing && printsIn === 'tree'} />
-        {#if printing}<div class="card" bind:clientHeight={cardHeight}><PrinterCard /></div>{/if}
       </div>
     </SidePanel>
     <main class="centre">
@@ -644,18 +645,10 @@
   .body.planning.beside > :global(aside.right) {
     visibility: visible;
   }
-  /* The printer's card stands at the panel's foot, also while the lists scroll. */
   .prep {
-    min-height: 100%;
     display: flex;
     flex-direction: column;
     gap: 14px;
-  }
-  .card {
-    position: sticky;
-    bottom: -4px;
-    margin-top: auto;
-    background: var(--well);
   }
   .chat {
     flex: 1;

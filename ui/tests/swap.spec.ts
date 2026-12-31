@@ -107,6 +107,22 @@ test('what no longer fits is said before the swap, and the assistant repairs it 
   expect(errors).toEqual([]);
 });
 
+test('a right-click on a component is about it, also while its whole part is picked (F-120, F-405)', async ({ page }) => {
+  const { errors } = await openMounted(page);
+  // As right after a ready-made mount was added.
+  await panel(page).getByRole('button', { name: 'Motor mount', exact: true }).first().click();
+  const picked = page.getByRole('region', { name: 'Selection' });
+  await expect(picked).toContainText('Motor mount');
+  await page.keyboard.press('f');
+  // The motor stands on the middle of the plate, so it is what reaches highest there.
+  const [x, y] = await page.evaluate(() => window.__acwScene!.screenPoint([25, 0, window.__acwScene!.extent('z')![1]]) as [number, number]);
+  await canvas(page).click({ button: 'right', position: { x, y } });
+  await expect(page.getByRole('menuitem', { name: 'Swap for another…' })).toBeVisible();
+  await expect(picked).toContainText('Motor');
+  await page.keyboard.press('Escape');
+  expect(errors).toEqual([]);
+});
+
 test('a kind with one component only says where more come from', async ({ page }) => {
   const { errors } = await openMounted(page);
   await edit(page, 'add_component', { id: 'receiver', intent: 'It listens', component: 'flysky-fs-ia6b', on: { plane: 'XY' }, at_mm: [0, 0] });

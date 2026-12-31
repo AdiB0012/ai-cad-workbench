@@ -225,8 +225,8 @@ fn a_table_takes_the_value_that_makes_the_feature_fit() {
         ..report("inserts", insert, TooTight)
     };
     let next = correct_table(&t, &[measured]).unwrap();
-    // 0.302 x 0.18615 / 0.20215 = 0.278 at 6 mm.
-    assert_eq!(next.table.hole_shrink_mm, 0.278);
+    // It lost 0.302 mm per side, 0.1 mm more than the table's 0.202 mm.
+    assert_eq!(next.table.hole_shrink_mm, 0.286);
     assert_eq!(next.values, [FitValue::HoleShrink]);
     assert_eq!(next.corrects, ["inserts"]);
     assert!(next.leaves.is_empty());
@@ -276,8 +276,8 @@ fn features_on_one_value_must_agree() {
         },
     ];
     let next = correct_table(&t, &both).unwrap();
-    // 0.314 x 0.18615 / 0.21415 = 0.273 at 6 mm, more than one step.
-    assert_eq!(next.table.hole_shrink_mm, 0.273);
+    // It lost 0.314 mm per side, 0.1 mm more than the table's 0.214 mm.
+    assert_eq!(next.table.hole_shrink_mm, 0.286);
     assert_eq!(next.corrects, ["inserts", "threads"]);
     assert!(next.is_recommended());
 
@@ -304,6 +304,41 @@ fn features_on_one_value_must_agree() {
     let left: Vec<&str> = next.leaves.iter().map(|(f, _)| f.as_str()).collect();
     assert_eq!(left, ["inserts", "threads"]);
     assert!(!next.is_recommended());
+}
+
+/// ACW-270: a 608 seat that is too tight gets the same from the table as
+/// from a correction of its part, 0.05 mm per side, and so does an insert's
+/// hole beside it. A share of the curve gave the seat 0.047 mm on the
+/// diameter and the insert's hole 0.109 mm.
+#[test]
+fn the_table_corrects_a_hole_as_much_as_its_part_would() {
+    let t = pla();
+    let seat = |table: &FitTable| hole(builtin().unwrap(), HoleKind::BearingSeat, "608", table);
+    let insert = |table: &FitTable| hole(builtin().unwrap(), HoleKind::HeatInsert, "M3", table);
+    let basis = on_hole(HoleKind::BearingSeat, "608", &t);
+    for (verdict, by) in [(TooTight, 0.1), (TooLoose, -0.1)] {
+        let next = correct_table(&t, &[report("seat", basis, verdict)]).unwrap();
+        let own = basis.corrected(verdict, None).unwrap().unwrap();
+        let part = t.with_value(FitValue::HoleShrink, basis.at_mm, own);
+        let moved = |now: f64, was: f64| ((now - was - by) * 1e3).round();
+        let was = seat(&t).unwrap().diameter_mm;
+        assert_eq!(moved(seat(&part).unwrap().diameter_mm, was), 0.0);
+        assert_eq!(moved(seat(&next.table).unwrap().diameter_mm, was), 0.0);
+        let was = insert(&t).unwrap().diameter_mm;
+        assert_eq!(moved(insert(&next.table).unwrap().diameter_mm, was), 0.0);
+        next.table.validate().unwrap();
+        // A second report counts from there.
+        let basis = on_hole(HoleKind::BearingSeat, "608", &next.table);
+        assert_eq!(basis.per_side_mm, own);
+        let back = if verdict == TooTight {
+            TooLoose
+        } else {
+            TooTight
+        };
+        let again = correct_table(&next.table, &[report("seat", basis, back)]).unwrap();
+        assert_eq!(again.table.hole_shrink_mm, t.hole_shrink_mm);
+        assert_eq!(again.table.hole_shrink_even_mm, 0.0);
+    }
 }
 
 /// Holes of any size move the table alike: by one step of the coupon, or

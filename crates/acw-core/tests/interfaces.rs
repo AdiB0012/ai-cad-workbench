@@ -512,7 +512,7 @@ fn a_part_says_why_the_interface_has_no_place_in_it() {
     let nowhere = ChangeSet::default().remove_placement("chassis");
     let by_face = place(
         "chassis",
-        json!({ "part": "chassis", "anchor": { "face": "body.start" },
+        json!({ "part": "chassis", "anchor": { "face": "body.side[r.south]" },
                 "on": { "skeleton": "floor" } }),
     );
     let twice = place(
@@ -532,7 +532,7 @@ fn a_part_says_why_the_interface_has_no_place_in_it() {
             "chassis",
             by_face,
             "at.interface",
-            "held at \"chassis\" by its own face",
+            "only a build tells where that one lies",
         ),
         ("chassis", twice, "at.interface", "stands in 2 places"),
         ("motor_mount", two_ways, "at.interface", "in two ways"),
@@ -555,6 +555,33 @@ fn a_part_says_why_the_interface_has_no_place_in_it() {
     );
     let state = changed(&car, same);
     assert_eq!(request(&state, "motor_mount"), request(&car, "motor_mount"));
+}
+
+/// The place form holds a part by the face that was clicked. A flat end of an
+/// extrusion lies where the sketch and the distance say, so the part can still
+/// take its side of the interface.
+#[test]
+fn a_part_that_stands_on_its_own_end_takes_its_side_of_the_interface() {
+    let car = car();
+    let stands = |anchor: Value| {
+        let held = placement(json!({
+            "part": "chassis", "anchor": anchor, "on": { "skeleton": "floor" }
+        }));
+        changed(&car, ChangeSet::default().set_placement("chassis", held))
+    };
+    // On its underside it stands as it does by its origin.
+    let under = stands(json!({ "face": "body.start" }));
+    assert_eq!(request(&under, "chassis"), request(&car, "chassis"));
+    // On its top it stands upside down, 10 mm lower in its own space, and the
+    // deck goes through the face that is above then.
+    let mut above = stands(json!({ "face": "body.end" }));
+    let graph = plate("chassis", hole("base", "body.start", json!({})));
+    above
+        .apply(&ChangeSet::default().set_part("chassis", graph))
+        .unwrap();
+    let seat = &last(&above, "chassis")["seat"];
+    assert_eq!(vector(&seat["origin_mm"])[2], 0.0);
+    assert_eq!(vector(&seat["normal"]), [0.0, 0.0, -1.0]);
 }
 
 #[test]

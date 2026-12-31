@@ -109,7 +109,14 @@ from acw_geometry.cache import mesh_folder
 from acw_geometry.component import generate as build_component
 from acw_geometry.facets import free_form, open_faces
 from acw_geometry.flat import plane_of
-from acw_geometry.freeform import area_of, intricate, rough_volume_of, volume_of, with_spline_sides
+from acw_geometry.freeform import (
+    SHARE,
+    area_of,
+    intricate,
+    rough_volume_of,
+    volume_of,
+    with_spline_sides,
+)
 from acw_geometry.guided import Guide, GuideError, line_along
 from acw_geometry.hollow import NoTube, NoWall, hollow
 from acw_geometry.imported import ORIGINS, UP, Import, Stands, Unreadable
@@ -3969,6 +3976,16 @@ def _states(features: list[dict[str, Any]]) -> Iterator[tuple[str, Replay]]:
             yield f["id"], state
 
 
+def _cuts_nothing(before: TopoDS_Shape, after: TopoDS_Shape) -> bool:
+    """Whether a cut left the body as it was. Nearly every cut adds a face, so
+    the volumes, which take the kernel long on a smooth body, are asked for
+    only when it did not."""
+    if len(subshapes(after, TopAbs_FACE)) > len(subshapes(before, TopAbs_FACE)):
+        return False
+    volume = _volume(before)
+    return volume - _volume(after) <= max(CUT_MM3, volume * SHARE)
+
+
 def _touches(state: Replay) -> Touches:
     return Touches(body.shape for body in state.bodies.values())
 
@@ -4027,10 +4044,13 @@ def _build(state: Replay, i: int, f: Any) -> None:
     if handler is None:
         raise RebuildError("INVALID_INPUT", fid,
                            f"this worker build does not replay {kind!r} features yet")
+    cut = state.bodies.get(f.get("body", "main")) if f.get("operation") == "cut" else None
+    before = cut.shape if cut else None
     try:
         handler(state, f)
         for body in state.bodies.values():
             body.check(fid)
+        idle = cut is not None and before is not None and _cuts_nothing(before, cut.shape)
         if kind != "sketch":
             state.settle(fid)
     except (RebuildError, MemoryError):  # Too little memory is no fault of the feature.
@@ -4047,6 +4067,8 @@ def _build(state: Replay, i: int, f: Any) -> None:
         made["swing"] = state.swings[fid]
     if fid in state.followed:
         made["guides"] = state.followed[fid]
+    if idle:
+        made["cuts_nothing"] = True
     state.features.append(made)
 
 
@@ -4106,6 +4128,9 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     swings out where it does so most for the loft's thickness, and between
     which two profiles (`acw_geometry.swing`). Where that cannot be measured
     there is no `swing`, and the rebuild still counts.
+
+    A cut that takes nothing away from its body has `cuts_nothing` in its
+    entry: it lies beside the body, and the core says so.
 
     With an `orientation`, the result says beside the bodies as modeled how
     the part prints: which way is up and the box of the turned part, or why

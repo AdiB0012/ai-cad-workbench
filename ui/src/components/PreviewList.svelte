@@ -18,6 +18,7 @@
     title,
     empty,
     rows: given,
+    about = null,
   }: {
     /** What the list is headed, in place of "Preview, not applied". */
     title?: string;
@@ -25,6 +26,8 @@
     empty?: string;
     /** The rows, for a card that has more to say than the change does. */
     rows?: PreviewRow[];
+    /** The part the change is for, as the card says already. */
+    about?: string | null;
   } = $props();
 
   const actions = getContext<Actions>('actions');
@@ -32,7 +35,7 @@
   const view = getContext<View>('view');
   const rows = $derived(given ?? (core.pendingChange ? previewRows(core.pendingChange, t, core.slicing.parts) : []));
   // What a change does to other parts says nothing of a kept version, which has all of them.
-  const also = $derived(given || !core.pendingChange ? null : alsoAffected(core.pendingChange));
+  const also = $derived(given || !core.pendingChange ? null : alsoAffected(core.pendingChange, about));
 
   $effect.pre(() =>
     actions.register({

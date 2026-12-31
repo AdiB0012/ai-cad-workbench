@@ -623,6 +623,10 @@ fn verify_holds_the_mount_against_the_spec() {
         "4321.0 mm³ of the part are where the body goes; 0.6 mm³ of the part are where the ears go",
     );
     failed(drilled(0, 3.4, 0.0), "no screw holds it");
+    // A pocket a little narrower than the motor: it does not go in either.
+    let mut narrow = drilled(6, 3.4, 0.0);
+    narrow["tight_mm"]["body"] = json!(0.05);
+    failed(narrow, "0.05 mm");
     // A plate far below has holes, and holds nothing.
     let gap = |mm: f64| {
         let mut found = drilled(6, 3.4, 0.0);

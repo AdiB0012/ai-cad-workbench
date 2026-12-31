@@ -173,8 +173,15 @@ const PEG_MM = 6;
 /** Bambu Studio's hole compensation at a diameter, per side (`acw-rules`, fit.rs). */
 const compensation = (d: number) => Math.min(Math.max(0.23415 - 0.008 * d, 0.088), 0.22);
 
+/** A table with what a print added to its hole shrink, the same at every size (`FitTable::hole_shrink_even_mm` in acw-rules). */
+export interface Shrink {
+  hole_shrink_mm: number;
+  hole_shrink_even_mm?: number;
+}
+
 /** A table's hole shrink per side at the diameter `d`, scaled from the coupon's. */
-export const shrinkAt = (table: { hole_shrink_mm: number }, d: number) => (table.hole_shrink_mm * compensation(d)) / compensation(PEG_MM);
+export const shrinkAt = ({ hole_shrink_mm, hole_shrink_even_mm: even = 0 }: Shrink, d: number) =>
+  Math.max(((hole_shrink_mm - even) * compensation(d)) / compensation(PEG_MM) + even, 0);
 
 /** The hole a heat insert of `size` asks for, before any shrink. */
 const insertHole = (size: string): number | null => INSERT_HOLE_MM[size.split('x')[0] ?? ''] ?? null;

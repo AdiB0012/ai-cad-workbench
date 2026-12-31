@@ -36,6 +36,9 @@ pub struct SlotView {
     pub brought_by: Option<String>,
     /// What a part holds for it beside it, while it waits for one.
     pub beside: Option<BesideView>,
+    /// Why the component that was put into it by itself is not in its place
+    /// any more.
+    pub moved: Option<Beside>,
     /// The component of the library that suits it, by its id.
     pub proposed: Option<String>,
     /// Its place as `place_part@1` takes it, without the component.
@@ -79,6 +82,7 @@ pub fn view(state: &ProjectState, evaluation: &Evaluation) -> Option<LayoutView>
         return None;
     }
     let mut beside = layout.beside(state, evaluation);
+    let moved = layout.moved(state, evaluation);
     let slots = layout.slots.iter().map(|slot| {
         let alone = slot.holds(state).map(str::to_string);
         let brought = match alone {
@@ -100,6 +104,7 @@ pub fn view(state: &ProjectState, evaluation: &Evaluation) -> Option<LayoutView>
                 part: it.part.to_string(),
                 why,
             }),
+            moved: moved.get(slot.id.as_str()).copied(),
             proposed: slot.proposed.clone(),
             input: slot_input(slot),
         }

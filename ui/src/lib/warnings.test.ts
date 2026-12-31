@@ -13,6 +13,7 @@ const CODES = [
   'COMPONENT_UNMEASURED',
   'COMPONENT_OUTDATED',
   'LOFT_SWINGS',
+  'CUTS_NOTHING',
   'TRAILING_EDGE_THIN',
   'GEAR_UNDERCUT',
   'GEAR_CONTACT_LOW',
@@ -54,6 +55,7 @@ const CODES = [
   'SWAP_ONE_SCREW',
   'SWAP_NO_SCREW',
   'SWAP_IN_THE_WAY',
+  'SWAP_TIGHT',
   'SWAP_HITS',
   'SWAP_KEEPS_FREE',
   'SWAP_NO_ROOM',
@@ -103,6 +105,7 @@ describe('the notes of an edit (F-900, ACW-216)', () => {
     expect(warningNote(warning('FIT_UNCALIBRATED'), NOTHING)).toMatchObject({ tone: 'note', label: 'Default fits' });
     expect(warningNote(warning('CORRECTION_WAITS'), NOTHING)).toMatchObject({ tone: 'note', label: 'Correction not in use' });
     expect(warningNote(warning('LOFT_SWINGS'), NOTHING)).toMatchObject({ tone: 'warn', label: 'Bulging loft' });
+    expect(warningNote(warning('CUTS_NOTHING'), NOTHING)).toMatchObject({ tone: 'warn', label: 'Cut without effect' });
     // A later version's own words, with the names.
     expect(warningNote(warning('LATER_CODE'), NOTHING)).toMatchObject({ tone: 'warn', text: 'Fit M3 hole uses the default table.' });
   });
@@ -123,6 +126,12 @@ describe('the notes of an edit (F-900, ACW-216)', () => {
     // The sizes and the exchange are what the user asked for; the rest is theirs to look at.
     const tones = ['SLOT_SIZES', 'SLOT_BROUGHT', 'SLOT_SIZES_WAIT', 'SLOT_SIZE_KEPT', 'SLOT_SIZE_UNKNOWN', 'SLOT_TWICE'].map((code) => warningNote(warning(code), NOTHING).tone);
     expect(tones).toEqual(['note', 'note', 'warn', 'warn', 'warn', 'warn']);
+  });
+
+  it('say of a joint between two pieces that it sits on their cut, not what the core calls that face', () => {
+    const moved = warningNote(warning('REF_MOVED', { reference: 'cut_piece[cut_1].face' }), NOTHING);
+    expect(moved.text).toMatch(/^M3 hole sits on the face where Front cover was cut/);
+    expect(warningNote(warning('REF_MOVED'), NOTHING).text).toContain('uses floor.end');
   });
 
   it('use the words of the row in the Checks tab', () => {

@@ -1556,6 +1556,67 @@ fn the_core_measures_a_sketch_as_the_worker_builds_it() {
     );
 }
 
+/// ACW-270: a cut that runs out of the part takes nothing away, and the
+/// change says so. Turned round it cuts, and says nothing.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_cut_that_misses_the_part_warns_until_it_is_turned_round() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open_with_block(scratch.path());
+    let mut hand = |tool: &str, input: Value| {
+        let based_on = path.transactions().revision();
+        let envelope = path.hand(
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at: "2026-12-31T10:00:00Z",
+            },
+            "edit",
+            based_on,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        );
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        envelope
+    };
+    hand("create_part", json!({ "part": "plate" }));
+    let ring = |d: f64| json!([{ "id": "c", "circle": { "centre_mm": [0, 0], "d_mm": d } }]);
+    let disc = json!({ "part": "plate", "id": "outline", "intent": "The disc",
+                       "on": { "plane": "XY" }, "entities": ring(40.0) });
+    hand("add_sketch", disc);
+    let body = json!({ "part": "plate", "id": "disc", "intent": "The disc", "profile": "outline",
+                       "operation": "new", "distance_mm": 6 });
+    hand("add_extrude", body);
+    let round = json!({ "part": "plate", "id": "round", "intent": "The pocket",
+                        "on": { "face": "disc.end" }, "entities": ring(8.0) });
+    hand("add_sketch", round);
+    let missed = hand(
+        "add_extrude",
+        json!({ "part": "plate", "id": "pocket", "intent": "The pocket", "profile": "round",
+                "operation": "cut", "distance_mm": 3 }),
+    );
+    let [warning] = missed.warnings.as_slice() else {
+        panic!("{missed:?}")
+    };
+    assert_eq!(warning.code, "CUTS_NOTHING");
+    assert_eq!(warning.feature.as_deref(), Some("pocket"));
+    // A change of something else does not say it again.
+    let higher = hand(
+        "set_feature",
+        json!({ "part": "plate", "id": "disc", "set": { "distance_mm": 7 } }),
+    );
+    assert_eq!(higher.warnings, []);
+    let turned = hand(
+        "set_feature",
+        json!({ "part": "plate", "id": "pocket", "set": { "direction": "reverse" } }),
+    );
+    assert_eq!(turned.warnings, []);
+    assert!(turned.measure["volume_change_mm3"].as_f64().unwrap() < -100.0);
+}
+
 /// ACW-188: a tube with one profile out of line swings out in the straight
 /// run beside it. The loft says so, with the place and the number, and the
 /// same tube without that profile does not.

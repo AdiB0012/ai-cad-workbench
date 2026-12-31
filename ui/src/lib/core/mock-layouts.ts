@@ -23,7 +23,7 @@ const SLACK_MM = 1e-6;
 /** The layout a project started from, as layout.json keeps it. */
 export interface MockStart {
   name: string;
-  slots: Omit<SlotView, 'component' | 'brought_by' | 'beside'>[];
+  slots: Omit<SlotView, 'component' | 'brought_by' | 'beside' | 'moved'>[];
   rules: { id: string; text: string; checks: Check[]; left?: string }[];
   sources: Published[];
 }
@@ -133,24 +133,26 @@ export function mockLayoutView(start: MockStart | null, within: Within): LayoutV
   const placed = Object.keys(within.layout?.places ?? {});
   const parts = within.parts.filter((part) => placed.includes(part.id));
   const component = (feature: PartView['features'][number] | undefined) => (feature?.inputs.component as string | undefined) ?? null;
-  const holds = ({ input }: Pick<SlotView, 'input'>): Pick<SlotView, 'component' | 'brought_by' | 'beside'> => {
+  const holds = ({ input }: Pick<SlotView, 'input'>): Pick<SlotView, 'component' | 'brought_by' | 'beside' | 'moved'> => {
     const id = String(input.part);
     const alone = component(parts.find((part) => part.id === id)?.features.find((f) => f.kind === 'component'));
     // Where a component lies in a part is the core's to tell: here one that is called as the slot is in it.
     const brings = (part: PartView) => part.features.find((f) => f.kind === 'component' && f.id === id);
     const part = alone === null ? parts.find((p) => p.id !== id && brings(p)) : undefined;
-    if (!part) return { component: alone, brought_by: null, beside: null };
+    if (!part) return { component: alone, brought_by: null, beside: null, moved: alone === null ? null : apart(within.layout?.places[id]?.input, input) };
     const [held, why] = [component(brings(part)), besideOf(part, id)];
-    return why && held !== null ? { component: null, brought_by: null, beside: { component: held, part: part.id, ...why } } : { component: held, brought_by: part.id, beside: null };
+    return why && held !== null ? { component: null, brought_by: null, beside: { component: held, part: part.id, ...why }, moved: null } : { component: held, brought_by: part.id, beside: null, moved: null };
   };
   /** Why the component `id` of `part` stands beside its slot, told by what the part was given alone: a face it lies on, an offset, a turn. */
   const besideOf = (part: PartView, id: string): Pick<BesideView, 'why' | 'off_mm'> | null => {
-    const place = within.layout?.places[part.id]?.input;
     const on = part.features.find((f) => f.id === id)?.inputs.on as { face?: string } | undefined;
-    if (on?.face !== undefined) return { why: 'unseen' };
-    if (place?.turn_deg !== undefined) return { why: 'turned' };
-    const offset = (place?.offset_mm as InputValue[] | undefined) ?? [];
-    const off_mm = Math.hypot(...offset.map((along) => resolve(along as Parameters<typeof resolve>[0], within.parameters) ?? 0));
+    return on?.face !== undefined ? { why: 'unseen' } : apart(within.layout?.places[part.id]?.input, {});
+  };
+  /** How the place `is` differs from the one it `should` be, told by the turn and the offset alone. */
+  const apart = (is: Record<string, InputValue> | undefined, should: Record<string, InputValue>): Pick<BesideView, 'why' | 'off_mm'> | null => {
+    if (JSON.stringify(is?.turn_deg) !== JSON.stringify(should.turn_deg)) return { why: 'turned' };
+    const [here, there] = [is, should].map((place) => [0, 1, 2].map((axis) => resolve(((place?.offset_mm as InputValue[] | undefined)?.[axis] ?? 0) as Parameters<typeof resolve>[0], within.parameters) ?? 0));
+    const off_mm = Math.hypot(...here!.map((along, axis) => along - there![axis]!));
     return off_mm > 0 ? { why: 'off', off_mm } : null;
   };
   return {

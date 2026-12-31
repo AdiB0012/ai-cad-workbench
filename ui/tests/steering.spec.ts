@@ -111,6 +111,29 @@ test('a steering is changed and removed, and a lock that is too large is refused
   expect(errors).toEqual([]);
 });
 
+test('a steering that is opened again does not say that its servo is missing', async ({ page }) => {
+  const { errors } = await openForm(page);
+  await form(page, 'New steering').getByRole('button', { name: 'Cancel' }).click();
+  await page.locator('[data-slot="servo"]').getByRole('button', { name: /^Put in/ }).click();
+  await expect(page.locator('[data-slot="servo"]')).toHaveAttribute('data-filled', 'true');
+  await joints(page).getByRole('button', { name: 'Work out a steering…' }).click();
+  const servo = (card: string) => form(page, card).getByRole('combobox', { name: 'Servo', exact: true });
+  await expect(servo('New steering').locator('option:checked')).toHaveText('Servo');
+  await form(page, 'New steering').getByRole('button', { name: 'Apply' }).click();
+  // With a steering in the list nobody has to be told what a joint is.
+  await expect(joints(page).locator('[data-steering]')).toBeVisible();
+  await expect(joints(page)).not.toContainText('No joints yet.');
+  await joints(page).getByRole('button', { name: /^steering turns 30°/ }).click();
+  await expect(servo('steering').locator('option:checked')).toHaveText('as before');
+  const turn = form(page, 'steering').getByLabel('Turns by', { exact: true });
+  const was = await turn.inputValue();
+  await servo('steering').selectOption('servo');
+  await expect(turn).toHaveValue('');
+  await servo('steering').selectOption('');
+  await expect(turn).toHaveValue(was);
+  expect(errors).toEqual([]);
+});
+
 test('a ready-made front upright takes its arm from the steering (F-404)', async ({ page }, info) => {
   const { errors } = await openForm(page);
   await form(page, 'New steering').getByRole('button', { name: 'Apply' }).click();

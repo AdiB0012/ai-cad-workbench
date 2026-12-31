@@ -11,7 +11,7 @@
 
 use std::sync::LazyLock;
 
-use acw_gateway::{ToolCall, ToolDef};
+use acw_gateway::{Reply, Stop, ToolCall, ToolDef};
 use acw_tools::spec::Effect;
 use acw_tools::{Context, Phase, Registry, ToolError, catalogue};
 use serde_json::{Map, Value, json};
@@ -546,6 +546,16 @@ fn act_tool(name: &str) -> Option<&'static ToolDef> {
     TOOLBOX.act.iter().find(|t| t.name == tool_name(name))
 }
 
+/// The tools that run once `reply` has ended, in order, by the names its
+/// calls show with then. None of a reply that was cut off runs.
+pub fn called(reply: &Reply) -> Vec<String> {
+    if reply.stop == Stop::MaxTokens {
+        return Vec::new();
+    }
+    let calls = reply.calls().cloned().map(unwrapped);
+    calls.map(|call| call.name).collect()
+}
+
 /// The call a [`USE_TOOL`] call stands for, under the same id: the gate, the
 /// user's click, the action log and the window then see the tool itself.
 /// Every other call stays as it is, and so does one that runs nothing
@@ -640,6 +650,8 @@ pub fn described(call: &ToolCall) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use acw_gateway::{Part, Usage};
+
     use super::*;
 
     fn names(phase: Phase) -> Vec<String> {
@@ -976,6 +988,21 @@ mod tests {
         // It reaches one level, so it never stands for itself.
         let nested = using(json!({ "tool": USE_TOOL, "input": { "tool": "add_shell" } }));
         assert_eq!(unwrapped(nested).name, USE_TOOL);
+        // What the window says runs is the tool, too.
+        let content = [
+            Part::Text("Two steps.".into()),
+            Part::ToolCall(using(json!({ "tool": "add_shell", "input": input }))),
+            Part::ToolCall(using(json!({ "tool": "split_part" }))),
+        ];
+        let mut reply = Reply {
+            stop: Stop::ToolUse,
+            usage: Usage::default(),
+            content: content.into(),
+            thought: false,
+        };
+        assert_eq!(called(&reply), ["add_shell", USE_TOOL]);
+        reply.stop = Stop::MaxTokens;
+        assert!(called(&reply).is_empty());
     }
 
     #[test]

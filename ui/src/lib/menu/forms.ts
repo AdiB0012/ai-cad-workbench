@@ -376,6 +376,21 @@ export function componentPoints(
   });
 }
 
+/** The kinds of `add_hole` whose size is the screw's. */
+const SCREWED = ['clearance', 'heat_insert', 'tapped', 'captive_nut'];
+
+/**
+ * The size a hole starts with at the points of a component that are picked:
+ * that of the screws which go there, such as `M3`, or '' where they take
+ * more than one or none.
+ */
+export function screwAt({ at, kind }: Values, points: readonly ComponentPoints[], library: readonly ComponentView[]): string {
+  const there = SCREWED.includes(String(kind)) ? points.find(({ word, item }) => word === at && item !== 'shaft') : undefined;
+  const spec = library.find(({ id }) => id === there?.component)?.spec;
+  const threads = new Set(spec?.eyes ? [spec.eyes.thread] : spec?.mount?.holes.map(({ thread }) => thread));
+  return threads.size === 1 ? ([...threads][0] ?? '') : '';
+}
+
 /** The component's points a field of positions holds, or `null` when it holds typed ones. */
 function pointsAt(typed: Values[string] | undefined): { component: string; item: string } | null {
   if (typeof typed !== 'string' || typed === '') return null;

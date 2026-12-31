@@ -12,6 +12,7 @@ fn pla() -> FitTable {
         sliding_mm: 0.20,
         loose_mm: 0.40,
         hole_shrink_mm: 0.186,
+        hole_shrink_even_mm: 0.0,
         not_measured: Default::default(),
     }
 }

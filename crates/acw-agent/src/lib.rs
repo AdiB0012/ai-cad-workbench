@@ -116,7 +116,7 @@ pub use mode::Mode;
 pub use proposal::{Proposal, ProposalInput, ProposalState};
 pub use retry::Retry;
 pub use run::{Run, RunLimits, StageOf};
-pub use toolbox::{USE_TOOL, offered};
+pub use toolbox::{USE_TOOL, called, offered};
 
 /// The largest image a message takes: the smallest limit of the R1
 /// providers (F-300).

@@ -489,15 +489,21 @@ fn a_field_shows_only_for_the_answers_it_belongs_to() {
     assert_eq!(
         plain,
         [
-            "joint", "tip", "stud", "pin", "thick", "length", "base", "push_rod"
+            "tip", "push_rod", "joint", "stud", "pin", "thick", "length", "base"
         ]
     );
     let lower = ids(json!({ "tip": "pin", "push_rod": "rear" }));
     assert_eq!(
         lower,
         [
-            "joint", "tip", "pin", "thick", "length", "base", "hub", "push_rod", "rod_y", "rod_x"
+            "tip", "push_rod", "joint", "pin", "thick", "length", "base", "hub", "rod_y", "rod_x"
         ]
+    );
+    // With a pin and no push rod there is no ball joint to pick.
+    let rear = ids(json!({ "tip": "pin" }));
+    assert_eq!(
+        rear,
+        ["tip", "push_rod", "pin", "thick", "length", "base", "hub"]
     );
 }
 

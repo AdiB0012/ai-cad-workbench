@@ -154,7 +154,7 @@ impl Tool for ProposeFitCorrection {
                     "parts": ["motor_mount", "lid"],
                     "sizes": [
                         { "part": "motor_mount", "feature": "inserts", "size": "diameter_mm",
-                          "was_mm": 4.404, "now_mm": 4.513 },
+                          "was_mm": 4.404, "now_mm": 4.504 },
                         { "part": "lid", "feature": "nut", "size": "nut_flats_mm",
                           "was_mm": 5.88, "now_mm": 5.982 }
                     ]

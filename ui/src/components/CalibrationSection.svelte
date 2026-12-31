@@ -91,6 +91,7 @@
   /** Counts coupon saves, so a save from a wizard that was closed or started again is dropped. */
   let couponAsk = 0;
 
+  let wizardCard = $state<HTMLElement>();
   function start(piece: Piece | null = null): void {
     couponAsk += 1;
     only = piece;
@@ -102,12 +103,13 @@
     wizardPrinter = printer;
     pickedPrinter = printer;
     wizard = true;
+    // The steps open below the table, which fills a small window.
+    void tick().then(() => wizardCard?.scrollIntoView({ block: 'start' }));
   }
 
   // The first-run guide opens the wizard for the first part's printer and
   // material, where the user enters how the coupon's holes fit. A note in
   // Checks opens it for the one piece its calibration waits for.
-  let wizardCard = $state<HTMLElement>();
   $effect.pre(() => {
     const asked = view.calibrate;
     if (asked === null) return;
@@ -117,7 +119,6 @@
       pickedMaterial = asked.material;
       if (table === null) return;
       start(asked.piece ?? null);
-      void tick().then(() => wizardCard?.scrollIntoView({ block: 'start' }));
     });
   });
 

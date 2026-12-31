@@ -14257,7 +14257,7 @@ mod tests {
             .unwrap();
         assert!(done.ok, "{:?}", done.error);
         assert_eq!(done.measure["sizes"][0]["was_mm"], 4.404);
-        assert_eq!(done.measure["sizes"][0]["now_mm"], 4.513);
+        assert_eq!(done.measure["sizes"][0]["now_mm"], 4.504);
         wb.publish();
         let table = pla_table(&wb);
         assert!(table.corrected && !table.calibrated);
@@ -14279,7 +14279,7 @@ mod tests {
         let fits = group.fits.unwrap();
         assert_eq!(fits.was, default_source());
         assert_eq!(fits.now, "corrected:bambu-lab-p1s/pla");
-        let size = [("inserts", "diameter_mm", 4.404, 4.513)];
+        let size = [("inserts", "diameter_mm", 4.404, 4.504)];
         assert_eq!(moved(&group.parts[0]), size);
         assert!(!group.parts[0].edited);
         // The report stays, as one on a hole that has changed since.

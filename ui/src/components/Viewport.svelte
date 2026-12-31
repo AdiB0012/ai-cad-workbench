@@ -361,6 +361,20 @@
     if (core.selectedRefs.length > 0) void core.clearSelection();
   }
 
+  /**
+   * Whether `at` is on a component that a part holds, while that part alone is
+   * picked as a whole, as right after a ready-made mount was added. The
+   * component has entries of its own then, such as the one that swaps it.
+   */
+  function boughtIn(at: Hit): boolean {
+    const body = bodyOf(at.body);
+    const [only, more] = core.selectedRefs;
+    if (!body || !only || more || only.reference || only.part !== body.part) return false;
+    const part = core.parts.find(({ id }) => id === body.part);
+    const named = 'face' in at ? (body.faces[at.face] ?? []) : body.faces[at.faces[0]] ?? [];
+    return part !== undefined && !part.bought && part.features.some(({ id, kind }) => kind === 'component' && named.some((name) => madeBy(id, name)));
+  }
+
   /** Whether the selection holds `at`, by itself or with its whole part. */
   function isSelected(at: Hit): boolean {
     const part = bodyOf(at.body)?.part;
@@ -390,7 +404,7 @@
     const target = at && targetAt(at);
     if (target) {
       turnTo(at);
-      const ready = isSelected(at) ? Promise.resolve(true) : core.selectTarget(target, false);
+      const ready = isSelected(at) && !boughtIn(at) ? Promise.resolve(true) : core.selectTarget(target, false);
       await menu.showOnce(ready, 'selection', clientX, clientY);
     }
   }
@@ -769,7 +783,11 @@
   }
 
   /** Says when the view frames a part by itself: when its shape shows for the first time (F-109). */
-  const framing = new Framing();
+  const framing = new Framing((part) => {
+    const waiting = drafted?.parts.find((p) => p.part === part)?.fields.find(({ field }) => field === 'mirrored.of')?.after;
+    const of = waiting ?? core.parts.find((p) => p.id === part)?.follows;
+    return typeof of === 'string' ? [of] : [];
+  });
   /** The bodies that stand aside for what is new. */
   const aside = new Aside();
   /** The project the scene shows. */
@@ -959,7 +977,8 @@
    * looks now (F-205). Without a ghost they are those that hide a part the
    * model shows for the first time, in Design mode: there it lies among the
    * others, and not where it belongs. So do the parts of a change that was
-   * kept just now, whose ghost may have shown another size than they got.
+   * kept just now, whose ghost may have shown another size than they got, and
+   * one that the search or a finding brings near, which `made` names too.
    */
   function stepAside(current: ViewportScene, made: string[] = []): void {
     if (sceneMode !== view.mode) return;
@@ -1752,9 +1771,11 @@
         if (keys.size === 0) return;
         current.frameBodies(keys);
         framing.move();
+        stepAside(current, [focus.part]);
       } else if (current.frameFaces(facesNamed(meant(shownStands()), focus.part, focus.faces), focus.card)) {
         view.focus = null;
         framing.move();
+        stepAside(current, [focus.part]);
       }
     });
   });
@@ -1926,7 +1947,8 @@
     data-blueprints={sheeted}
     data-apart={apartNow}
     data-moved={away ?? undefined}
-    data-clash={clashing ? Object.values(clashing).join() : undefined}
+    data-clash={clashing ? [clashing.things, clashing.faint, clashing.faces, clashing.triangles].join() : undefined}
+    data-clash-solid={clashing?.solid}
     data-plate={drawnPlate ? drawnPlate.area.size_mm.join('x') : undefined}
     data-zones={drawnPlate?.area.zones.length}
     data-analyze={analyzing ?? undefined}

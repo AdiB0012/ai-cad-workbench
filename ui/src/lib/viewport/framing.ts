@@ -49,6 +49,13 @@ export class Framing {
   /** The user moved the view since the app last framed something. */
   private placed = false;
 
+  /**
+   * `beside` names what a new part is looked at with: the part a mirrored
+   * one is the image of. The two are a pair, and one alone would look as if
+   * the other had gone.
+   */
+  constructor(private readonly beside: (part: string) => string[] = () => []) {}
+
   /** Another project opens, or none is open now. */
   open(): void {
     this.model = new Set();
@@ -180,7 +187,8 @@ export class Framing {
   resized(picture: Picture, held: string[] = []): string[] {
     const { whole } = picture;
     const drafted = this.drafted();
-    const parts = this.framed.filter((part) => this.opening || drafted.includes(part));
+    const paired = (part: string) => this.framed.some((made) => drafted.includes(made) && this.beside(made).includes(part));
+    const parts = this.framed.filter((part) => this.opening || drafted.includes(part) || paired(part));
     if (!this.placed && parts.length > 0 && !whole(parts)) return parts;
     const altered = held.filter((part) => this.ghost.has(part) && this.model.has(part));
     return cuts(altered, whole) ? this.outgrown(held, picture) : [];
@@ -241,9 +249,10 @@ export class Framing {
     if (parts.length === 0) return [];
     const unseen = parts.some((part) => !this.seen.has(part));
     for (const part of parts) this.seen.add(part);
-    if (!free || (!unseen && picture.whole(parts) && !this.shrunk(parts, picture))) return [];
+    const all = [...new Set([...parts, ...parts.flatMap(this.beside)])];
+    if (!free || (!unseen && picture.whole(all) && !this.shrunk(all, picture))) return [];
     this.fitted();
-    this.framed = parts;
-    return parts;
+    this.framed = all;
+    return all;
   }
 }

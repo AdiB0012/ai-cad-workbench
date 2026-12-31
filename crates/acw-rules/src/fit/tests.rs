@@ -10,6 +10,7 @@ fn table() -> FitTable {
         sliding_mm: 0.25,
         loose_mm: 0.40,
         hole_shrink_mm: 0.186,
+        hole_shrink_even_mm: 0.0,
         not_measured: BTreeMap::new(),
     }
 }
@@ -721,11 +722,29 @@ fn a_hole_shrinks_less_the_larger_it_is() {
         sliding_mm: 0.15,
         loose_mm: 0.30,
         hole_shrink_mm: 0.10,
+        hole_shrink_even_mm: 0.0,
         not_measured: BTreeMap::new(),
     };
     assert!((table.hole_shrink_at_mm(6.0) - 0.10).abs() < 1e-12);
     assert!((table.hole_shrink_at_mm(22.0) - 0.10 * 0.088 / 0.18615).abs() < 1e-12);
     assert!(table.hole_shrink_at_mm(4.0) > table.hole_shrink_at_mm(6.0));
+    // What a print added is the same at every size, and never makes a hole
+    // smaller than designed.
+    let tight = FitTable {
+        hole_shrink_mm: 0.15,
+        hole_shrink_even_mm: 0.05,
+        ..table.clone()
+    };
+    for d_mm in [4.0, 6.0, 22.0] {
+        let more = tight.hole_shrink_at_mm(d_mm) - table.hole_shrink_at_mm(d_mm);
+        assert!((more - 0.05).abs() < 1e-12);
+    }
+    let loose = FitTable {
+        hole_shrink_mm: 0.02,
+        hole_shrink_even_mm: -0.08,
+        ..table.clone()
+    };
+    assert_eq!(loose.hole_shrink_at_mm(22.0), 0.0);
     let none = FitTable {
         hole_shrink_mm: 0.0,
         ..table

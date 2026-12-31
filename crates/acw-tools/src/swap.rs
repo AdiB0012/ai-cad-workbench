@@ -64,6 +64,8 @@ pub const ONE_SCREW: &str = "SWAP_ONE_SCREW";
 pub const NO_SCREW: &str = "SWAP_NO_SCREW";
 /// Its own part is where a piece of it goes.
 pub const IN_THE_WAY: &str = "SWAP_IN_THE_WAY";
+/// Its opening is narrower than it, by too little to be in the way.
+pub const TIGHT: &str = "SWAP_TIGHT";
 /// It meets something else, that lies in a space it keeps free, or it does
 /// not fit the space it stands in.
 pub const HITS: &str = "SWAP_HITS";
@@ -1101,6 +1103,7 @@ fn wrong(one: &Wrong, about: &dyn Fn(&str) -> Warning) -> Warning {
         Wrong::OneScrew { hole, .. } => about(ONE_SCREW).at_reference(hole),
         Wrong::NoScrew { .. } => about(NO_SCREW),
         Wrong::InTheWay { piece, .. } => about(IN_THE_WAY).at_reference(*piece),
+        Wrong::Tight { piece, mm } => about(TIGHT).at_reference(*piece).of(*mm),
         Wrong::Unknown(_) => about(UNCHECKED),
     };
     warning.saying(one.to_string())

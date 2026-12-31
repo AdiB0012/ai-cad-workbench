@@ -11,7 +11,8 @@
 //! filled while a component stands at that place ([`Slot::holds`]), or while a
 //! part that was made for one brings it along to there ([`Layout::brings`]),
 //! as a housing does its differential. While such a part stands beside the
-//! slot instead, the slot says so ([`Layout::beside`]).
+//! slot instead, the slot says so ([`Layout::beside`]), and so does one whose
+//! own component was moved away from its place ([`Layout::moved`]).
 //!
 //! **A parameter can be a size of what is in a slot** ([`SlotSize`]), such as
 //! how wide the tyres are. `acw_tools::slots` sets it again when another
@@ -30,7 +31,7 @@ use acw_rules::component::{Category, Shape};
 use acw_rules::gear::{self, GearSpec};
 use serde::{Deserialize, Serialize};
 
-use crate::assembly::{Apart, Mount, Placement, Pose, about, product, transposed};
+use crate::assembly::{Apart, Mount, Placement, Pose, about, product, standing, transposed};
 use crate::carried::{self, Brought};
 use crate::component;
 use crate::display;
@@ -222,7 +223,9 @@ pub enum Miss {
     Unreadable { message: String },
 }
 
-/// What keeps the component that a part holds from filling a slot.
+/// Why a component is not in the place that a slot has for it: one that a
+/// part holds, which does not fill the slot then, or one that was put into
+/// the slot by itself and moved since.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum Beside {
@@ -237,6 +240,18 @@ pub enum Beside {
     Turned,
     /// Where it stands shows only once its part is built.
     Unseen,
+}
+
+impl From<Apart> for Beside {
+    fn from(there: Apart) -> Self {
+        match there.alike {
+            true => Self::Off {
+                off_mm: there.off_mm(),
+                by_mm: there.beside,
+            },
+            false => Self::Turned,
+        }
+    }
 }
 
 impl fmt::Display for Beside {
@@ -323,6 +338,25 @@ impl Slot {
         Ok(there.stands_as(&place.mount(&self.id, state, values)?))
     }
 
+    /// Why the component that was put into the slot by itself is not in its
+    /// place, but for what the element leaves free, or `None` where it is.
+    fn moved(&self, state: &ProjectState, values: &Evaluation) -> Option<Beside> {
+        let held = carried::at(state, &self.id).ok()?;
+        // One the project no longer knows stands as it does, one way round.
+        let spec = carried::spec_of(state, held.component).ok();
+        let mut place = self.place.clone();
+        place.part.clone_from(&state.placement(&self.id)?.part);
+        let (mount, anchor) = seat(&place.part, &self.id, &place, state, values)?;
+        let Some(pose) = standing(state, values, &self.id) else {
+            return Some(Beside::Unseen);
+        };
+        let there = match &spec {
+            Some(spec) => closest(pose, spec, &mount, &anchor)?,
+            None => mount.from(&anchor, &pose),
+        };
+        (!there.fits()).then(|| there.into())
+    }
+
     /// How far along its axis `it` stands from the slot's place, in mm, when
     /// that is where it stands.
     fn takes(&self, it: &Brought, state: &ProjectState, values: &Evaluation) -> Option<f64> {
@@ -357,15 +391,7 @@ impl Slot {
             return Some((Beside::Unseen, f64::INFINITY));
         }
         let there = from_place(it, &self.id, &self.place, state, values)?;
-        let off_mm = there.off_mm();
-        let why = match there.alike {
-            true => Beside::Off {
-                off_mm,
-                by_mm: there.beside,
-            },
-            false => Beside::Turned,
-        };
-        Some((why, off_mm))
+        Some((there.into(), there.off_mm()))
     }
 
     /// Every expression of the slot, with the field it is in.
@@ -376,10 +402,11 @@ impl Slot {
     }
 }
 
-/// `place`, the place `id` of a component by itself, as numbers, and what `it`
-/// would be held by there. None for a place that mirrors another one.
+/// `place`, the place `id` of a component by itself, as numbers, and what the
+/// component of `part` would be held by there. None for a place that mirrors
+/// another one.
 fn seat(
-    it: &Brought,
+    part: &str,
     id: &str,
     place: &Placement,
     state: &ProjectState,
@@ -389,7 +416,7 @@ fn seat(
     // one that brings the component is there.
     let mut place = place.clone();
     if state.part(&place.part).is_none() {
-        place.part = it.part.to_string();
+        place.part = part.to_string();
     }
     let mount = place.mount(id, state, values).ok()?;
     let anchor = place.anchored(id, state, None).ok()?;
@@ -409,9 +436,16 @@ pub fn from_place(
 ) -> Option<Apart> {
     let spec = carried::spec_of(state, &it.component).ok()?;
     let pose = whole(it, &spec, values)?;
-    let (mount, anchor) = seat(it, id, place, state, values)?;
-    let there = mount.pose(&anchor);
-    let all = ways(pose, &spec, there).map(|pose| mount.from(&anchor, &pose));
+    let (mount, anchor) = seat(it.part, id, place, state, values)?;
+    closest(pose, &spec, &mount, &anchor)
+}
+
+/// How a component that stands at `pose` stands beside `mount`, held there by
+/// `anchor`: of the ways it may be said to stand ([`ways`]), the one that is
+/// most as the place has it.
+fn closest(pose: Pose, spec: &component::Spec, mount: &Mount, anchor: &Frame) -> Option<Apart> {
+    let there = mount.pose(anchor);
+    let all = ways(pose, spec, there).map(|pose| mount.from(anchor, &pose));
     all.reduce(|one, other| {
         let better = other.fits() || (other.alike && !one.fits());
         if better { other } else { one }
@@ -431,7 +465,7 @@ pub fn way_to(
 ) -> Option<(f64, [f64; 3])> {
     let spec = carried::spec_of(state, &it.component).ok()?;
     let pose = whole(it, &spec, values)?;
-    let (mount, anchor) = seat(it, id, place, state, values)?;
+    let (mount, anchor) = seat(it.part, id, place, state, values)?;
     let there = mount.pose(&anchor);
     let held = state.placement(it.place)?;
     let by = held.mount(it.place, state, values).ok()?;
@@ -599,6 +633,16 @@ impl Layout {
             }
         }
         found
+    }
+
+    /// The slots whose own component no longer stands where the layout has it,
+    /// by their ids, such as a battery moved to bring the weight forward. The
+    /// slot stays filled: where a component goes is the user's to say.
+    pub fn moved(&self, state: &ProjectState, values: &Evaluation) -> BTreeMap<&str, Beside> {
+        let filled = self.slots.iter().filter(|slot| slot.holds(state).is_some());
+        filled
+            .filter_map(|slot| Some((slot.id.as_str(), slot.moved(state, values)?)))
+            .collect()
     }
 
     /// The slots with a component in them that stands there by itself, and
@@ -1177,7 +1221,12 @@ mod tests {
                 assert_eq!(rule.id, slot);
                 assert_eq!(*miss, Miss::Elsewhere { slot: slot.into() });
             }
-            misses.is_empty()
+            let values = state.params().evaluate();
+            let moved = state.layout().moved(&state, &values).get(slot).copied();
+            // What keeps the rule stands in the place. The rule of the motor
+            // is the stricter one: it bounds the way along the axis too.
+            assert!(moved.is_none() || !misses.is_empty(), "{moved:?}");
+            (misses.is_empty(), moved.map(|why| why.to_string()))
         };
         // About its axis a motor is free, so that the cables come out where
         // there is room, and along it a little: the pinion has to reach the
@@ -1196,7 +1245,7 @@ mod tests {
             (json!({ "on": { "skeleton": "bay" } }), false),
             (json!({}), true),
         ] {
-            assert_eq!(stands("motor", change.clone()), held, "{change}");
+            assert_eq!(stands("motor", change.clone()).0, held, "{change}");
         }
         // In a space, a tray lifts it, and it goes in either way round.
         for (change, held) in [
@@ -1209,7 +1258,40 @@ mod tests {
             (json!({ "turn": ["90 deg", "0 deg", "0 deg"] }), false),
             (json!({}), true),
         ] {
-            assert_eq!(stands("battery", change.clone()), held, "{change}");
+            assert_eq!(stands("battery", change.clone()).0, held, "{change}");
+        }
+        // One that was moved says how far, so nobody takes it for in place.
+        let off = |mm| Some(format!("it stands {mm} mm beside the slot"));
+        let turned = || Some(Beside::Turned.to_string());
+        for (slot, change, moved) in [
+            (
+                "battery",
+                json!({ "offset": ["9 mm", "0 mm", "0 mm"] }),
+                off(9),
+            ),
+            (
+                "battery",
+                json!({ "offset": ["0 mm", "0 mm", "-2 mm"] }),
+                off(2),
+            ),
+            (
+                "battery",
+                json!({ "turn": ["0 deg", "0 deg", "90 deg"] }),
+                turned(),
+            ),
+            (
+                "motor",
+                json!({ "offset": ["0 mm", "gap", "1 mm"] }),
+                off(1),
+            ),
+            (
+                "motor",
+                json!({ "offset": ["0 mm", "3.1 * gap", "0 mm"] }),
+                None,
+            ),
+            ("motor", json!({ "anchor": { "axis": "X" } }), turned()),
+        ] {
+            assert_eq!(stands(slot, change.clone()).1, moved, "{change}");
         }
     }
 

@@ -85,7 +85,7 @@ export function orderSummary(view: AssemblyOrderView): OrderSummary {
   return { status: 'pass', detail: [...reached, t('order.parts')].join(' ') };
 }
 
-/** `found` as the scene draws it over the bodies `stands`: the way of its tool to what stops it, or the two things alone. */
+/** `found` as the scene draws it over the bodies `stands`: the way of its tool to what stops it, or the two things alone. What it is about is solid, since a see-through screw is as good as gone. */
 export function orderDrawing({ what, by, tool }: Unreachable, stands: Stand[]): ClashDrawing {
   const keys = (sides: CollisionSide[]) => new Set(sides.flatMap((side) => bodiesOf(stands, side).map(({ key }) => key)));
   // A part goes in with all that is in it.
@@ -93,6 +93,7 @@ export function orderDrawing({ what, by, tool }: Unreachable, stands: Stand[]): 
   return {
     kind: 'close',
     things: [own, keys(by)],
+    solid: true,
     shape: null,
     gap: tool && [tool.from_mm, tool.at_mm],
     faces: [],

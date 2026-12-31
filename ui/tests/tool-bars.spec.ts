@@ -102,7 +102,9 @@ for (const language of ['English', 'Deutsch'] as const) {
         const view = (await canvas(page).boundingBox())!;
         const menu = (await page.locator('[data-action="viewport.views"]').boundingBox())!;
         const all = (await bar(page).boundingBox())!;
-        expect(all.x).toBeGreaterThanOrEqual(view.x);
+        const strip = (await page.getByRole('main').locator('[role="toolbar"][aria-orientation="vertical"]').boundingBox())!;
+        expect(all.x).toBeGreaterThanOrEqual(strip.x + strip.width);
+        expect(all.height).toBeLessThan(view.height / 2);
         expect(all.x + all.width).toBeLessThanOrEqual(menu.x);
         // Nothing of the name is cut off, and what lies there is the tool itself.
         const shows = await button.evaluate((element) => {

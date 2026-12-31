@@ -38,6 +38,8 @@
 //! - **A loft that swings out between its profiles says so** (F-101). A
 //!   change that makes one do it goes through with a `LOFT_SWINGS` warning
 //!   ([`swing`]).
+//! - **A cut that takes nothing away says so** (F-101). A change that makes
+//!   one do it goes through with a `CUTS_NOTHING` warning.
 //! - **A correction from a print that no longer holds says so** (F-904). A
 //!   change that gives the corrected feature another size goes through with
 //!   a `CORRECTION_WAITS` warning.
@@ -74,6 +76,7 @@ mod checks;
 mod collisions;
 mod gltf;
 pub mod guided;
+mod idle;
 mod loops;
 mod measuring;
 mod orientation;
@@ -507,8 +510,9 @@ impl Gate {
     /// A change that passes comes with a `REF_MOVED` warning for each
     /// reference that moved, by part and in the order the rebuild met them,
     /// an `ORIENTATION_LOST` one for each part that can no longer lie on its
-    /// face, a `LOFT_SWINGS` one for each loft that now swings out too far,
-    /// and a `CORRECTION_WAITS` one for each feature that a correction from a
+    /// face, a `LOFT_SWINGS` one for each loft that now swings out too far, a
+    /// `CUTS_NOTHING` one for each cut that now takes nothing away, and a
+    /// `CORRECTION_WAITS` one for each feature that a correction from a
     /// print no longer holds for.
     ///
     /// Beside them stand the parts the change rebuilds, by id: a change of a
@@ -585,6 +589,7 @@ impl Gate {
                             continue;
                         }
                         warnings.extend(swing::too_far_now(id, last_good, &result));
+                        warnings.extend(idle::misses_now(id, last_good, &result));
                         match &last {
                             Last::Built(last) => warnings.extend(moved(id, last, &result)),
                             // A part that failed before, or that the change

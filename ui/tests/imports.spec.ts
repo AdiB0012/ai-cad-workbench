@@ -217,6 +217,8 @@ test('a badge from an SVG file is engraved into the picked face, as wide as type
   await expect(form).toContainText('badge.svg');
   await expect(form).toContainText('Outlines: 6');
   await expect(form.getByRole('img', { name: 'The outlines in the file' })).toBeVisible();
+  // The picture is no wider than the form, which would scroll sideways.
+  expect(await form.evaluate((element) => [element, ...element.querySelectorAll('div')].filter((box) => box.clientWidth > 0 && box.scrollWidth > box.clientWidth).length)).toBe(0);
   // The file says how large it is.
   const width = form.getByLabel('Width');
   await expect(width).toHaveValue('30');

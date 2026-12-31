@@ -35,6 +35,7 @@
   import { broke } from '../lib/failure';
   import { fixText } from '../lib/fixes';
   import { failureMessage, t } from '../lib/i18n/index.svelte';
+  import { isTextField } from '../lib/keyboard';
   import { featureName, partName, partNames } from '../lib/names.svelte';
   import { costWarnings, limitNote } from '../lib/costs';
   import { answers as somebodyAnswers } from '../lib/programs';
@@ -302,9 +303,26 @@
     if (!list) return;
     // Only a way up is the user's: the browser reports the list's own scroll
     // late, and a fast reply has grown past that place by then.
-    if (atEnd(list)) following = true;
+    if (atEnd(list)) following ||= list.scrollTop > stood;
     else if (list.scrollTop < stood) following = false;
     stood = list.scrollTop;
+  }
+
+  /**
+   * The browser glides up from the end in small steps, and a reply that grows meanwhile would take the list back. So the
+   * wheel or the key itself says that the user goes up. One that a box inside the list takes, such as a long input, does not.
+   */
+  function goesUp(from: EventTarget | null): void {
+    if (!list || list.scrollTop <= 0) return;
+    for (let at = from instanceof Element ? from : null; at && at !== list; at = at.parentElement) {
+      if (at.scrollTop > 0) return;
+    }
+    following = false;
+  }
+
+  /** A swipe to the side on a touchpad goes a little up as well. */
+  function onwheel(event: WheelEvent): void {
+    if (event.deltaY < 0 && !event.ctrlKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) goesUp(event.target);
   }
 
   // A card that goes, or a note above the message box, makes the list shorter
@@ -357,6 +375,10 @@
   const acted = (): void => {
     arriving = false;
   };
+  function onkey(event: KeyboardEvent): void {
+    acted();
+    if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) && list?.contains(event.target as Node) && !isTextField(event.target)) goesUp(event.target);
+  }
 
   // The list follows the turn under way, unless the user scrolled up: each
   // reply as it grows, its tools, and the card the turn ends with. Without a
@@ -479,9 +501,9 @@
   }
 </script>
 
-<div class="chat" bind:this={panel} onpointerdowncapture={acted} onkeydowncapture={acted}>
+<div class="chat" bind:this={panel} onpointerdowncapture={acted} onkeydowncapture={onkey}>
   <ProgramStrip />
-  <ol class="messages" bind:this={list} {onscroll} aria-label={t('chat.conversation')}>
+  <ol class="messages" bind:this={list} {onscroll} {onwheel} aria-label={t('chat.conversation')}>
     {#each rows as row (row.key)}
       {#if row.run}
         <li><RunCard run={row.run} plan={chat.plans.find((p) => p.reply === row.run.plan) ?? null} onstart={toReply} /></li>
@@ -552,6 +574,15 @@
               </ReplyText>
             </div>
           {/if}
+          {#if core.runningOf(message).length > 0}
+            <!-- What each came to shows once all of them are done. -->
+            <ul class="calls" aria-label={t('chat.calls')} aria-busy="true">
+              {#each core.runningOf(message) as tool, i (i)}
+                <li class="call"><Icon name="tool" size={12} /><span class="tool">{tool}</span></li>
+              {/each}
+              <li><Working busy text={t('chat.callsRunning')} /></li>
+            </ul>
+          {/if}
           {#if message.calls.length > 0}
             <!-- F-202: the tools the reply called, and what came of each. -->
             <ul class="calls" aria-label={t('chat.calls')}>
@@ -602,9 +633,9 @@
             {@const call = inputText(confirming.input)}
             <div class="confirm card" role="group" aria-label={t('chat.confirm')}>
               <p class="ask">{ask.text}</p>
-              <!-- The call is what runs. It is folded where the text says all of it, for each call anew. -->
+              <!-- The call is what runs. It is folded where the text says all of it, for each call anew. Unfolded, it pushes the buttons down: they come back into sight. -->
               {#key `${confirming.tool} ${call}`}
-                <details open={!ask.whole}>
+                <details open={!ask.whole} ontoggle={({ currentTarget }) => currentTarget.open && currentTarget.nextElementSibling?.scrollIntoView({ block: 'nearest' })}>
                   <summary>{t('chat.confirmCall', { tool: confirming.tool })}</summary>
                   <pre class="input" aria-label={t('chat.confirmInput')}>{call}</pre>
                 </details>
@@ -711,7 +742,8 @@
           {#if core.selectedRefs.length > 0}
             <div class="chip selection" title={t('chat.withSelectionTitle')}>
               <span class="label">{t('chat.withSelection')}: {core.selectedRefs.map((selected) => selectionLabel(selected)).join(', ')}</span>
-              <ActionButton id="selection.clear"><Icon name="close" size={12} /></ActionButton>
+              <!-- The view has the action, and there is none without WebGL 2. -->
+              {#if actions.has('selection.clear')}<ActionButton id="selection.clear"><Icon name="close" size={12} /></ActionButton>{/if}
             </div>
           {/if}
           {#each chat.draft as image (image.id)}

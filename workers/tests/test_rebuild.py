@@ -67,6 +67,28 @@ def stops(params: dict[str, Any]) -> RebuildError:
 # ---- Shapes and names ----------------------------------------------------
 
 
+def test_a_cut_that_takes_nothing_away_says_so() -> None:
+    """A sketch on a face looks out of the part, so a cut that runs forward
+    from it misses; so does one beside the part (ACW-270)."""
+    def hole(x: float) -> dict[str, Any]:
+        return sketch("round", [{"id": "c", "circle": {"centre_mm": [x, 0.0], "d_mm": 4.0}}],
+                      face="plate.end")
+
+    def nothing(*features: dict[str, Any]) -> list[str]:
+        made = rebuild_part(part(*plate(), *features))["features"]
+        return [f["id"] for f in made if f.get("cuts_nothing")]
+
+    assert nothing(hole(0.0), extrude("slot", "round", 3.0, "cut")) == ["slot"]
+    assert nothing(hole(40.0), extrude("slot", "round", 3.0, "cut", "reverse")) == ["slot"]
+    assert nothing(hole(0.0), extrude("slot", "round", 3.0, "cut", "reverse")) == []
+    # It adds no face, and yet the plate is shorter.
+    end = sketch("end", rect("r", 15, -20, 30, 20))
+    assert nothing(end, extrude("trim", "end", 10.0, "cut")) == []
+    # What a cut left as it was is still as it was for the ones after it.
+    assert nothing(end, extrude("trim", "end", 10.0, "cut"),
+                   extrude("again", "end", 10.0, "cut")) == ["again"]
+
+
 def test_a_plate_with_a_pocket_and_a_boss() -> None:
     result = rebuild_part(part(
         *plate(),

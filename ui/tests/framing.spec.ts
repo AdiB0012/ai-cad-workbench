@@ -545,6 +545,31 @@ test('a part added before the preview of its last size stays in sight too (F-107
   await expect.poll(() => takes(page, corners(79, 9, 4))).toBeGreaterThan(0.4);
 });
 
+test('a part that the search finds inside older ones shows through them (F-109)', async ({ page }) => {
+  const { errors } = await openRacer(page);
+  await preview(page, 'link', boxOf('link', [79, 9, 4]));
+  await decide(page, 'Accept');
+  const find = async (name: string) => {
+    await page.keyboard.press('Control+k');
+    await page.getByRole('dialog').getByRole('combobox').fill(name);
+    await page.keyboard.press('Enter');
+    await expect(selection(page)).toContainText(name);
+  };
+  // Another mode ends what the new part brought. From here on it is one among the others.
+  await page.keyboard.press('Control+2');
+  await page.keyboard.press('Control+1');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
+  await find('Link');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  expect(await takes(page, corners(79, 9, 4))).toBeGreaterThan(0.4);
+  // As with a new part, they turn solid once the user picks another and the picture holds them.
+  await page.keyboard.press('f');
+  await clickAt(page, [0, 100, 20]);
+  await expect(selection(page)).toContainText('Rear wing');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
+  expect(errors).toEqual([]);
+});
+
 test('a form that takes a face gets that of the new part, and of the ones that stand aside elsewhere (F-205)', async ({ page }) => {
   await openRacer(page);
   await preview(page, 'link', boxOf('link', [79, 9, 4]));

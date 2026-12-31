@@ -9,7 +9,7 @@
   import type { Slicing } from '../lib/menu/edit-menu.svelte';
   import type { Point } from '../lib/viewport/label-places';
   import type { ViewportScene } from '../lib/viewport/scene';
-  import { snapped, stepFor, wayOf, type Axis } from '../lib/viewport/section';
+  import { placeText, snapped, stepFor, wayOf, type Axis } from '../lib/viewport/section';
 
   let { scene, slicing }: { scene: ViewportScene; slicing: Slicing } = $props();
 
@@ -104,7 +104,7 @@
       aria-valuemin={low}
       aria-valuemax={high}
       aria-valuenow={cut.at}
-      aria-valuetext={t('viewport.sectionValue', { value: cut.at.toFixed(2) })}
+      aria-valuetext={t('viewport.sectionValue', { value: placeText(cut.at) })}
       data-handle={cut.id}
       style:transform={`translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`}
       style:--turn={`${angle.toFixed(3)}rad`}

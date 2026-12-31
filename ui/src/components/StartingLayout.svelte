@@ -219,13 +219,18 @@
 
 {#snippet slotRow(slot: SlotView)}
   {@const all = offers(slot) ? candidates(slot, library) : []}
-  <li data-slot={slot.id} data-filled={slot.component !== null} data-beside={slot.beside?.why}>
+  <li data-slot={slot.id} data-filled={slot.component !== null} data-beside={(slot.beside ?? slot.moved)?.why}>
     {#if slot.component !== null}
       <button type="button" class="line filled" data-action={`slot.show.${slot.id}`} title={t('layouts.showTitle')} onclick={() => actions.run(`slot.show.${slot.id}`)}>
-        <span class="mark ok"><Icon name="check" size={12} /></span>
+        {#if slot.moved === null}
+          <span class="mark ok"><Icon name="check" size={12} /></span>
+        {:else}
+          <span class="mark"><span class="dot"></span></span>
+        {/if}
         <span class="what">
           <span>{slot.name}</span>
           <span class="note">{slot.brought_by === null ? nameOf(slot.component) : t('layouts.broughtBy', { component: nameOf(slot.component), part: partName(slot.brought_by) })}</span>
+          {#if slot.moved !== null}<span class="missed">{besideText(slot.moved)}</span>{/if}
         </span>
       </button>
     {:else}

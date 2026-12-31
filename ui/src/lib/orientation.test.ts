@@ -33,6 +33,7 @@ afterEach(() => setLocale('en'));
 describe('the way a part lies', () => {
   it('is a face, a direction, or as modeled', () => {
     expect(wayText(END)).toBe('on wing.end');
+    expect(wayText({ face: 'cut_piece[cut_1].face' })).toBe('on its cut face');
     expect(wayText({ up: '-X' })).toBe('with -X up');
     expect(wayText({ up: '+Z', face: 'base.start' })).toBe('as modeled');
     expect(wayText({ face: null, up: null })).toBe('as modeled');

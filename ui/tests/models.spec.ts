@@ -103,7 +103,8 @@ test("the model menu switches to Claude on the plan, then to a local model, and 
   await expect(
     plan.getByRole("menuitemradio", { name: "Opus 5.5" }),
   ).toHaveAttribute("aria-checked", "true");
-  await item(page, "Local").hover();
+  // The mouse opens it on its way, and the click that follows leaves it open.
+  await item(page, "Local").click();
   const local = submenu(page, "Local");
   await expect(local).toContainText("Models on http://localhost:11434/v1");
   await expect(local.getByRole("menuitemradio")).toHaveText([

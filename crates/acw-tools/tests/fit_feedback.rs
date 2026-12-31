@@ -609,7 +609,7 @@ fn a_corrected_table_moves_the_project_through_the_library() {
         "corrected:bambu-lab-p1s/pla"
     );
     let (now, own) = drawn(&path, "mount", "inserts");
-    assert!((now - 4.513).abs() < 1e-9 && !own, "{now}");
+    assert!((now - 4.504).abs() < 1e-9 && !own, "{now}");
     assert_eq!(drawn(&path, "mount", "hinge").0, 4.4);
     assert!(outdated(&path, print));
     // The library's table is the project's now.

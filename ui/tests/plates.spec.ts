@@ -331,6 +331,9 @@ test('opens the record form above the printer card in a low window (F-511)', asy
   const card = (await left(page).getByRole('region', { name: 'Printer', exact: true }).boundingBox())!;
   const box = (await form.boundingBox())!;
   expect(box.y + box.height).toBeLessThanOrEqual(card.y);
+  // The list ends above the card and shows nowhere beside or below it.
+  const list = (await left(page).locator('.content').boundingBox())!;
+  expect(list.y + list.height).toBeLessThanOrEqual(card.y);
 });
 
 test('puts one part on a plate, and says how many pieces a print was (F-511, F-903)', async ({ page }) => {

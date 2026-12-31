@@ -309,7 +309,8 @@ test('a component comes from the library to its place by hand, and a hole in the
   await hole.getByLabel('Where the holes go').selectOption('Mounting holes of Motor');
   await expect(hole).toContainText('6 × M3, up to 5.5 mm deep');
   await hole.getByLabel('Kind').selectOption('Clearance for a screw');
-  await hole.getByLabel('Size, such as M3').fill('M3');
+  // The holes say which screw they take.
+  await expect(hole.getByLabel('Size, such as M3')).toHaveValue('M3');
   await hole.getByRole('button', { name: 'Add' }).click();
   await expect(hole).toHaveCount(0);
   expect((await edits()).at(-1)).toMatchObject({ tool: 'add_hole', input: { part: 'motor_mount', at: { component: 'motor', item: 'mount.holes' } } });
@@ -365,7 +366,8 @@ test('a shock stands at the length its place needs, and each of its eyes gets a 
   expect(offered.filter((text) => text.includes('Shock'))).toHaveLength(2);
   await where.selectOption(offered.filter((text) => text.includes('Shock'))[1]!);
   await hole.getByLabel('Kind').selectOption('Clearance for a screw');
-  await hole.getByLabel('Size, such as M3').fill('M3');
+  // The holes say which screw they take.
+  await expect(hole.getByLabel('Size, such as M3')).toHaveValue('M3');
   await hole.getByRole('button', { name: 'Add' }).click();
   await expect(hole).toHaveCount(0);
   expect((await edits()).at(-1)).toMatchObject({ tool: 'add_hole', input: { part: 'motor_mount', at: { component: 'shock', item: 'm2' } } });

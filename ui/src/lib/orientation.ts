@@ -3,6 +3,7 @@
 // come from the model and show as text (F-810).
 import type { Axis, InputValue, OrientationView, OrientationWay, PartChecks } from './core';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
+import { isCutFace } from './names.svelte';
 
 /** The direction that points up in a part that lies as modeled. */
 export const AS_MODELED = '+Z';
@@ -12,7 +13,7 @@ export const AXES: readonly Axis[] = ['X', 'Y', 'Z'];
 /** A way to lie on the plate inside a sentence, such as "on wing.end": on a face, or with a direction of the model up. */
 export function wayText(way: { face?: string | null; up?: string | null }): string {
   if (way.up === AS_MODELED) return t('orientation.way.asModeled');
-  if (way.face) return t('orientation.way.on', { face: way.face });
+  if (way.face) return isCutFace(way.face) ? t('orientation.way.onCut') : t('orientation.way.on', { face: way.face });
   return way.up ? t('orientation.way.up', { axis: way.up }) : t('orientation.way.asModeled');
 }
 

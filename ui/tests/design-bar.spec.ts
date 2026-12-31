@@ -212,6 +212,29 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect(errors).toEqual([]);
     });
 
+    test('a cut that takes nothing away is brought into view with its warning (F-101)', async ({ page }) => {
+      const { errors } = await openGearbox(page);
+      await page.evaluate(() =>
+        window.__acwMockCore?.invoke('edit_call', {
+          tool: 'add_sketch',
+          input: { part: 'motor_mount', id: 'pocket', intent: 'A pocket for the cable', on: { face: 'base.end' }, entities: [{ id: 'c', circle: { centre_mm: [0, 0], d_mm: 10 } }] },
+          label: 'Add motor_mount.pocket',
+          based_on: 0,
+        }),
+      );
+      await feature(page, 'motor_mount.pocket').click();
+      await button(page, 'Extrude').click();
+      const extrude = form(page, 'Extrude');
+      await extrude.getByLabel('Distance').fill('2');
+      await extrude.getByLabel('Operation').selectOption('cut');
+      // The project panel is folded away: nothing else would say it.
+      await page.locator('[aria-label="Minimize the project panel"], [title="Minimize the project panel"]').first().click();
+      await add(page, 'Extrude').click();
+      await expect(extrude).toHaveCount(0);
+      await expect(panel(page).getByText('takes nothing away')).toBeInViewport();
+      expect(errors).toEqual([]);
+    });
+
     test('a sketch from the tree is extruded, revolved and lofted (F-101)', async ({ page }) => {
       const { errors } = await openGearbox(page);
       // A second sketch, on the plate's top, which is the AI's to draw for now.

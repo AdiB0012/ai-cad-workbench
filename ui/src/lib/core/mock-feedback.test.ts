@@ -42,7 +42,7 @@ describe('fit feedback on the mocked core (F-904)', () => {
     // The shrink is kept at the coupon's 6 mm, so a smaller hole gets a little more of it.
     expect(measure.fit_table?.values).toEqual([{ value: 'hole_shrink', was_mm: 0.186, now_mm: 0.236 }]);
     expect(measure.fit_table?.parts).toEqual(['mount', 'lid']);
-    expect(measure.fit_table?.sizes[0]).toEqual({ part: 'mount', feature: 'inserts', size: 'diameter_mm', was_mm: 4.404, now_mm: 4.513 });
+    expect(measure.fit_table?.sizes[0]).toEqual({ part: 'mount', feature: 'inserts', size: 'diameter_mm', was_mm: 4.404, now_mm: 4.504 });
 
     await core.report({ feature: 'inserts', fit: 'too_tight', measured_mm: 3.8 });
     const lost = (4.404 - 3.8) / 2;

@@ -80,9 +80,11 @@ test('an edited value is the user’s own until the built-in values come back', 
     },
   ]);
 
-  // Restoring asks first.
+  // Restoring asks first, in sight also in a small window.
+  await page.setViewportSize({ width: 1024, height: 640 });
   await form(page).getByRole('button', { name: 'Restore', exact: true }).click();
   const ask = form(page).getByRole('group', { name: /Remove your edit of PETG/ });
+  await expect(ask).toBeInViewport({ ratio: 0.95 });
   await ask.getByRole('button', { name: 'Cancel' }).click();
   await expect(ask).toHaveCount(0);
   await expect(form(page)).toContainText('Edited');
