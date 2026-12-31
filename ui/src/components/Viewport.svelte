@@ -1142,13 +1142,6 @@
         },
       }),
       actions.register({
-        id: 'size.leave',
-        label: () => 'form.cancel',
-        title: () => 'size.leave',
-        palette: false,
-        run: () => onModel.leave(),
-      }),
-      actions.register({
         id: 'joint.cancel',
         label: () => 'form.cancel',
         title: () => 'joint.cancel',

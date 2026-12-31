@@ -10,7 +10,7 @@
   // place (F-107), and an arrow at a flat face drags it. The label that is
   // typed in stays where it was opened, and the one that is dragged goes with
   // its face.
-  import { getContext, tick } from 'svelte';
+  import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { OnModel } from '../lib/edit/on-model.svelte';
   import { ownSizeName, ownSizeText } from '../lib/edit/own-size';
@@ -56,6 +56,8 @@
   let pin: { id: string; at: Point; from: Point | null } | null = null;
   /** How far along the face's way the drag holds it. */
   let heldAt = 0;
+  /** The size that gets the focus as soon as it shows: what is hidden takes none, and loses the one it had. */
+  let toFocus: string | null = null;
 
   /** A label as it stands. */
   interface Standing {
@@ -157,10 +159,23 @@
       const at = shown.get(item);
       show(item, at?.place ?? null, at?.spot ?? null);
     }
+    giveFocus(standing);
+  }
+
+  /** Gives the size that waits for the focus it, once it shows. When the user went on to something else, that keeps it. */
+  function giveFocus(standing: Standing[]): void {
+    if (toFocus === null) return;
+    const box = standing.find((item) => item.label.id === toFocus)?.box;
+    const { activeElement } = document;
+    const free = activeElement === null || activeElement === document.body || activeElement === box;
+    if (box && free && box.style.visibility === 'hidden') return;
+    if (free) box?.focus({ preventScroll: true });
+    toFocus = null;
   }
 
   /** Draws the label at `place`, with its line to `spot`; without a place it stays away, and without a spot its line does. */
   function show({ label, box, line: group }: Standing, place: Rect | null, spot: Point | null): void {
+    if (!place && label.own && box === document.activeElement) toFocus = label.id;
     box.style.visibility = place ? 'visible' : 'hidden';
     group.style.visibility = place && spot ? 'visible' : 'hidden';
     if (!place) return;
@@ -263,11 +278,10 @@
     if (drag) onModel.pull(scene.alongLine(drag.point, drag.way, ...local(event)) - heldAt);
   }
 
-  /** Puts the field away, and the focus back on its size. */
-  async function close(action: string): Promise<void> {
+  /** Puts the field of the size `id` away, and the focus back on the size. */
+  function close(id: string): void {
+    toFocus = id;
     onModel.leave();
-    await tick();
-    layer.querySelector<HTMLElement>(`[data-action="${CSS.escape(action)}"]`)?.focus({ preventScroll: true });
   }
 
   const canvas = () => layer.parentElement?.querySelector('canvas');
@@ -285,6 +299,9 @@
     canvas()?.dispatchEvent(new PointerEvent(event.type, event));
   }
 </script>
+
+<!-- A press of the pointer is for something else, so no size takes the focus after it. -->
+<svelte:window onpointerdowncapture={() => (toFocus = null)} />
 
 <div class="labels" class:quiet class:typed={onModel.open !== null} role="group" aria-label={t('labels.group')} bind:this={layer}>
   <svg class="lines" aria-hidden="true">
@@ -316,14 +333,14 @@
       {#if onModel.open?.id === label.id}
         <div class="label own field" data-label={label.id}>
           {#if size.field !== null}
-            <SizeField {size} {onModel} onclose={() => void close(action)} />
+            <SizeField {size} {onModel} onclose={() => close(label.id)} />
           {:else}
             <div class="why">
               <WhyAnswer
                 id={label.id}
                 question={{ part: size.part, feature: size.feature, field: size.name }}
                 what={`${ownSizeName(size)} ${label.text}`}
-                onclose={() => void close(action)}
+                onclose={() => close(label.id)}
               />
             </div>
           {/if}
