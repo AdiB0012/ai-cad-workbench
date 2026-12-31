@@ -605,9 +605,9 @@
             {@const call = inputText(confirming.input)}
             <div class="confirm card" role="group" aria-label={t('chat.confirm')}>
               <p class="ask">{ask.text}</p>
-              <!-- The call is what runs. It is folded where the text says all of it, for each call anew. -->
+              <!-- The call is what runs. It is folded where the text says all of it, for each call anew. Unfolded, it pushes the buttons down: they come back into sight. -->
               {#key `${confirming.tool} ${call}`}
-                <details open={!ask.whole}>
+                <details open={!ask.whole} ontoggle={({ currentTarget }) => currentTarget.open && currentTarget.nextElementSibling?.scrollIntoView({ block: 'nearest' })}>
                   <summary>{t('chat.confirmCall', { tool: confirming.tool })}</summary>
                   <pre class="input" aria-label={t('chat.confirmInput')}>{call}</pre>
                 </details>

@@ -783,7 +783,11 @@
   }
 
   /** Says when the view frames a part by itself: when its shape shows for the first time (F-109). */
-  const framing = new Framing();
+  const framing = new Framing((part) => {
+    const waiting = drafted?.parts.find((p) => p.part === part)?.fields.find(({ field }) => field === 'mirrored.of')?.after;
+    const of = waiting ?? core.parts.find((p) => p.id === part)?.follows;
+    return typeof of === 'string' ? [of] : [];
+  });
   /** The bodies that stand aside for what is new. */
   const aside = new Aside();
   /** The project the scene shows. */

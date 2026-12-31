@@ -24,6 +24,29 @@ describe('a component that comes to its place in Assemble mode', () => {
   });
 });
 
+describe('a part that is the mirror image of another one', () => {
+  const pair = () => {
+    const framing = new Framing((part) => (part === 'right' ? ['left'] : []));
+    framing.open();
+    framing.showModel(['left', 'plate'], false, fits);
+    return framing;
+  };
+
+  it('is framed together with it, in the ghost and in the model', () => {
+    const framing = pair();
+    expect(framing.showGhost(['right'], fits)).toEqual(['right', 'left']);
+    // The picture of the pair stays once the change is accepted.
+    expect(framing.showModel(['left', 'plate', 'right'], false, fits)).toEqual([]);
+    expect(pair().showModel(['left', 'plate', 'right'], false, fits)).toEqual(['right', 'left']);
+  });
+
+  it('is framed with it again when the picture gets narrower', () => {
+    const framing = pair();
+    framing.showGhost(['right'], fits);
+    expect(framing.resized(outgrown)).toEqual(['right', 'left']);
+  });
+});
+
 describe('a project that opens', () => {
   it('is framed again with each part that is built, whichever comes first', () => {
     const framing = new Framing();
