@@ -823,10 +823,22 @@ export interface SlotView {
   component: string | null;
   /** The part that brings it along, as a housing does; `null` for one that stands there by itself. */
   brought_by: string | null;
+  /** While it waits: what a part holds that would do for it, and why that is not in it. */
+  beside: BesideView | null;
   /** The component of the library the layout proposes, by its id. */
   proposed: string | null;
   /** Its place as `place_part@1` takes it, without the component. */
   input: Record<string, InputValue>;
+}
+
+/** A component in a part that does not stand in the slot it could fill. */
+export interface BesideView {
+  component: string;
+  part: string;
+  /** `unseen`: it lies on a face, or a face holds the part, whose place only a built part shows. */
+  why: 'off' | 'turned' | 'unseen';
+  /** With `off`: how far from the slot it stands. */
+  off_mm?: number;
 }
 
 /** A rule of the layout, such as that the wheels stay within the width. */

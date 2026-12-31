@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::assembly::{Placement, Pose};
 use acw_core::component::Spec;
+use acw_core::layout::Beside;
 use acw_core::{ChangeSet, Element, ProjectState, carried};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -362,6 +363,23 @@ fn as_planned(
         let brought = state.layout().brings(part, state, &values);
         if brought.is_some_and(|(it, _)| it.component == id) {
             return Ok(());
+        }
+        if let Some((it, why)) = state.layout().beside(state, &values).get(part)
+            && it.component == id
+        {
+            let mount = it.part;
+            let mend = match why {
+                Beside::Off { .. } => format!("Move {mount} by that much"),
+                Beside::Turned => format!("Turn {mount}, or {id} in it"),
+                // Wherever such a part goes, nobody knows where that is.
+                Beside::Unseen => format!(
+                    "In {mount}, put {id} on a base plane or on the start or end face of an \
+                     extrusion, and hold {mount} by its origin, an axis or such a face"
+                ),
+            };
+            return Err(format!(
+                "{mount} holds {id}, but not at {part}: {why}. {mend}"
+            ));
         }
         return Err(format!(
             "{id} does not stand at a place {part} yet: put it there with place_part"
