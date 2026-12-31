@@ -779,6 +779,21 @@ impl Pose {
         (lo, hi)
     }
 
+    /// The angles about the project's X, then Y, then Z that turn a part as
+    /// it stands here, in degrees, as a placement says them.
+    pub fn turn_deg(&self) -> [f64; 3] {
+        let r = self.rotation;
+        let level = r[0][0].hypot(r[1][0]);
+        let y = (-r[2][0]).atan2(level);
+        // Turned about Y by 90 degrees, X and Z are one axis.
+        let [x, z] = if level < ALIGNED {
+            [(y.signum() * r[0][1]).atan2(r[1][1]), 0.0]
+        } else {
+            [r[2][1].atan2(r[2][2]), r[1][0].atan2(r[0][0])]
+        };
+        [x, y, z].map(f64::to_degrees)
+    }
+
     /// This place without the noise of the arithmetic, so that two things that
     /// move together stand to each other with the same numbers as before
     /// (AD-14, NF-09).
@@ -845,25 +860,54 @@ impl Mount {
     }
 
     /// The same for a thing that stands at `pose` and is no part held here,
-    /// such as what another part brings along. Held here by `anchor`, it
-    /// would stand as it does, but for what the element leaves free.
-    pub fn stands_at(&self, anchor: &Frame, pose: &Pose) -> Option<f64> {
-        let there = self.from(anchor, pose);
-        there.fits().then_some(there.past)
-    }
-
-    /// How far beside this place such a thing stands, in mm, but for what the
-    /// element leaves free, and whether it is turned as here.
-    pub fn beside(&self, anchor: &Frame, pose: &Pose) -> (f64, bool) {
-        let there = self.from(anchor, pose);
-        (dot(there.beside, there.beside).sqrt(), there.alike)
-    }
-
-    fn from(&self, anchor: &Frame, pose: &Pose) -> Apart {
-        let there = self.pose(anchor);
+    /// such as what another part brings along: how it stands beside where it
+    /// would, held here by `anchor`.
+    pub fn from(&self, anchor: &Frame, pose: &Pose) -> Apart {
+        let there = self.on_its_base(anchor);
+        let pose = pose.seen_from(&self.base);
         let moved = std::array::from_fn(|i| pose.move_mm[i] - there.move_mm[i]);
         let between = product(&pose.rotation, &transposed(&there.rotation));
-        self.apart(&between, moved)
+        let apart = self.apart(&between, moved);
+        Apart {
+            beside: times(&self.base.rotation, apart.beside),
+            ..apart
+        }
+    }
+
+    /// How this place has to change so that a thing that stands at `is` and
+    /// goes along with the part comes to `to`: the turn about Z that is added,
+    /// in degrees, and the way, in mm. `round` is for a thing that is the same
+    /// however it is turned about its own Z. None where the part would have to
+    /// tip over, and for one that stands on no element of the skeleton itself.
+    pub fn change(
+        &self,
+        anchor: &Frame,
+        is: &Pose,
+        to: &Pose,
+        round: bool,
+    ) -> Option<(f64, [f64; 3])> {
+        if self.base != Pose::AS_MODELED || self.image.is_some() {
+            return None;
+        }
+        let up = along(BaseAxis::Z);
+        let turn = if round {
+            let [from, to] = [is, to].map(|pose| times(&pose.rotation, up));
+            let flat = |way: [f64; 3]| way[1].atan2(way[0]);
+            let upright = from[0].hypot(from[1]) < ALIGNED;
+            let level = (from[2] - to[2]).abs() < ALIGNED;
+            level.then(|| if upright { 0.0 } else { flat(to) - flat(from) })?
+        } else {
+            let between = product(&to.rotation, &transposed(&is.rotation));
+            near(times(&between, up), up, ALIGNED).then(|| between[1][0].atan2(between[0][0]))?
+        };
+        let turn = turn.to_degrees();
+        let turn = turn - 360.0 * (turn / 360.0).round();
+        let here = self.pose(anchor);
+        let mut there = self.clone();
+        there.turn_deg[2] += turn;
+        let after = there.pose(anchor).then(&is.seen_from(&here));
+        let way = std::array::from_fn(|i| to.move_mm[i] - after.move_mm[i]);
+        Some((turn, way))
     }
 
     /// The turns about the project's axes alone.
@@ -880,7 +924,7 @@ impl Mount {
     /// its front where its back was.
     fn apart(&self, between: &Matrix, mut moved: [f64; 3]) -> Apart {
         let keeps = |way: [f64; 3]| near(times(between, way), way, ALIGNED);
-        let mut past = 0.0;
+        let (mut past, mut higher) = (0.0, 0.0);
         let alike = match (self.on.kind, self.on.direction) {
             (FrameKind::Axis, Some(way)) => {
                 past = dot(moved, way);
@@ -888,6 +932,7 @@ impl Mount {
                 keeps(times(&self.turned(), way))
             }
             (FrameKind::Space, _) => {
+                higher = moved[2].max(0.0);
                 moved[2] = moved[2].min(0.0);
                 let x = along(BaseAxis::X);
                 let front = times(between, x);
@@ -897,6 +942,7 @@ impl Mount {
         };
         Apart {
             past: past.abs(),
+            higher,
             beside: moved,
             alike,
         }
@@ -904,18 +950,27 @@ impl Mount {
 }
 
 /// How something stands beside a place on an element.
-struct Apart {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Apart {
     /// How far along the element's axis, which leaves that free, in mm.
-    past: f64,
+    pub past: f64,
+    /// How much higher in a space, which leaves that free, in mm.
+    pub higher: f64,
     /// The rest of the way there.
-    beside: [f64; 3],
+    pub beside: [f64; 3],
     /// Whether it is turned as the place has it, but for what is free.
-    alike: bool,
+    pub alike: bool,
 }
 
 impl Apart {
-    fn fits(&self) -> bool {
+    /// Whether it stands there, but for what the element leaves free.
+    pub fn fits(&self) -> bool {
         self.alike && near(self.beside, [0.0; 3], ALIGNED)
+    }
+
+    /// How far beside the place it is, in mm.
+    pub fn off_mm(&self) -> f64 {
+        dot(self.beside, self.beside).sqrt()
     }
 }
 
@@ -935,7 +990,7 @@ pub(crate) fn product(a: &Matrix, b: &Matrix) -> Matrix {
 }
 
 /// A turn the other way round.
-fn transposed(m: &Matrix) -> Matrix {
+pub(crate) fn transposed(m: &Matrix) -> Matrix {
     std::array::from_fn(|i| std::array::from_fn(|j| m[j][i]))
 }
 
@@ -1437,5 +1492,34 @@ mod tests {
             serde_json::to_value(placement(whole.clone())).unwrap(),
             whole
         );
+    }
+
+    /// ACW-269: the angles of a pose turn a part as it stands there.
+    #[test]
+    fn a_pose_says_its_angles() {
+        for turn in [
+            [0.0, 0.0, 0.0],
+            [90.0, 0.0, 0.0],
+            [90.0, 0.0, -90.0],
+            [30.0, -40.0, 170.0],
+            [20.0, 90.0, 0.0],
+            [-75.0, -90.0, 0.0],
+        ] {
+            let of = |turn: [f64; 3]| {
+                let turns = turn.into_iter().enumerate();
+                turns.fold(Pose::AS_MODELED.rotation, |all, (axis, degrees)| {
+                    product(&about(axis, degrees), &all)
+                })
+            };
+            let pose = Pose {
+                rotation: of(turn),
+                move_mm: [1.0, 2.0, 3.0],
+            };
+            let said = pose.turn_deg();
+            assert!(near(said, turn, 1e-9), "{said:?} for {turn:?}");
+            for (row, there) in of(said).into_iter().zip(pose.rotation) {
+                assert!(near(row, there, 1e-12), "{turn:?}");
+            }
+        }
     }
 }

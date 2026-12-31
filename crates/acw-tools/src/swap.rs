@@ -158,11 +158,14 @@ pub(crate) fn follow(
         warnings: Vec::new(),
     };
     // First the sizes of the layout, since what follows may go by them.
-    if let Some(slots) = crate::slots::follow(model, &swap.change, ctx)? {
+    if let Some(slots) = crate::slots::follow(model, model, &swap.change, ctx)? {
         swap.after = model.clone();
         swap.change = ChangeSet::default();
         swap.apply(slots.change)?;
-        swap.warnings = slots.notes;
+        // The command path knows what the user had before the build, and says
+        // what stays there twice.
+        let once = slots.notes.into_iter();
+        swap.warnings = once.filter(|one| one.code != crate::slots::TWICE).collect();
         outcome.affected.extend(slots.gone);
     }
     swap.follows()?;

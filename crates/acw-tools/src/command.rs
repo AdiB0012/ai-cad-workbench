@@ -61,7 +61,7 @@ use crate::print_fixes::{self, FindingSearch};
 use crate::print_sender::{NoSender, PrintSender};
 use crate::project_plan::{self, PlanAnswer};
 use crate::recovery::{Bench, FixCall, Search, Surroundings};
-use crate::registry::{Confirmation, Executor, Registry};
+use crate::registry::{Checked, Confirmation, Executor, Registry};
 use crate::slicer::{NoSlicer, SlicerOpener};
 use crate::spec::Effect;
 use crate::split;
@@ -222,7 +222,7 @@ impl Bench for Trials<'_> {
             return Ok(state.clone());
         };
         let gate = &mut *self.gate;
-        let change = CommandPath::followed(gate, state, ctx, change, "", &mut envelope)?;
+        let change = CommandPath::followed(gate, [state; 2], ctx, change, "", &mut envelope)?;
         let mut after = state.clone();
         after.apply(&change).map_err(from_core)?;
         self.gate.check(state, &after)?;
@@ -1123,13 +1123,15 @@ impl CommandPath {
     /// `change` with what follows from it, as one step. The envelope gets the
     /// whole change and says what followed.
     ///
-    /// - In the layout the project started from: what comes into its slots
-    ///   (F-413).
+    /// - Where components stand: one that a part brings along takes the place
+    ///   of the one by itself (F-407), and in the layout the project started
+    ///   from, the sizes follow (F-413). `kept` is the project as the user has
+    ///   it, without the build under way.
     /// - In the pieces of a split part (F-804): their joints are laid out
     ///   again where the cut is another one now.
     fn followed(
         gate: &mut Gate,
-        before: &ProjectState,
+        [before, kept]: [&ProjectState; 2],
         ctx: &Context,
         change: ChangeSet,
         at: &str,
@@ -1140,7 +1142,7 @@ impl CommandPath {
             return Ok(change);
         }
         let mut change = change;
-        if let Some(followed) = crate::slots::follow(before, &change, ctx)? {
+        if let Some(followed) = crate::slots::follow(before, kept, &change, ctx)? {
             // A swap has said what it found before ([`crate::swap::follow`]).
             for note in followed.notes {
                 if !envelope.warnings.contains(&note) {
@@ -1379,7 +1381,7 @@ impl CommandPath {
         let gate = &mut self.gate;
         let change = Self::change_of(&mut envelope, request.at).and_then(|change| match change {
             Some(change) => {
-                Self::followed(gate, model, &ctx, change, request.at, &mut envelope).map(Some)
+                Self::followed(gate, [model; 2], &ctx, change, request.at, &mut envelope).map(Some)
             }
             None => Ok(None),
         });
@@ -1462,7 +1464,7 @@ impl CommandPath {
         let model = self.transactions.state();
         let gate = &mut self.gate;
         let asked = change.clone();
-        match Self::followed(gate, model, &ctx, change, request.at, &mut envelope) {
+        match Self::followed(gate, [model; 2], &ctx, change, request.at, &mut envelope) {
             Err(err) => (Self::failed(&id, err), refused(Some(asked))),
             Ok(change) => match self.gated(false, ctx.actor, &change, &id, &mut envelope) {
                 // The user's own typing slip is told at the field and
@@ -1677,6 +1679,8 @@ impl CommandPath {
             Err(err) => return Envelope::from(Err(err)),
         };
         let id = checked.spec().id();
+        let own = self.takes_back(&checked);
+        let own = own.then(|| Confirmation::not_needed(&checked));
         let routed = Routed {
             registry: &self.registry,
             core: self.executor.as_ref(),
@@ -1689,7 +1693,7 @@ impl CommandPath {
         let mut envelope = self.registry.dispatch(
             &checked,
             ctx,
-            request.confirmation,
+            request.confirmation.or(own.as_ref()),
             &routed,
             self.transactions.view(),
         );
@@ -1713,8 +1717,8 @@ impl CommandPath {
             Err(err) => return Self::failed(&id, err),
         };
         let gate = &mut self.gate;
-        let model = self.transactions.view();
-        let change = match Self::followed(gate, model, ctx, change, request.at, &mut envelope) {
+        let models = [self.transactions.view(), self.transactions.state()];
+        let change = match Self::followed(gate, models, ctx, change, request.at, &mut envelope) {
             Ok(change) => change,
             Err(err) => return Self::failed(&id, err),
         };
@@ -2031,14 +2035,27 @@ impl CommandPath {
     /// Why `tool` with `input` waits for the user's click before it runs
     /// in the open workspace, if it does (F-209, NF-12). It goes by the
     /// turn's own record of outside text, as the call itself does. An input
-    /// the registry refuses waits for nothing: the call fails on its own.
+    /// the registry refuses waits for nothing: the call fails on its own. Nor
+    /// does one that takes back what the open build made.
     pub fn confirm_needed(&self, ctx: &Context, tool: &str, input: &Value) -> Option<Confirm> {
         let ctx = Context {
             read_outside_text: ctx.read_outside_text
                 || self.turn.as_ref().is_some_and(|t| t.read_outside_text),
             ..*ctx
         };
-        self.registry.check(&ctx, tool, input).ok()?.confirm()
+        let checked = self.registry.check(&ctx, tool, input).ok()?;
+        checked.confirm().filter(|_| !self.takes_back(&checked))
+    }
+
+    /// Whether the call deletes a part that the open workspace made and the
+    /// user has not accepted. Nothing of theirs goes with it, so it needs no
+    /// click (F-209).
+    fn takes_back(&self, checked: &Checked) -> bool {
+        let Call::DeletePart(input) = checked.call() else {
+            return false;
+        };
+        let (kept, open) = (self.transactions.state(), self.transactions.view());
+        self.turn.is_some() && crate::delete::only_in(open, input.part.as_str(), kept)
     }
 
     /// The user's click on the confirmation of `tool` with `input`, for

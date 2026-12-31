@@ -384,7 +384,14 @@
     chat.model !== null && !chat.abilities.images && (chat.draft.length > 0 || chat.messages.some((m) => m.images.some((image) => image.kept))),
   );
 
+  /** How a reply ended, when not as it should, and what became of the build it ended. */
   function ending(message: ChatMessage): string | null {
+    const lost = chat.plans.some((plan) => plan.state === 'stopped' && plan.ended === message.id);
+    const said = [reason(message), lost ? t(message.stage === null ? 'chat.lost.build' : 'chat.lost.stage') : null];
+    return said.filter((s) => s !== null).join(' ') || null;
+  }
+
+  function reason(message: ChatMessage): string | null {
     if (message.state === 'stopped') return t('chat.stopped');
     // D-11: the project closed in the middle of it.
     if (message.state === 'interrupted') return t('chat.interrupted');

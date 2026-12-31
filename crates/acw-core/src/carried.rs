@@ -182,42 +182,66 @@ pub struct Brought<'s> {
     pub pose: Option<Pose>,
 }
 
-/// The components that the placed parts of `state` bring along, one for each
-/// place such a part has. In a part that was mirrored, what came before that
-/// is left out.
+/// A component that lies in a part to make, whether that stands anywhere or
+/// not.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Held {
+    pub feature: String,
+    pub component: String,
+    pub length: Option<String>,
+    /// Where it lies in the part's own space, if that shows without a build.
+    pub lies: Option<Pose>,
+}
+
+/// The components that lie in the part `part`. In a part that was mirrored,
+/// what came before that is left out, and so is a part that is a component and
+/// nothing else.
+pub fn held_in(state: &ProjectState, values: &Evaluation, part: &str) -> Vec<Held> {
+    if carried(state, part).is_some() {
+        return Vec::new();
+    }
+    let own = pieces::own(state, part);
+    let image = own.iter().rposition(|f| f["type"] == mirrored::IMAGE);
+    let own = &own[image.map_or(0, |at| at + 1)..];
+    let mut held = own
+        .iter()
+        .filter(|f| f["type"] == "component")
+        .filter_map(|f| match serde_json::from_value(f.clone()) {
+            Ok(Feature::Component(it)) if !it.suppressed => Some(it),
+            _ => None,
+        })
+        .peekable();
+    if held.peek().is_none() {
+        return Vec::new();
+    }
+    let drawn = state.part(part).map(|graph| Drawn::new(graph, values));
+    held.map(|it| Held {
+        lies: drawn.and_then(|drawn| lies(&it, &drawn.until(&it.id), values)),
+        feature: it.id,
+        component: it.component,
+        length: it.length,
+    })
+    .collect()
+}
+
+/// The components that the placed parts of `state` bring along ([`held_in`]),
+/// one for each place such a part has.
 pub fn brought<'s>(state: &'s ProjectState, values: &Evaluation) -> Vec<Brought<'s>> {
     let mut found = Vec::new();
     for (place, held) in state.placements() {
         let part = held.part.as_str();
-        if carried(state, part).is_some() {
-            continue;
-        }
-        let own = pieces::own(state, part);
-        let image = own.iter().rposition(|f| f["type"] == mirrored::IMAGE);
-        let own = &own[image.map_or(0, |at| at + 1)..];
-        let mut held_here = own
-            .iter()
-            .filter(|f| f["type"] == "component")
-            .filter_map(|f| match serde_json::from_value(f.clone()) {
-                Ok(Feature::Component(it)) if !it.suppressed => Some(it),
-                _ => None,
-            })
-            .peekable();
-        if held_here.peek().is_none() {
+        let held_here = held_in(state, values, part);
+        if held_here.is_empty() {
             continue;
         }
         let stands = standing(state, values, place);
-        let drawn = state.part(part).map(|graph| Drawn::new(graph, values));
-        found.extend(held_here.map(|it| {
-            let lies = drawn.and_then(|drawn| lies(&it, &drawn.until(&it.id), values));
-            Brought {
-                part,
-                place,
-                pose: stands.zip(lies).map(|(stands, lies)| stands.then(&lies)),
-                feature: it.id,
-                component: it.component,
-                length: it.length,
-            }
+        found.extend(held_here.into_iter().map(|it| Brought {
+            part,
+            place,
+            pose: stands.zip(it.lies).map(|(stands, lies)| stands.then(&lies)),
+            feature: it.feature,
+            component: it.component,
+            length: it.length,
         }));
     }
     found

@@ -252,6 +252,20 @@ pub fn delete_part(
     Ok(outcome)
 }
 
+/// Whether nothing that `kept` holds goes with `part` of `state`: the build
+/// under way made it, its places and all that moves it, and the user has not
+/// accepted any of that yet.
+pub(crate) fn only_in(state: &ProjectState, part: &str, kept: &ProjectState) -> bool {
+    let places = state.placements().filter(|(_, held)| held.part == part);
+    let places: Vec<&str> = places.map(|(id, _)| id).collect();
+    let joints =
+        crate::motion::joints_that(state, |joint| places.iter().any(|place| joint.names(place)));
+    state.part(part).is_some()
+        && kept.part(part).is_none()
+        && places.iter().all(|place| kept.placement(place).is_none())
+        && joints.iter().all(|joint| kept.joint(joint).is_none())
+}
+
 /// The id of the record of why a part went: `delete.<part>.<n>`, numbered
 /// after the records the model holds, since a part of the same id may be
 /// made and deleted again.

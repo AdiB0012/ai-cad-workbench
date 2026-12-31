@@ -307,10 +307,9 @@ pub(crate) fn why(problem: &str) -> Option<Why> {
         return quantity.then(|| no_parameter(name));
     }
     // As the depth of a hole or a cut says it.
-    if let Some(rest) =
-        problem.strip_prefix("expected \"through\", a number or an expression, not ")
-    {
-        return Some(no_parameter(rest.trim_matches('"')));
+    if problem.starts_with("expected \"through\", a number, or an expression as ") {
+        let (_, name) = problem.rsplit_once(", not ")?;
+        return Some(no_parameter(name.trim_matches('"')));
     }
     if problem.starts_with('"') && problem.contains("\" is no profile: ") {
         return Some(Why::NotAProfile);
@@ -1487,6 +1486,7 @@ pub struct EditMeasure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::add_hole::Depth;
     use serde_json::json;
 
     fn read<T: for<'de> Deserialize<'de>>(value: serde_json::Value) -> Result<T, String> {
@@ -1554,6 +1554,12 @@ mod tests {
                 choices: ["new", "add", "cut", "intersect"].map(value).to_vec()
             })
         );
+        assert_eq!(
+            refused::<Depth>(json!("wall")),
+            Some(Why::NoParameter {
+                name: value("wall")
+            })
+        );
         // Everything else keeps the core's own words.
         assert_eq!(refused::<PositiveLength>(json!({"expr": ""})), None);
         assert_eq!(refused::<FaceName>(json!("Top")), None);
@@ -1580,6 +1586,20 @@ mod tests {
         assert!(read::<PositiveLength>(json!({"expr": ""})).is_err());
         assert!(read::<PositiveLength>(json!({"expr": "a", "unit": "mm"})).is_err());
         assert!(read::<PositiveLength>(json!({})).is_err());
+    }
+
+    /// ACW-269: a small local model wrote the bare name again and again. The
+    /// refusal shows its own text as an expression is written.
+    #[test]
+    fn a_refused_depth_shows_how_an_expression_is_written() {
+        for (text, shown) in [
+            ("plate_thickness", r#"{"expr":"plate_thickness"}"#),
+            ("plate_t / 2", r#"{"expr":"plate_t / 2"}"#),
+            ("all the way", r#"{"expr":"plate_t + 2 mm"}"#),
+        ] {
+            let says = read::<Depth>(json!(text)).unwrap_err();
+            assert!(says.contains(shown), "{says}");
+        }
     }
 
     #[test]

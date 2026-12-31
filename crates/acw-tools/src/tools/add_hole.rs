@@ -296,8 +296,13 @@ impl<'de> Visitor<'de> for DepthVisitor {
         if v == "through" {
             Ok(Depth::Through)
         } else {
+            // F-201: a small model that reads how it is written sends that.
+            let says = match acw_core::expr::parse(v) {
+                Ok(_) => json!({ "expr": v }).to_string(),
+                Err(_) => r#"{"expr":"plate_t + 2 mm"}"#.to_string(),
+            };
             Err(E::custom(format!(
-                "expected \"through\", a number or an expression, not {v:?}"
+                "expected \"through\", a number, or an expression as {says}, not {v:?}"
             )))
         }
     }

@@ -4410,7 +4410,10 @@ impl Workbench {
         self.chat_step(at, false, false, |chat, selection, host| {
             let card = chat.plans().iter().find(|card| card.reply == plan);
             let input = edited.as_ref().or(card.map(|card| card.current()));
-            let asked = input.map_or(Vec::new(), |input| crate::run::asked(input, &planned));
+            let given = chat.answers_since_approval();
+            let asked = input.map_or(Vec::new(), |input| {
+                crate::run::asked(input, &planned, &given)
+            });
             chat.approve_run(plan, edited, limits, &asked, selection, host)
         })
     }
