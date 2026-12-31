@@ -201,17 +201,26 @@ pub fn verify(
     depth: Depth,
     parts: Option<&[String]>,
 ) -> Verdict {
+    // A component of the plan that a part brings along has no part of its own.
+    let instead = crate::along::instead(plan, before, state);
+    let of_those = |part: &str| {
+        let by = instead.as_ref().map_or(part, |instead| instead.part(part));
+        parts.is_none_or(|parts| parts.iter().any(|one| one == part || one == by))
+    };
     let mut checks: Vec<Check> = plan
         .assertions
         .iter()
-        .filter(|a| {
-            parts.is_none_or(|parts| {
-                a.part
-                    .as_ref()
-                    .is_some_and(|p| parts.iter().any(|q| q == p.as_str()))
-            })
+        .filter(|a| match &a.part {
+            Some(part) => of_those(part.as_str()),
+            None => parts.is_none(),
         })
-        .map(|a| check(a, state, gate, depth))
+        .map(|a| match &instead {
+            Some(instead) => {
+                let (a, on) = instead.of(a, state);
+                check(&a, on, gate, depth)
+            }
+            None => check(a, state, gate, depth),
+        })
         .collect();
     if depth == Depth::Full && parts.is_none() {
         checks.extend(plan.key_sizes().map(|p| key_size(p, state, gate)));

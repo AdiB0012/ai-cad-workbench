@@ -24,7 +24,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use acw_core::{ChangeSet, Dimension, ProjectState, Why, display};
+use acw_core::{ChangeSet, Dimension, ProjectState, Why, carried, display};
 use acw_rules::component::Component;
 use serde_json::{Value, json};
 
@@ -36,7 +36,9 @@ use crate::registry::{Entry, Executor};
 use crate::spec::Risk;
 use crate::tools;
 use crate::tools::add_ready_part::{AddReadyPartInput, MadePart, ReadyPartMeasure, ReadyValue};
-use crate::tools::find_ready_parts::{FindReadyPartsInput, ReadyField, ReadyPart, ReadyPartList};
+use crate::tools::find_ready_parts::{
+    FindReadyPartsInput, ReadyComponent, ReadyField, ReadyPart, ReadyPartList,
+};
 
 pub(crate) mod again;
 pub mod fill;
@@ -341,22 +343,25 @@ fn features(model: &ProjectState, part: &str) -> Vec<String> {
         .collect()
 }
 
-/// `find_ready_parts@1`.
+/// `find_ready_parts@1`. `executor` tries out where a component lies in the
+/// part.
 pub fn find(
     input: &FindReadyPartsInput,
+    ctx: &Context,
     model: &ProjectState,
-    library: &[Component],
+    executor: &dyn Executor,
 ) -> Result<Outcome, ToolError> {
     let Some(id) = &input.ready_part else {
         return Ok(Outcome::measured(&ReadyPartList {
             ready_parts: recipes()
                 .iter()
-                .map(|recipe| listed(recipe, Vec::new(), Vec::new()))
+                .map(|recipe| listed(recipe, Vec::new()))
                 .collect(),
         }));
     };
     let recipe = named(id.as_str())?;
-    let form = form(recipe, &input.values, model, library)?;
+    let library = executor.components();
+    let form = form(recipe, &input.values, model, &library)?;
     let fields = form
         .fields
         .iter()
@@ -383,16 +388,82 @@ pub fn find(
         })
         .collect();
     Ok(Outcome::measured(&ReadyPartList {
-        ready_parts: vec![listed(recipe, fields, makes(recipe, &form)?)],
+        ready_parts: vec![ReadyPart {
+            makes: makes(recipe, &form)?,
+            brings: brings(recipe, input, ctx, model, executor).unwrap_or_default(),
+            ..listed(recipe, fields)
+        }],
     }))
 }
 
-fn listed(recipe: &Recipe, fields: Vec<ReadyField>, makes: Vec<MadePart>) -> ReadyPart {
+/// The components in the part that `input` asks about, where they lie in it.
+/// None while the values are not such that the part can be made.
+fn brings(
+    recipe: &Recipe,
+    input: &FindReadyPartsInput,
+    ctx: &Context,
+    model: &ProjectState,
+    executor: &dyn Executor,
+) -> Option<Vec<ReadyComponent>> {
+    component_of(recipe)?;
+    // The project may have a part of that name.
+    let part = (1..).map(|n| match n {
+        1 => recipe.id.clone(),
+        n => format!("{}_{n}", recipe.id),
+    });
+    let part = part.into_iter().find(|id| model.part(id).is_none())?;
+    let making = Making {
+        part: &part,
+        name: "",
+        language: Default::default(),
+    };
+    let library = executor.components();
+    let form = fill::fill(
+        recipe,
+        making,
+        &input.values,
+        Misfits::Refused,
+        model,
+        &library,
+    )
+    .ok()?;
+    let mut made = Made::new(model, ctx, executor);
+    for (tool, input) in calls(recipe, &form, None).ok()? {
+        made.call(&tool, &input).ok()?;
+    }
+    let held = carried::held_in(&made.after, &made.after.params().evaluate(), &part);
+    let tidy = |number: f64| (number * 1e3).round() / 1e3 + 0.0;
+    let lying = held.into_iter().filter_map(|it| {
+        let lies = it.lies?;
+        Some(ReadyComponent {
+            component: it.component,
+            at_mm: lies.move_mm.map(tidy),
+            turn_deg: lies.turn_deg().map(tidy),
+        })
+    });
+    Some(lying.collect())
+}
+
+/// What `recipe` calls the component it holds, if it holds one.
+fn component_of(recipe: &Recipe) -> Option<&str> {
+    let mut steps = recipe.steps.iter();
+    let step = steps.find(|step| step.tool == "add_component")?;
+    step.input["id"].as_str()
+}
+
+fn listed(recipe: &Recipe, fields: Vec<ReadyField>) -> ReadyPart {
     ReadyPart {
         id: recipe.id.clone(),
         about: recipe.about.clone(),
+        note: component_of(recipe).map(|what| {
+            format!(
+                "It brings its {what} along: place none by itself. If the plan's components name \
+                 it, they have it where this part will hold it"
+            )
+        }),
+        brings: Vec::new(),
         fields,
-        makes,
+        makes: Vec::new(),
     }
 }
 

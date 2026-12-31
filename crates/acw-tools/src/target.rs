@@ -120,7 +120,7 @@ impl Executor for LibraryExecutor {
                 let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
                 crate::filament::suggest(input, model, &catalog)
             }
-            Call::FindReadyParts(input) => crate::ready::find(input, model, &self.components()),
+            Call::FindReadyParts(input) => crate::ready::find(input, ctx, model, self),
             // Its calls run here too, so a part made for the user's servo
             // takes the sizes the user measured.
             Call::AddReadyPart(input) => crate::ready::add(input, ctx, model, self),

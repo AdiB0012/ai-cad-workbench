@@ -13,7 +13,8 @@
 //! end of the build.
 //!
 //! [`checks`] is Verify's part of it: the build has each component where the
-//! approved plan says, and each space as large.
+//! approved plan says, and each space as large. A part to make may bring the
+//! component along to there, as a ready-made mount does its motor.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +26,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::Context;
+use crate::along;
 use crate::assembly::fields_of;
 use crate::component;
 use crate::core_executor::from_core;
@@ -33,11 +35,11 @@ use crate::error::{ErrorCode, ToolError};
 use crate::geometry::{Collision, Gate, NotCompared};
 use crate::spaces::NoRoom;
 use crate::tools::submit_plan::{PlanComponent, PlanSpace, SubmitPlanInput};
-use crate::verify::{Check, round};
+use crate::verify::{Check, Status, round};
 
 /// How far (mm) a component may stand from where the plan has it, and a
 /// space's wall from its own.
-const OFF_MM: f64 = 0.01;
+pub(crate) const OFF_MM: f64 = 0.01;
 
 /// How far a component may be turned from the plan's way: the length by which
 /// a direction differs, a hundredth of a degree.
@@ -234,7 +236,7 @@ fn laid(
 }
 
 /// How far apart the plan has a component's two ends, as the graph stores it.
-fn length(one: &PlanComponent) -> Option<Value> {
+pub(crate) fn length(one: &PlanComponent) -> Option<Value> {
     let length = one.length_mm.as_ref()?;
     Some(crate::edit::to_graph("length_mm", &json!(length)))
 }
@@ -313,9 +315,23 @@ pub(crate) fn checks(
         let name = space.name.as_str();
         check(format!("spaces.{name}"), as_large(space, state))
     });
+    let along = along::for_plan(plan, before, state);
     let components = plan.bought().map(|one| {
         let part = one.part.as_str();
-        check(format!("layout.{part}"), as_planned(one, before, state))
+        let id = format!("layout.{part}");
+        let came = as_planned(one, along.get(part), before, state);
+        // Verify holds one that stands by itself against `held_by`.
+        let holder = one.held_by.as_ref().map(|holder| holder.as_str());
+        match (&came, holder) {
+            (Ok(Some(by)), Some(holder)) if by != holder => {
+                let why = format!(
+                    "{by} brings it along and holds it, and the plan has {holder} hold it: tell \
+                     the user, whose plan it is"
+                );
+                Check::new(&id, Status::Warned, None, Some(why))
+            }
+            _ => check(id, came.map(drop)),
+        }
     });
     spaces.chain(components).collect()
 }
@@ -351,35 +367,56 @@ fn as_large(space: &PlanSpace, state: &ProjectState) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `made` is as long between its eyes as `meant`.
+pub(crate) fn as_long(made: &Spec, meant: &Spec) -> Result<(), String> {
+    let far = |spec: &Spec| spec.lengths_mm().map(|[_, longest]| longest);
+    if let (Some(made), Some(meant)) = (far(made), far(meant))
+        && (made - meant).abs() > OFF_MM
+    {
+        return Err(format!(
+            "it is {} mm long between its eyes, and the plan has it {} mm long",
+            round(made),
+            round(meant)
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the component `one` stands as the plan has it, and the part that
+/// brings it along, if one does.
 fn as_planned(
     one: &PlanComponent,
+    along: Option<&along::Along>,
     before: Option<&ProjectState>,
     state: &ProjectState,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let (part, id) = (one.part.as_str(), one.component.as_str());
     let values = state.params().evaluate();
     let Ok(there) = carried::at(state, part) else {
-        // The part that was made for it may bring it along to its slot.
+        // The part that was made for it may bring it along, to its slot in the
+        // layout or to where the plan has it.
         let brought = state.layout().brings(part, state, &values);
-        if brought.is_some_and(|(it, _)| it.component == id) {
-            return Ok(());
+        if let Some((it, _)) = brought.filter(|(it, _)| it.component == id) {
+            return Ok(Some(it.part.to_string()));
         }
         if let Some((it, why)) = state.layout().beside(state, &values).get(part)
             && it.component == id
         {
             let mount = it.part;
-            let mend = match why {
-                Beside::Off { .. } => format!("Move {mount} by that much"),
-                Beside::Turned => format!("Turn {mount}, or {id} in it"),
-                // Wherever such a part goes, nobody knows where that is.
-                Beside::Unseen => format!(
-                    "In {mount}, put {id} on a base plane or on the start or end face of an \
-                     extrusion, and hold {mount} by its origin, an axis or such a face"
-                ),
+            let place = state.layout().slot(part).map(|slot| &slot.place);
+            let there = place.and_then(|place| along::put_there(it, part, place, state, &values));
+            let mend = match (why, there) {
+                (Beside::Unseen, _) => along::unseen(mount, id),
+                (_, Some(there)) => there,
+                (_, None) => format!("Turn {id} in {mount}"),
             };
             return Err(format!(
                 "{mount} holds {id}, but not at {part}: {why}. {mend}"
             ));
+        }
+        if let Some(along) = along {
+            along::as_planned(one, along, state)?;
+            return Ok(Some(along.0.part.to_string()));
         }
         return Err(format!(
             "{id} does not stand at a place {part} yet: put it there with place_part"
@@ -406,17 +443,7 @@ fn as_planned(
         let length = length.or_else(|| stood(before?, part, id));
         let to = length.as_ref().and_then(Value::as_str);
         let meant = acw_core::component::at_length(carried::spec_at(state, part)?, to, &values)?;
-        let made = carried::set_at(state, &values, part)?;
-        let far = |spec: &Spec| spec.lengths_mm().map(|[_, longest]| longest);
-        if let (Some(made), Some(meant)) = (far(&made), far(&meant))
-            && (made - meant).abs() > OFF_MM
-        {
-            return Err(format!(
-                "it is {} mm long between its eyes, and the plan has it {} mm long",
-                round(made),
-                round(meant)
-            ));
-        }
+        as_long(&carried::set_at(state, &values, part)?, &meant)?;
     }
     let stands = carried::stands(state, &values, part)?;
     let planned = planned(one, state)?;
@@ -441,21 +468,31 @@ fn as_planned(
     if turned {
         return Err("it is turned another way than in the plan".into());
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Where the plan has the component, with the sizes `state` has.
 fn planned(one: &PlanComponent, state: &ProjectState) -> Result<Pose, String> {
-    let plain = |err: ToolError| err.message.clone();
     let part = one.part.as_str();
-    let (placement, middle) = placement(one, state).map_err(plain)?;
-    let mut state = state.clone();
-    let mut change = ChangeSet::default().set_placement(part, placement);
-    if let Some((name, element)) = middle {
-        change = change.set_element(&name, element);
-    }
+    let (mut state, placement) = meant(one, state)?;
+    let change = ChangeSet::default().set_placement(part, placement);
     state.apply(&change).map_err(|err| err.to_string())?;
     carried::stands(&state, &state.params().evaluate(), part)
+}
+
+/// The place of the component in the plan, and `state` with the element it
+/// stands on.
+pub(crate) fn meant(
+    one: &PlanComponent,
+    state: &ProjectState,
+) -> Result<(ProjectState, Placement), String> {
+    let (placement, middle) = placement(one, state).map_err(|err| err.message.clone())?;
+    let mut state = state.clone();
+    if let Some((name, element)) = middle {
+        let change = ChangeSet::default().set_element(&name, element);
+        state.apply(&change).map_err(|err| err.to_string())?;
+    }
+    Ok((state, placement))
 }
 
 fn point(at: [f64; 3]) -> String {

@@ -359,6 +359,8 @@
   "chat.limit.budget": "Der Assistent hat angehalten: Das Budget des Anbieters von {allowed} US-Dollar für diesen Monat ist aufgebraucht. Sie können es unter Einstellungen, KI-Anbieter erhöhen.",
   "chat.limit.context": "Der Assistent hat angehalten: Das Gespräch passt nicht mehr in das Kontextfenster des Modells von {allowed} Tokens. Ab der nächsten Nachricht werden die ältesten Nachrichten weggelassen.",
   "chat.limit.window": "Das Kontextfenster des Modells ist zu klein: Diese Anfrage braucht {used} Tokens, und das Modell läuft mit {allowed}. Vergrößern Sie das Fenster auf dem Server des Modells, etwa mit OLLAMA_CONTEXT_LENGTH=32768 bei Ollama, starten Sie den Server neu und versuchen Sie es noch einmal. Oder wählen Sie ein Modell mit einem größeren Fenster.",
+  "chat.lost.build": "Von diesem Bau ist nichts geblieben: Das Modell ist wie vorher.",
+  "chat.lost.stage": "Von dieser Etappe ist nichts geblieben.",
   "chat.retried.badCall": "Das Modell hat einen Werkzeugaufruf geschrieben, der nicht lesbar war. Nichts aus dieser Antwort wurde ausgeführt, und die App hat noch einmal gefragt ({number} von {of}).",
   "chat.retried.tooLong": "Die Anfrage passte nicht in das Kontextfenster des Modells. Die App hat sie gekürzt und noch einmal gefragt ({number} von {of}).",
   "chat.retried.busy": "Das Modell konnte gerade nicht antworten. Die App wartet {seconds} Sekunden und fragt noch einmal ({number} von {of}).",

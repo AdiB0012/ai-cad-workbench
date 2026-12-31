@@ -19,6 +19,9 @@ pub struct Question {
     pub default: Text<1, ANY>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<List<String, 0, 5>>,
+    /// Its id, if the project plan asks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned: Option<Id>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

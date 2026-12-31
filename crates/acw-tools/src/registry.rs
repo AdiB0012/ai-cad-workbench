@@ -307,9 +307,10 @@ impl Checked {
 /// is bound to that call: it unlocks the same tool with the same input and
 /// nothing else.
 ///
-/// Only the app's confirmation dialog makes one, after the user clicked.
-/// No model, script or MCP client reaches this constructor: they reach the
-/// registry only through [`Registry::check`] and [`Registry::dispatch`].
+/// The app's confirmation dialog makes one, after the user clicked, and the
+/// command path for a part that the open build made itself. No model, script
+/// or MCP client reaches these constructors: they reach the registry only
+/// through [`Registry::check`] and [`Registry::dispatch`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Confirmation {
     tool: String,
@@ -322,6 +323,12 @@ impl Confirmation {
             tool: checked.spec.id(),
             input: checked.call.input(),
         }
+    }
+
+    /// Lets a call run whose click there is no need for: it takes back only
+    /// what the open build made ([`crate::command::CommandPath::call`]).
+    pub(crate) fn not_needed(checked: &Checked) -> Self {
+        Self::user_clicked(checked)
     }
 
     fn covers(&self, checked: &Checked) -> bool {

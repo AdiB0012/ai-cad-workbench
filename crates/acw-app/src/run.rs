@@ -5,8 +5,8 @@
 use acw_agent::run::{
     Asked, Failure as StageFailure, Pause, Run, RunLimits, RunState, Stage, StageState,
 };
-use acw_agent::{Conversation, Limits, Mode, PlanInput, Question, mode};
-use acw_core::project_plan::ProjectPlan;
+use acw_agent::{Answer, Conversation, Limits, Mode, PlanInput, Question, mode};
+use acw_core::project_plan::{MAX_TEXT_CHARS, ProjectPlan};
 use acw_tools::CommandPath;
 use acw_tools::project_plan::PlanAnswer;
 use acw_tools::verify::Verdict;
@@ -186,8 +186,27 @@ pub fn view(run: &Run, chat: &Conversation, ties: &Ties) -> RunView {
 }
 
 /// The open questions of the project plan that keep stages of `plan` from
-/// their start (F-901): those that block a part the stage makes.
-pub fn asked(plan: &PlanInput, planned: &ProjectPlan) -> Vec<Asked> {
+/// their start (F-901): those that block a part the stage makes. One that the
+/// assistant asked before it wrote the plan has its answer among `given`, the
+/// newest first, by its id or in the same words.
+pub fn asked(
+    plan: &PlanInput,
+    planned: &ProjectPlan,
+    given: &[(Option<String>, &Answer)],
+) -> Vec<Asked> {
+    let words = |text: &str| text.trim().to_lowercase();
+    let answer = |open: &acw_core::project_plan::Question| {
+        let (_, given) = given.iter().find(|(id, given)| {
+            id.as_ref() == Some(&open.id) || words(&given.question) == words(&open.question)
+        })?;
+        // The project plan could not keep a longer one.
+        let fits = given.answer.chars().count() <= MAX_TEXT_CHARS;
+        fits.then(|| Answer {
+            question: open.question.clone(),
+            answer: given.answer.clone(),
+            default: given.answer == open.proposal,
+        })
+    };
     let open = planned.questions.iter().filter(|q| q.answer.is_none());
     open.filter_map(|open| {
         let blocks = |part: &str| open.blocks.iter().any(|id| id == part);
@@ -204,7 +223,7 @@ pub fn asked(plan: &PlanInput, planned: &ProjectPlan) -> Vec<Asked> {
                 options: Vec::new(),
                 planned: Some(open.id.clone()),
             },
-            answer: None,
+            answer: answer(open),
         })
     })
     .collect()
