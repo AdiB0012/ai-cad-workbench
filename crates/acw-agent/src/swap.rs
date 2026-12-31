@@ -23,11 +23,17 @@ const LINES: usize = 40;
 /// The swap at `at`: what `followed` it by itself, and the `warnings` with
 /// what did not.
 pub fn facts(at: &SwapAt, followed: &[String], warnings: &[Warning]) -> String {
+    let now = json!(at.is);
+    let did = if at.was == at.is {
+        format!(
+            "given the component {now} the sizes that the library has for it now, in every part \
+             that holds it, such as"
+        )
+    } else {
+        format!("swapped the component {} for {now}:", json!(at.was))
+    };
     let mut text = format!(
-        "[From the app, not typed by the user] The user has just swapped the component {} for \
-         {}: feature {} of part {}.",
-        json!(at.was),
-        json!(at.is),
+        "[From the app, not typed by the user] The user has just {did} feature {} of part {}.",
         json!(at.feature),
         json!(at.part)
     );
@@ -86,5 +92,17 @@ mod tests {
         assert!(text.contains("\n- mount/screws: size M3 to M4"));
         assert!(text.contains("\n- SWAP_EDGE: too close to an edge (mount/screws)"));
         assert!(!text.contains("not of the swap"));
+
+        // The same one with new sizes is not swapped for itself (ACW-264).
+        let measured = SwapAt {
+            was: "new".into(),
+            ..at
+        };
+        let text = facts(&measured, &followed, &warnings);
+        assert!(text.contains(
+            "just given the component \"new\" the sizes that the library has for it now, in every \
+             part that holds it, such as feature \"motor\" of part \"mount\"."
+        ));
+        assert!(!text.contains("swapped"));
     }
 }

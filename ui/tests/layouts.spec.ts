@@ -13,15 +13,27 @@ const rule = (page: Page, id: string) => page.locator(`[data-rule="${id}"]`);
 const sent = (page: Page, command: CommandName) =>
   page.evaluate((c) => window.__acwMockCore?.calls.filter((call) => call.command === c).map((call) => call.args) ?? [], command);
 
-async function edit(page: Page, tool: string, input: object) {
+async function edit(page: Page, tool: string, input: object, confirmed = false) {
   const error = await page.evaluate(async (call) => {
     const core = window.__acwMockCore!;
     const { project } = (await core.invoke('project_snapshot')).slices;
     const { result } = await core.invoke('edit_call', { ...call, label: call.tool, based_on: project!.revision } as never);
     return result.error;
-  }, { tool, input });
+  }, { tool, input, confirmed });
   expect(error).toBeNull();
 }
+
+/** From here on the core says of every change that a shaft is not measured. */
+const sayUnmeasured = (page: Page) =>
+  page.evaluate(() => {
+    const mock = window.__acwMockCore!;
+    const original = mock.invoke.bind(mock);
+    mock.invoke = (async (command: string, args: unknown) => {
+      const answer = (await original(command as never, args as never)) as { result: object };
+      const warnings = [{ code: 'TEST', message: 'its shaft is not measured' }];
+      return command === 'edit_call' ? { ...answer, result: { ...answer.result, warnings } } : answer;
+    }) as typeof mock.invoke;
+  });
 
 async function ask(page: Page) {
   const opened = await open(page);
@@ -158,13 +170,20 @@ test('a place takes the component that is chosen, in one step', async ({ page })
 test('a part that brings its component along fills the place, and is what the row shows', async ({ page }) => {
   const { errors } = await startCar(page, /1:8/);
   const component = 'hsp-02024-differential';
+  const row = slot(page, 'differential');
+  // One stands there by itself first, and its row says what is not measured.
+  await sayUnmeasured(page);
+  await row.getByRole('button', { name: /Put in/ }).click();
+  await expect(row).toContainText('Its shaft is not measured');
+  await edit(page, 'delete_part', { part: 'differential' }, true);
   await edit(page, 'create_part', { part: 'gearbox' });
   await edit(page, 'add_component', { part: 'gearbox', id: 'differential', component, on: { plane: 'XZ' }, intent: 'The housing is made around it' });
-  const row = slot(page, 'differential');
   await expect(row).toHaveAttribute('data-filled', 'false');
   await edit(page, 'place_part', { part: 'gearbox', on: { skeleton: 'rear_axle' }, intent: 'On the axle' });
   await expect(row).toHaveAttribute('data-filled', 'true');
   await expect(row).toContainText('HSP Differential 38T (02024), in Gearbox');
+  // What was said of the one by itself went with it. The checks say it of the housing.
+  await expect(row).not.toContainText('Its shaft is not measured');
   await expect(row.getByRole('button', { name: /Put in/ })).toHaveCount(0);
   await row.getByRole('button').click();
   expect((await sent(page, 'selection_set')).at(-1)).toMatchObject({ target: { part: { part: 'gearbox' } } });
@@ -234,15 +253,7 @@ test('what was picked and typed in one project is not in the next', async ({ pag
 
 test('what the core says to a new component stands in its row alone', async ({ page }) => {
   await startCar(page);
-  await page.evaluate(() => {
-    const mock = window.__acwMockCore!;
-    const original = mock.invoke.bind(mock);
-    mock.invoke = (async (command: string, args: unknown) => {
-      const answer = (await original(command as never, args as never)) as { result: object };
-      const warnings = [{ code: 'TEST', message: 'its shaft is not measured' }];
-      return command === 'edit_call' ? { ...answer, result: { ...answer.result, warnings } } : answer;
-    }) as typeof mock.invoke;
-  });
+  await sayUnmeasured(page);
   // The motor's place and the rule about it have the same id.
   await expect(rule(page, 'motor')).toBeVisible();
   await slot(page, 'motor').getByRole('button', { name: /Put in/ }).click();

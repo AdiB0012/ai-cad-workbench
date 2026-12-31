@@ -26,7 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use acw_rules::component::{Category, ShaftSide};
+use acw_rules::component::Category;
 use acw_rules::gear::{self, GearSpec};
 use serde::{Deserialize, Serialize};
 
@@ -319,7 +319,7 @@ impl Slot {
     fn takes(&self, it: &Brought, state: &ProjectState, values: &Evaluation) -> Option<f64> {
         let spec = self.wants(it, state)?;
         let (mount, anchor) = self.seat(it, state, values)?;
-        let mut ways = ways(it.pose?, &spec);
+        let mut ways = ways(whole(it, &spec, values)?, &spec);
         ways.find_map(|pose| mount.stands_at(&anchor, &pose))
     }
 
@@ -359,7 +359,7 @@ impl Slot {
         if common && self.held_by.as_deref() != Some(it.part) {
             return None;
         }
-        let Some(pose) = it.pose else {
+        let Some(pose) = whole(it, &spec, values) else {
             return Some((Beside::Unseen, f64::INFINITY));
         };
         let (mount, anchor) = self.seat(it, state, values)?;
@@ -380,14 +380,26 @@ impl Slot {
     }
 }
 
+/// Where `it` stands with all of its length, as one put into the slot by
+/// itself does: a part that holds a differential nobody has measured draws its
+/// case alone. `None` where only a build tells.
+fn whole(it: &Brought, spec: &component::Spec, values: &Evaluation) -> Option<Pose> {
+    let pose = it.pose?;
+    // On the way of a swap the length is still that of the component before.
+    let set = component::at_length(spec.clone(), it.length.as_deref(), values);
+    let ends_before = set.map_or(0.0, |set| spec.ends_before_mm(&set));
+    Some(pose.then(&Pose {
+        move_mm: [0.0, 0.0, 0.0 - ends_before],
+        ..Pose::AS_MODELED
+    }))
+}
+
 /// The ways a component that stands at `pose` may be said to stand: one whose
 /// shaft comes out on both sides is the same the other way round, in the same
 /// room.
 fn ways(pose: Pose, spec: &component::Spec) -> impl Iterator<Item = Pose> {
-    let through = spec.shaft.as_ref();
-    let through = through.is_some_and(|shaft| shaft.side == ShaftSide::Both);
     let [low, high] = spec.envelope.span_mm();
-    let round = through.then(|| {
+    let round = spec.is_alike_both_ways().then(|| {
         pose.then(&Pose {
             rotation: about(0, 180.0),
             move_mm: [0.0, 0.0, low + high],

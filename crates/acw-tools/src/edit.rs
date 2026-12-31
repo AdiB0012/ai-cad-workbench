@@ -130,6 +130,20 @@ pub fn set_feature(
     // A component named again is taken from the library as it is now.
     let named = input.set.as_ref().and_then(|set| set.get("component"));
     let named = named.and_then(Value::as_str);
+    let sets_length = input.set.as_ref();
+    if sets_length.is_some_and(|set| set.contains_key("length_mm"))
+        && let Some(alone) = carried::of_graph(part, &graph)
+        && let Some(length) = alone.length
+    {
+        let newest = library.iter().find(|spec| Some(spec.id.as_str()) == named);
+        let spec = match newest {
+            Some(spec) => Some(spec.clone()),
+            None => component::pinned(model, alone.component)?,
+        };
+        if let Some(spec) = spec {
+            component::long_enough(&spec, &Value::from(length), true, model)?;
+        }
+    }
     let mut change = ChangeSet::default().set_part(part, graph);
     if let Some(named) = named {
         change = component::taken(change, model, library, named)?;

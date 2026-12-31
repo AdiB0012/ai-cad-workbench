@@ -259,7 +259,7 @@ fn carry(
     let length = input.length_mm.as_ref();
     let length = length.map(|length| to_graph("length_mm", &json!(length)));
     if let Some(length) = &length {
-        component::long_enough(&spec, length, model)?;
+        component::long_enough(&spec, length, true, model)?;
     }
     let Some(graph) = model.part(part) else {
         let name = crate::add::new_part_name(model, part, None)?;

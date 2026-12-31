@@ -192,7 +192,7 @@ fn laid(
             })?;
         let length = length(one).or_else(|| stood(&state, part, id));
         if let Some(length) = &length {
-            component::long_enough(&spec, length, &state).map_err(|mut err| {
+            component::long_enough(&spec, length, true, &state).map_err(|mut err| {
                 err.field = Some(at("length_mm"));
                 err
             })?;
