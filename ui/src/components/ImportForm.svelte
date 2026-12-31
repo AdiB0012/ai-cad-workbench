@@ -15,7 +15,7 @@
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { targetIn } from '../lib/menu/forms';
   import { hasNoUnit, importCalls, scaleHint, scaleIsShared, startImport, UNIT_NAMES, UPS, type ImportTarget, type ImportValues, type Unit, type Up } from '../lib/menu/imports';
-  import { BASE_PLANES, newPart } from '../lib/menu/shapes';
+  import { BASE_PLANES, partCalled } from '../lib/menu/shapes';
   import { sizeText } from '../lib/references';
   import { selectionLabel } from '../lib/selection-label';
   import ActionButton from './ActionButton.svelte';
@@ -38,12 +38,9 @@
 
   const part = $derived(core.parts.find((p) => p.id === into) ?? null);
   const picks = $derived(part ? targetIn(part, core.selectedRefs, core.meshes) : null);
-  const target = $derived.by((): ImportTarget => {
-    if (part) return { part: part.id, made: null, face: picks && menu.flatFace(picks) };
-    // The file's own name stays off the part: a part's name reaches the assistant (NF-12).
-    const made = newPart(t('import.newPartName'), core.parts);
-    return { part: made.part, made: { tool: 'create_part', input: made }, face: null };
-  });
+  // The file's own name stays off the part: a part's name reaches the assistant (NF-12).
+  const fresh = $derived(partCalled(t('import.newPartName'), core.parts));
+  const target = $derived<ImportTarget>(part ? { part: part.id, made: null, face: picks && menu.flatFace(picks) } : { part: fresh.part, made: fresh.made, face: null });
   /** Whether another scale moves more than this file. Then one typed here before counts no longer. */
   const shared = $derived(scaleIsShared(core.imports, core.parts));
   const own = $derived.by((): Partial<ImportValues> => {
@@ -96,7 +93,7 @@
 
   async function apply(): Promise<void> {
     const [at, id] = [target.part, values.id.trim()];
-    if (!(await draft.send(t('edit.add', { feature: `${into === '' ? t('import.newPartName') : partName(at)} · ${readable(id)}` })))) return;
+    if (!(await draft.send(t('edit.add', { feature: `${part ? partName(at) : fresh.called} · ${readable(id)}` })))) return;
     core.select(at, id);
     menu.bar = null;
   }

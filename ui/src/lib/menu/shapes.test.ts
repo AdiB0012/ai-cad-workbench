@@ -3,7 +3,7 @@ import plateByHand from '../../../tests/plate-by-hand.json';
 import tools from '../core/mock-tools.json';
 import type { EditCall, FeatureView, MenuTool, PartView } from '../core/types';
 import { holds } from './schema';
-import { freeName, newPart, nextSteps, partId, shapeCalls, SHAPES, startShape, type ShapeTarget, type ShapeValues } from './shapes';
+import { freeName, newPart, nextSteps, partCalled, partId, shapeCalls, SHAPES, startShape, type ShapeTarget, type ShapeValues } from './shapes';
 
 const PART: ShapeTarget = { part: 'plate', body: null, face: null };
 const ON_FACE: ShapeTarget = { part: 'plate', body: 'main', face: { face: 'body_1.end' } };
@@ -169,5 +169,16 @@ describe("a new part's id", () => {
     expect(newPart('Крышка', parts)).toEqual({ part: 'part_2', name: 'Крышка' });
     expect(newPart('Holder '.repeat(9), parts).part).toBe('holder_holder_holder_holder_holder_holder_holder_holder');
     expect(newPart('  ', parts)).toEqual({ part: '' });
+  });
+
+  it('has a number behind a name of the app that another part has (D-03)', () => {
+    const called = (...parts: [string, string][]) => partCalled('Reference', parts.map(([id, name]) => ({ id, name })) as unknown as PartView[]);
+    const makes = (part: string, name?: string) => ({ part, made: { tool: 'create_part', input: name === undefined ? { part } : { part, name } } });
+    expect(called()).toEqual({ called: 'Reference', ...makes('reference') });
+    expect(called(['reference', 'Reference'])).toEqual({ called: 'Reference 2', ...makes('reference_2') });
+    expect(called(['reference', 'Reference'], ['reference_2', 'Reference 2'])).toEqual({ called: 'Reference 3', ...makes('reference_3') });
+    // A part that was renamed keeps its id and frees its name.
+    expect(called(['reference', 'Motor'])).toEqual({ called: 'Reference', ...makes('reference_2', 'Reference') });
+    expect(called(['wheel', 'reference'])).toEqual({ called: 'Reference 2', ...makes('reference_2') });
   });
 });

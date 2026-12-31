@@ -16,7 +16,7 @@
   import { drawingCalls, heightOf, isDxf, leftOut, pictureOf, startDrawing, type DrawingTarget, type DrawingValues } from '../lib/menu/drawing';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { targetIn } from '../lib/menu/forms';
-  import { BASE_PLANES, newPart, nextSteps } from '../lib/menu/shapes';
+  import { BASE_PLANES, nextSteps, partCalled } from '../lib/menu/shapes';
   import { numberIn } from '../lib/component-form';
   import { ownParts, sizeText } from '../lib/references';
   import { selectionLabel } from '../lib/selection-label';
@@ -48,12 +48,11 @@
   const drawing = $derived(picked.drawing);
   const part = $derived(parts.find((p) => p.id === into) ?? null);
   const picks = $derived(part ? targetIn(part, core.selectedRefs, core.meshes) : null);
-  const target = $derived.by((): DrawingTarget => {
-    if (part) return { part: part.id, made: null, body: picks?.body ?? null, face: picks && menu.flatFace(picks) };
-    // The file's own name stays off the part: a part's name reaches the assistant (NF-12).
-    const made = newPart(t('drawing.newPartName'), core.parts);
-    return { part: made.part, made: { tool: 'create_part', input: made }, body: null, face: null };
-  });
+  // The file's own name stays off the part: a part's name reaches the assistant (NF-12).
+  const fresh = $derived(partCalled(t('drawing.newPartName'), core.parts));
+  const target = $derived<DrawingTarget>(
+    part ? { part: part.id, made: null, body: picks?.body ?? null, face: picks && menu.flatFace(picks) } : { part: fresh.part, made: fresh.made, body: null, face: null },
+  );
   const values = $derived(startDrawing(typed, target, picked, drawing, part?.features ?? [], core.imports, t('drawing.reason')));
   const calls = $derived(drawingCalls(values, picked, target, core.imports, core.parameters.map((p) => p.name)));
   // A sketch alone changes nothing the view draws.
@@ -105,7 +104,7 @@
 
   async function apply(): Promise<void> {
     const [at, id] = [target.part, values.id.trim()];
-    if (!(await draft.send(t('edit.add', { feature: `${into === '' ? t('drawing.newPartName') : partName(at)} · ${readable(id)}` })))) return;
+    if (!(await draft.send(t('edit.add', { feature: `${part ? partName(at) : fresh.called} · ${readable(id)}` })))) return;
     core.select(at, id);
     menu.bar = null;
   }

@@ -103,7 +103,7 @@
   async function apply(): Promise<void> {
     const [at, id] = [target.part, values.id.trim()];
     const changed = anew !== null;
-    const label = `${part === null ? t('trace.newPartName') : partName(at)} · ${readable(id)}`;
+    const label = `${target.called} · ${readable(id)}`;
     if (!(await draft.send(t(changed ? 'edit.trace.change' : 'edit.add', { feature: label })))) return;
     into = at;
     core.select(at, id);

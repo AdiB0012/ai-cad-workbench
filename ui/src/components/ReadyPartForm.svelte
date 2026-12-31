@@ -17,11 +17,10 @@
   import { lockedBy } from '../lib/menu/design-bar';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { newPart } from '../lib/menu/shapes';
-  import { NAME_MAX, nameTaken, partName, readable } from '../lib/names.svelte';
+  import { freePartName, NAME_MAX, nameTaken, partName, readable } from '../lib/names.svelte';
   import {
     fieldKey,
     READY_ID,
-    freeName,
     isAngle,
     namesOf,
     numberOf,
@@ -56,7 +55,7 @@
 
   /** What the user typed or picked. Every other field holds what the core says. */
   let typed = $state.raw<Typed>({});
-  let named = $state(untrack(() => freeName(t(`ready.${ready}`), (name) => nameTaken(core.parts, null, name) !== null)));
+  let named = $state(untrack(() => freePartName(t(`ready.${ready}`), core.parts)));
   /** The form as the core answered it last. A refused value leaves it as it was. */
   let form = $state.raw<ReadyForm | null>(null);
   /** The fields that a component or another part gives, or should. */

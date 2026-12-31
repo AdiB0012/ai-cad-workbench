@@ -59,6 +59,12 @@ describe('the form that traces a line (F-700, F-101)', () => {
     expect(lineCalls({ ...startLine('side', [{ id: 'upper_edge' }], 'Top view'), points: [[40, 140], [300, 60]] }, { part: 'body', made: null }, 'top_view')).toEqual(byHand.lines[1]);
   });
 
+  it('goes into a new part with a name of its own beside another body (D-03)', () => {
+    const body = { id: 'body', name: 'Body' } as unknown as PartView;
+    expect(lineTarget('', [body])).toEqual({ called: 'Body 2', part: 'body_2', made: { tool: 'create_part', input: { part: 'body_2' } } });
+    expect(lineTarget('body', [body])).toEqual({ called: 'Body', part: 'body', made: null });
+  });
+
   it('waits for enough points and a name', () => {
     const calls = (edge: TraceEdge, points: Px[], typed = {}) => lineCalls({ ...startLine(edge, [], 'Side view'), points, ...typed }, { part: 'body', made: null }, 'side_view');
     expect(calls('top', [[1, 1]])).toBeNull();
