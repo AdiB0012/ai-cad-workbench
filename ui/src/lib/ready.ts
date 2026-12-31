@@ -194,10 +194,3 @@ export function readyCall(
 ): EditCall {
   return { tool: 'add_ready_part', input: { ready_part: ready, part, ...(name === undefined ? {} : { name }), values, language } };
 }
-
-/** The first name of the form's part that no other part has: `Wheel`, then `Wheel 2`. */
-export function freeName(wanted: string, taken: (name: string) => boolean): string {
-  let name = wanted;
-  for (let n = 2; taken(name); n += 1) name = `${wanted} ${n}`;
-  return name;
-}

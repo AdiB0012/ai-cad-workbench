@@ -565,6 +565,36 @@ fn bought_suspension_parts_are_placed_held_and_compared() {
     car.run.stop();
 }
 
+/// ACW-268: a differential lies between the spur gear and the left wheel,
+/// which it carries, and not back over the motor beside the gear. The layout
+/// proposes none, so the test takes the one that the library has.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn what_goes_into_the_rc_car_stands_free() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = window::launch(dir.path(), None);
+    let layout = json!({ "input": { "layout": "rc_car" }, "label": "Start from a layout" });
+    let folder = json!({ "folder": run.project.to_str().unwrap(), "layout": layout });
+    run.invoke("project_create", folder).unwrap();
+    let car = Assembly { run };
+    let slots = car.run.slices()["layout"]["slots"].clone();
+    for slot in slots.as_array().unwrap() {
+        let mut call = slot["input"].clone();
+        let of_the_library = json!("hsp-02024-differential");
+        let proposed = Some(&slot["proposed"]).filter(|one| !one.is_null());
+        call["component"] = proposed.unwrap_or(&of_the_library).clone();
+        call["intent"] = json!("What fits its place");
+        car.edit("place_part", call);
+    }
+    let compared = car.compared();
+    assert_eq!(compared["findings"], json!([]), "{compared}");
+    assert_eq!(compared["not_compared"], json!([]), "{compared}");
+    for slot in car.run.slices()["layout"]["slots"].as_array().unwrap() {
+        assert_ne!(slot["component"], Value::Null, "{slot}");
+    }
+    car.run.stop();
+}
+
 /// ACW-241, "Done when": a project from the layout with suspension takes every
 /// component it proposes, and no two of them are in each other's way. The end
 /// of a drive shaft belongs into the differential, but only its end.

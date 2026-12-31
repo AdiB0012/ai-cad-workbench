@@ -87,3 +87,10 @@ export function nameTaken(parts: PartView[], id: string | null, name: string): P
   const wanted = tidied(name).toLowerCase();
   return parts.find((part) => part.id !== id && part.name.toLowerCase() === wanted) ?? null;
 }
+
+/** The first name for a new part that no other part has: `Wheel`, then `Wheel 2`. */
+export function freePartName(wanted: string, parts: PartView[]): string {
+  let name = wanted;
+  for (let n = 2; nameTaken(parts, null, name) !== null; n += 1) name = `${wanted} ${n}`;
+  return name;
+}

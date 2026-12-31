@@ -15,6 +15,7 @@
           },
           {
             "kinds": [
+              "differential",
               "gear",
               "other"
             ],
@@ -765,6 +766,7 @@
           },
           {
             "kinds": [
+              "differential",
               "gear",
               "other"
             ],
@@ -2058,7 +2060,6 @@
               "anchor": {
                 "axis": "Z"
               },
-              "flip": true,
               "offset_mm": [
                 0.0,
                 {
@@ -2072,6 +2073,7 @@
               "part": "differential"
             },
             "kinds": [
+              "differential",
               "gear",
               "other"
             ],
@@ -2493,7 +2495,7 @@
               "differential"
             ],
             "id": "differential",
-            "proposal": "A bought ball differential made for the rear axle. Its balls sit in holes of the spur gear, so choose it before the spur gear is made. Without a differential both rear wheels always turn alike, and one of them slips in every corner.",
+            "proposal": "A bought ball differential made for the rear axle. Its balls sit in holes of the spur gear, so choose it before the spur gear is made. Without a differential both rear wheels always turn alike, and one of them slips in every corner. The HSP 02024 in the component library does not suit this car: a bevel gear drives it, for a motor that lies lengthwise.",
             "question": "Which differential goes into the rear axle?"
           },
           {
