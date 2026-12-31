@@ -654,7 +654,7 @@
       ]
     },
     "cross_part_ref": {
-      "description": "A hole takes the component's and the interface's form, a pin the interface's. The skeleton's is reserved: accepted by the schema, refused by the core (section 5.3).",
+      "description": "A hole takes the component's and the interface's form; a pin, a snap fit, a dovetail and a split joint take the interface's. The skeleton's is reserved: accepted by the schema, refused by the core (section 5.3).",
       "oneOf": [
         {
           "type": "object",
@@ -2601,16 +2601,39 @@
       ]
     },
     "dovetail": {
-      "description": "A dovetail (F-503): a tail standing on a planar face, or the slot it slides into, from `from` to `to` in the face's frame. The core sizes a slot from the fit table (AD-04).",
+      "description": "A dovetail (F-503): a tail standing on a planar face, or the slot it slides into, from `from` to `to` in the face's frame, or `length` long at each place of an interface (F-118). The core sizes a slot from the fit table (AD-04).",
       "allOf": [
         {
           "$ref": "#/$defs/common"
+        },
+        {
+          "if": {
+            "required": [
+              "at"
+            ]
+          },
+          "then": {
+            "required": [
+              "length"
+            ],
+            "properties": {
+              "from": false,
+              "to": false
+            }
+          },
+          "else": {
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "length": false
+            }
+          }
         }
       ],
       "required": [
         "on",
-        "from",
-        "to",
         "end",
         "depth",
         "fit"
@@ -2624,6 +2647,12 @@
         },
         "to": {
           "$ref": "#/$defs/point"
+        },
+        "at": {
+          "$ref": "#/$defs/cross_part_ref"
+        },
+        "length": {
+          "$ref": "#/$defs/quantity"
         },
         "end": {
           "enum": [
@@ -2655,17 +2684,38 @@
       "unevaluatedProperties": false
     },
     "snap_fit": {
-      "description": "A cantilever snap fit (F-503): arms standing on a planar face, each with a hook at its tip, or the pockets the hooks spring into, cut into the face the arms slide along. The core sizes an arm's thickness from the material's strain limit, and a catch from the fit table (AD-04).",
+      "description": "A cantilever snap fit (F-503): arms standing on a planar face, each with a hook at its tip, or the pockets the hooks spring into, cut into the face the arms slide along. An interface gives each place its own `toward` (F-118). The core sizes an arm's thickness from the material's strain limit, and a catch from the fit table (AD-04).",
       "allOf": [
         {
           "$ref": "#/$defs/common"
+        },
+        {
+          "if": {
+            "properties": {
+              "at": {
+                "type": "object",
+                "required": [
+                  "interface"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "toward": false
+            }
+          },
+          "else": {
+            "required": [
+              "toward"
+            ]
+          }
         }
       ],
       "required": [
         "on",
         "at",
         "end",
-        "toward",
         "length",
         "width",
         "undercut",
@@ -2927,6 +2977,28 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "at": {
+                "type": "object",
+                "required": [
+                  "interface"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "shape": {
+                "enum": [
+                  "v",
+                  "catch"
+                ]
+              }
+            }
+          }
         }
       ],
       "required": [
@@ -2940,32 +3012,39 @@
           "$ref": "#/$defs/face_ref"
         },
         "at": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": [
-              "id",
-              "at",
-              "toward"
-            ],
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "$ref": "#/$defs/id"
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "at",
+                  "toward"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "at": {
+                    "$ref": "#/$defs/point"
+                  },
+                  "toward": {
+                    "$ref": "#/$defs/quantity"
+                  },
+                  "sloped": {
+                    "$ref": "#/$defs/run_end",
+                    "description": "The end of a tab's or a lug's run that leans at 45 degrees into its wall: the lower one as the part prints, so that it needs no support (F-504). Both ends are flat when absent."
+                  }
+                }
               },
-              "at": {
-                "$ref": "#/$defs/point"
-              },
-              "toward": {
-                "$ref": "#/$defs/quantity"
-              },
-              "sloped": {
-                "$ref": "#/$defs/run_end",
-                "description": "The end of a tab's or a lug's run that leans at 45 degrees into its wall: the lower one as the part prints, so that it needs no support (F-504). Both ends are flat when absent."
-              }
+              "minItems": 1
+            },
+            {
+              "$ref": "#/$defs/cross_part_ref"
             }
-          },
-          "minItems": 1
+          ]
         },
         "shape": {
           "enum": [

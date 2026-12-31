@@ -219,6 +219,8 @@ def test_each_hole_kind_makes_its_own_faces(kind: str, size: str, role: str) -> 
     assert check(g).errors == []
 
 
+SHARED = {"interface": "rim", "item": "hole_points", "side": "base"}  # F-118
+
 JOINTS = {
     "pin": {"type": "pin", "at": [{"id": "a", "at": ["40 mm", "-34 mm"]}], "end": "pin",
             "diameter": "3 mm", "length": "4 mm", "fit": "sliding"},
@@ -243,6 +245,12 @@ JOINTS = {
     "cone": {"type": "split_joint", "at": [{"id": "a", "at": ["40 mm", "-34 mm"],
                                            "toward": "0 deg"}],
              "shape": "cone", "end": "plug", "width": "6 mm", "fit": "sliding"},
+    "shared_catch": {"type": "snap_fit", "at": SHARED, "end": "catch", "length": "8 mm",
+                     "width": "5 mm", "undercut": "0.8 mm", "use": "once", "fit": "loose"},
+    "shared_tail": {"type": "dovetail", "at": SHARED, "end": "tail", "length": "20 mm",
+                    "depth": "1 mm", "fit": "sliding"},
+    "shared_v": {"type": "split_joint", "at": SHARED, "shape": "v", "end": "plug",
+                 "length": "20 mm", "width": "3 mm", "fit": "sliding"},
     "engraved": {"type": "text", "text": "← L", "style": "engraved", "height": "6 mm",
                  "depth": "0.6 mm", "at": ["40 mm", "-34 mm"]},
     "raised": {"type": "text", "text": "7", "style": "raised", "height": "6 mm",
@@ -285,6 +293,12 @@ JOINTS = {
         ("cone", "j[a].outer", True),
         ("cone", "j[a].wall", False),
         ("cone", "j[a].start", False),
+        ("catch", "j[a].chamfer", False),
+        ("shared_catch", "j[any].chamfer", True),
+        ("shared_catch", "j[any].under", False),
+        ("shared_tail", "j[any].top", True),
+        ("shared_tail", "j.top", False),
+        ("shared_v", "j[any].side[left]", False),
         ("engraved", "j.floor", True),
         ("engraved", "j.top", False),
         ("engraved", "j[a].floor", False),
@@ -315,12 +329,24 @@ def test_each_joint_makes_its_own_faces(joint: str, role: str, made: bool) -> No
                             "sloped": "start"}]}, False),
         ("groove", {"shape": "catch", "width": None, "depth": None, "tip": "1.7 mm"}, True),
         ("groove", {"tip": "1.7 mm"}, False),
+        # F-118: an interface gives each place the way it points.
+        ("shared_catch", {}, True),
+        ("shared_catch", {"toward": "90 deg"}, False),
+        ("hook", {"toward": None}, False),
+        ("shared_tail", {}, True),
+        ("shared_tail", {"length": None}, False),
+        ("shared_tail", {"from": ["0 mm", "0 mm"]}, False),
+        ("dovetail", {"to": None}, False),
+        ("dovetail", {"length": "20 mm"}, False),
+        ("shared_v", {}, True),
+        ("shared_v", {"shape": "finger", "depth": "2 mm"}, False),
     ],
 )
-def test_only_some_joints_have_a_slope_or_a_tip(
+def test_each_joint_takes_its_own_fields(
     joint: str, fields: dict[str, Any], ok: bool
 ) -> None:
-    # F-504: ends that lean at 45 degrees, and tips for a wide nozzle.
+    # F-504: ends that lean at 45 degrees, and tips for a wide nozzle. What an
+    # interface gives, the feature does not say (section 5.3).
     g = copy.deepcopy(SAMPLE)
     at = g["features"].index(feature(g, "insert_chamfer"))
     made = {"id": "j", "intent": "i-0015", "on": {"face": "rail.end"}, **JOINTS[joint], **fields}

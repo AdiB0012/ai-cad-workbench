@@ -1,10 +1,11 @@
 // The project's skeleton in the viewport (F-117, docs/architecture.md,
 // "Viewport"): each axis as a dashed line, each plane as a faint sheet with
-// a dashed outline, each point as a small cross, each space as a dashed box,
-// all with their names. The core says where an element is; how far it is
-// drawn follows the parts in view, since an axis and a plane have no end. It lies over the model and
-// cannot be picked. It lives apart from the scene so that it can be tested
-// without WebGL.
+// a dashed outline, each point as a small cross, with an arrow if it points
+// a way, each space as a dashed box, all with their names. The core says
+// where an element is; how far it is drawn follows the parts in view, since
+// an axis and a plane have no end. It lies over the model and cannot be
+// picked. It lives apart from the scene so that it can be tested without
+// WebGL.
 import {
   Box3,
   BufferAttribute,
@@ -38,6 +39,8 @@ const REACH = 0.12;
 const MIN_SIZE_MM = 100;
 /** The arms of a point's cross and the dashes, as shares of the size drawn for. */
 const CROSS = 1 / 40;
+/** How long a point's arrow is, in arms of its cross. */
+const ARROW = 4;
 const DASH = 1 / 60;
 
 /** Drawn after the model and its ghost, the names last. */
@@ -158,7 +161,7 @@ function outline(frame: Frame, box: Box3, size: number): [Vector3[], Vector3] {
   if (frame.kind === 'point' || !frame.direction) {
     const arm = size * CROSS;
     const arms = [new Vector3(arm, 0, 0), new Vector3(0, arm, 0), new Vector3(0, 0, arm)];
-    return [arms.flatMap((v) => [point.clone().sub(v), point.clone().add(v)]), point];
+    return [[...arms.flatMap((v) => [point.clone().sub(v), point.clone().add(v)]), ...arrow(point, frame.direction, arm)], point];
   }
   const direction = new Vector3(...frame.direction);
   if (frame.kind === 'axis') {
@@ -175,6 +178,17 @@ function outline(frame: Frame, box: Box3, size: number): [Vector3[], Vector3] {
   // An upright sheet has its name at the top; a level one at the corner away
   // from the far ends of the axes, where their names are.
   return [[a, b, b, c, c, d, d, a], v.z === 1 ? d : a];
+}
+
+/** The arrow from `point` along `direction`, or none without one. */
+function arrow(point: Vector3, direction: Frame['direction'], arm: number): Vector3[] {
+  if (!direction) return [];
+  const way = new Vector3(...direction);
+  const tip = point.clone().addScaledVector(way, arm * ARROW);
+  // Square to the arrow, along whichever axis lies across it best.
+  const across = way.clone().cross(Math.abs(way.z) < 0.9 ? new Vector3(0, 0, 1) : new Vector3(1, 0, 0)).normalize();
+  const barb = (side: number) => tip.clone().addScaledVector(way, -arm).addScaledVector(across, side * arm * 0.6);
+  return [point.clone(), tip, tip.clone(), barb(1), tip.clone(), barb(-1)];
 }
 
 /** Where the line through `point` along `direction` enters and leaves `box`, a little further out. */

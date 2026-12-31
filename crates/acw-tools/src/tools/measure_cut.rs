@@ -25,15 +25,15 @@ const SHORTEST: f64 = 1e-6;
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct Cut {
-    /// A point of the plane, next to the line that is meant: a plane can
-    /// leave several on one face. It is where the part stands, or in the
-    /// part's own space when it has no place in the call.
+    /// A point of the plane, next to the line that is meant, since a plane
+    /// can leave several on one face. Where the part stands, or as modeled
+    /// when the call gives it no place.
     pub at_mm: [f64; 3],
     /// The way square to the plane.
     pub normal_unit: [f64; 3],
 }
 
-/// The line that a plane leaves on a face.
+// The line that a plane leaves on a face.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]

@@ -1141,6 +1141,30 @@ pub enum HoleAt {
     CrossPart(CrossPartRef),
 }
 
+impl HoleAt {
+    pub fn interface(&self) -> Option<&InterfaceRef> {
+        match self {
+            Self::CrossPart(CrossPartRef::Interface(on)) => Some(on),
+            _ => None,
+        }
+    }
+}
+
+impl Feature {
+    /// The side of an interface the feature takes at its places (F-118).
+    pub fn interface(&self) -> Option<&InterfaceRef> {
+        match self {
+            Self::Hole(f) => f.at.interface(),
+            Self::Pin(f) => f.at.interface(),
+            Self::AlignmentPin(f) => f.at.interface(),
+            Self::SnapFit(f) => f.at.interface(),
+            Self::Dovetail(f) => f.at.as_ref(),
+            Self::SplitJoint(f) => f.at.interface(),
+            _ => None,
+        }
+    }
+}
+
 /// A fit value of one feature's own, in place of the fit table's: what the
 /// user's report on a print of the part showed it needs (F-904). The rules
 /// engine works it out and `propose_fit_correction` writes it; no other
@@ -1416,10 +1440,20 @@ feature_type!(
     /// slides into, from `from` to `to` in the face's frame. Both ends take
     /// the depth, the width at the face and the fit class; the core sizes
     /// a slot from the part's fit table (AD-04).
+    ///
+    /// At an interface (F-118) it has `at` and `length` in place of `from`
+    /// and `to`: one run through the middle of each of the interface's
+    /// places, the way that place points.
     Dovetail {
         pub on: FaceRef,
-        pub from: Point,
-        pub to: Point,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub from: Option<Point>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub to: Option<Point>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub at: Option<InterfaceRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub length: Option<Quantity>,
         pub end: DovetailEnd,
         pub depth: Quantity,
         /// The width at the face; 4 times the depth when absent.
@@ -1448,8 +1482,10 @@ feature_type!(
         pub at: HoleAt,
         pub end: SnapEnd,
         /// In the face's frame, from its x axis: the way each hook points,
-        /// or the way an arm moves as it goes into the catch.
-        pub toward: Quantity,
+        /// or the way an arm moves as it goes into the catch. Not at an
+        /// interface, whose places say it themselves (F-118).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub toward: Option<Quantity>,
         /// From the face to the hook's underside.
         pub length: Quantity,
         /// Across the arm.
@@ -1480,6 +1516,32 @@ pub struct JointPoint {
     pub sloped: Option<RunEnd>,
 }
 
+/// Where a joint for split parts goes: points of its own, or the places of
+/// an interface (F-118).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum JointAt {
+    Points(Vec<JointPoint>),
+    Interface(InterfaceRef),
+}
+
+impl JointAt {
+    /// The points the feature lists itself: none at an interface.
+    pub fn listed(&self) -> &[JointPoint] {
+        match self {
+            Self::Points(points) => points,
+            Self::Interface(_) => &[],
+        }
+    }
+
+    pub fn interface(&self) -> Option<&InterfaceRef> {
+        match self {
+            Self::Points(_) => None,
+            Self::Interface(on) => Some(on),
+        }
+    }
+}
+
 feature_type!(
     /// One end of a joint between the pieces of a split part (F-507): the
     /// profiles that stand out of the cut, or the sockets they go into. Both
@@ -1490,7 +1552,7 @@ feature_type!(
         pub shape: SplitShape,
         pub end: SplitEnd,
         pub on: FaceRef,
-        pub at: Vec<JointPoint>,
+        pub at: JointAt,
         /// The run, square to the way each point points. Every shape but a
         /// cone, which is turned about the face's normal.
         #[serde(default, skip_serializing_if = "Option::is_none")]

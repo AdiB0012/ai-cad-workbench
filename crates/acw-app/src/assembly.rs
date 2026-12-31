@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::assembly::{OnMirrored, Pose};
-use acw_core::interface::{Interface, Taken, taken_by};
+use acw_core::interface::{Interface, Joint, Taken, taken_by};
 use acw_core::motion::shocks::{Shock, Stroke, slide};
 use acw_core::motion::wheels::{WheelAngles, drives, wheel_angles};
 use acw_core::motion::{Asked, Axle, Kind, Link, Moved, Net, Range, Travel, moved, travel};
@@ -67,6 +67,10 @@ pub struct InterfaceView {
 pub struct HoleAt {
     pub id: String,
     pub at_mm: [f64; 3],
+    /// The way a hook, a tail or a guide points there, of length 1. A hole
+    /// for a screw or a pin points nowhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toward: Option<[f64; 3]>,
 }
 
 /// One place a part stands at (F-111).
@@ -468,12 +472,21 @@ pub fn interfaces(state: &ProjectState, values: &Evaluation) -> Vec<InterfaceVie
             let holes = laid.map_or_else(
                 |_| Vec::new(),
                 |laid| {
+                    let points = interface.joint.as_ref().is_some_and(Joint::points);
                     let at = |[x, y]: [f64; 2]| laid.pose.apply([x, y, 0.0]);
-                    let holes = laid.holes.iter();
+                    let turned = Pose {
+                        move_mm: [0.0; 3],
+                        ..laid.pose
+                    };
+                    let holes = laid.holes.into_iter();
                     holes
-                        .map(|(id, point)| HoleAt {
-                            id: id.clone(),
-                            at_mm: at(*point),
+                        .map(|spot| {
+                            let [x, y] = spot.toward();
+                            HoleAt {
+                                at_mm: at(spot.at),
+                                toward: points.then(|| turned.apply([x, y, 0.0])),
+                                id: spot.id,
+                            }
                         })
                         .collect()
                 },
@@ -531,7 +544,8 @@ pub struct InterfaceChange {
     pub name: String,
     pub change: Change,
     /// Each value written otherwise than before, as `set_interface@1` takes
-    /// it, and each hole as `holes.<id>`.
+    /// it, each hole as `holes.<id>` and the way it points as
+    /// `toward_deg.<id>`.
     pub fields: Vec<FieldChange>,
 }
 
@@ -597,15 +611,19 @@ pub fn element_changes(committed: &ProjectState, staged: &ProjectState) -> Vec<E
 
 /// The interfaces that differ between the two models, by name.
 pub fn interface_changes(committed: &ProjectState, staged: &ProjectState) -> Vec<InterfaceChange> {
-    // Its holes by their ids, so that one that moves is one field.
+    // Its holes by their ids, so that one that moves is one field, and one
+    // that turns another.
     let input = |interface: &Interface| {
         let mut input = interface_input(interface);
-        if let Some(Value::Array(holes)) = input.remove("holes") {
-            let by_id = holes.into_iter().filter_map(|mut hole| {
-                let at = hole.get_mut("at_mm").map(Value::take)?;
-                Some((hole["id"].as_str()?.to_string(), at))
-            });
-            input.insert("holes".into(), Value::Object(by_id.collect()));
+        if let Some(Value::Array(mut holes)) = input.remove("holes") {
+            for (field, by_id) in [("at_mm", "holes"), ("toward_deg", "toward_deg")] {
+                let values = holes.iter_mut().filter_map(|hole| {
+                    let value = hole.get_mut(field).map(Value::take)?;
+                    Some((hole["id"].as_str()?.to_string(), value))
+                });
+                let values: Map<String, Value> = values.collect();
+                input.insert(by_id.into(), Value::Object(values));
+            }
         }
         input
     };
@@ -874,6 +892,7 @@ mod tests {
             json!([{ "part": "mount", "feature": "threads", "side": "attached" }])
         );
         assert_eq!(shown[0].error, None);
+        assert_eq!(a.toward, None, "a hole points nowhere");
 
         let mut staged = committed.clone();
         staged
@@ -884,6 +903,34 @@ mod tests {
         assert_eq!(changes[0].change, Change::Changed);
         let fields: Vec<&str> = changes[0].fields.iter().map(|f| f.field.as_str()).collect();
         assert_eq!(fields, ["holes.a"]);
+
+        // A tail that points another way is a field of its own.
+        let tail = |hole: Value| -> Interface {
+            serde_json::from_value(json!({
+                "on": { "skeleton": "ground" }, "holes": [hole],
+                "joint": { "kind": "dovetail", "length": "20 mm", "depth": "3 mm", "fit": "sliding" }
+            }))
+            .unwrap()
+        };
+        let mut railed = committed.clone();
+        let rail = tail(json!({ "id": "a", "at": ["5 mm", "0 mm"] }));
+        railed
+            .apply(&ChangeSet::default().set_interface("rail", rail))
+            .unwrap();
+        let mut staged = railed.clone();
+        let rail = tail(json!({ "id": "a", "at": ["5 mm", "0 mm"], "toward": "90 deg" }));
+        staged
+            .apply(&ChangeSet::default().set_interface("rail", rail))
+            .unwrap();
+        let values = staged.params().evaluate();
+        let shown = interfaces(&staged, &values);
+        let rail = shown.iter().find(|view| view.name == "rail").unwrap();
+        assert_eq!(rail.holes[0].toward, Some([0.0, 1.0, 0.0]));
+        let changes = interface_changes(&railed, &staged);
+        assert_eq!(
+            json!(changes[0].fields),
+            json!([{ "field": "toward_deg.a", "before": null, "after": 90.0 }])
+        );
 
         let mut staged = committed.clone();
         staged

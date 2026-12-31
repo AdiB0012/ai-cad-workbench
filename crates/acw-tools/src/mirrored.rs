@@ -849,6 +849,20 @@ fn pin_down(
         let Some(name) = elsewhere(feature) else {
             continue;
         };
+        // Each of its places points its own way, which no list of points says,
+        // and a catch is cut into the wall beside its face.
+        if ["snap_fit", "dovetail", "split_joint"]
+            .contains(&feature["type"].as_str().unwrap_or_default())
+        {
+            return Err(stops(
+                &name,
+                format!(
+                    "{id} is a side of the interface {name:?}, which lies on the other side, and only \
+                 an interface points each of its places: make one for this side, or take {id} out \
+                 of the original first"
+                ),
+            ));
+        }
         if feature["suppressed"] == true {
             return Err(stops(
                 &name,

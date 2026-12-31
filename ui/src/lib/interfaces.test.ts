@@ -4,7 +4,7 @@ import type { InputValue, InterfaceView } from './core';
 import { createMockCore } from './core/mock';
 import { CoreState } from './core-state.svelte';
 import { inspected } from './inspector';
-import { freeHole, interfaceCall, interfaceEdit, interfaceFields, interfaceWord, outlineWord } from './interfaces';
+import { freeHole, interfaceCall, interfaceEdit, interfaceFields, interfaceWord, JOINTS, jointSizes, outlineWord } from './interfaces';
 import { View } from './view.svelte';
 
 const view = (input: Record<string, InputValue>): InterfaceView => ({ name: 'deck_mount', input, holes: [], taken: [], error: null, intent: null });
@@ -26,10 +26,23 @@ const PINS = view({
   joint: { kind: 'pins', diameter_mm: 4, length_mm: 8, fit: 'sliding' },
   outline: { d_mm: 20 },
 });
+const HOOKS = view({
+  on: { skeleton: 'rim' },
+  holes: [
+    { id: 'a', at_mm: [-28, 0], toward_deg: 180 },
+    { id: 'b', at_mm: [28, 0] },
+  ],
+  joint: { kind: 'snap_fit', length_mm: 15, width_mm: { expr: 'hook_width' }, undercut_mm: 1.2, use: 'repeated', fit: 'sliding' },
+});
+const TAIL = view({
+  on: { skeleton: 'rim' },
+  holes: [{ id: 'a', at_mm: [0, 0], toward_deg: 90 }],
+  joint: { kind: 'slide_catch', length_mm: 20, depth_mm: 3, fit: 'sliding' },
+});
 
 describe('the interface form (F-118)', () => {
   it('sends the interface back as it is when nothing changed', () => {
-    for (const shared of [SCREWS, PINS]) {
+    for (const shared of [SCREWS, PINS, HOOKS, TAIL]) {
       const call = interfaceEdit(interfaceCall(interfaceFields(shared, 'floor')), shared);
       expect(call).toEqual({ name: 'deck_mount', ...shared.input });
     }
@@ -51,7 +64,30 @@ describe('the interface form (F-118)', () => {
       on: { skeleton: 'floor' },
       outline: { d_mm: 12.5 },
     });
-    expect(interfaceCall({ ...fields, size: 'M3', holes: [{ id: 'a', x: '0', y: '' }] })).toBeNull();
+    expect(interfaceCall({ ...fields, size: 'M3', holes: [{ id: 'a', x: '0', y: '', toward: '0' }] })).toBeNull();
+  });
+
+  it('waits for each size a joint needs, and sends no size of another one', () => {
+    const typed = { size: 'M3', diameter: '4', length: '15', width: '8', depth: '3', undercut: '1,2' };
+    const fields = { ...interfaceFields(null, 'rim'), name: 'lid', ...typed, holes: [{ id: 'a', x: '0', y: '0', toward: '90' }] };
+    const joints = Object.fromEntries(JOINTS.map((joint) => [joint, interfaceCall({ ...fields, joint, fit: 'sliding' })!]));
+    expect(Object.fromEntries(JOINTS.map((kind) => [kind, joints[kind]!.joint]))).toEqual({
+      screws: { kind: 'screws', size: 'M3', into: 'heat_insert' },
+      pins: { kind: 'pins', diameter_mm: 4, length_mm: 15, fit: 'sliding' },
+      snap_fit: { kind: 'snap_fit', length_mm: 15, width_mm: 8, undercut_mm: 1.2, use: 'repeated', fit: 'sliding' },
+      dovetail: { kind: 'dovetail', length_mm: 15, depth_mm: 3, width_mm: 8, fit: 'sliding' },
+      slide_catch: { kind: 'slide_catch', length_mm: 15, depth_mm: 3, width_mm: 8, fit: 'sliding' },
+      v_guide: { kind: 'v_guide', length_mm: 15, width_mm: 8, fit: 'sliding' },
+    });
+    // A hole for a screw or a pin points nowhere.
+    const ways = JOINTS.map((kind) => (joints[kind]!.holes as { toward_deg?: number }[])[0]!.toward_deg);
+    expect(ways).toEqual([undefined, undefined, 90, 90, 90, 90]);
+    // Only a tail gets its width from the app.
+    const bare = { ...fields, width: '' };
+    expect(interfaceCall({ ...bare, joint: 'dovetail' })).toMatchObject({ joint: { kind: 'dovetail', depth_mm: 3 } });
+    expect(interfaceCall({ ...bare, joint: 'snap_fit' })).toBeNull();
+    expect(interfaceCall({ ...fields, joint: 'snap_fit', undercut: ' ' })).toBeNull();
+    expect(interfaceCall({ ...fields, joint: 'snap_fit', holes: [{ id: 'a', x: '0', y: '0', toward: '' }] })).toBeNull();
   });
 
   it('says what the user took away, since the core keeps what a call leaves out', () => {
@@ -68,7 +104,7 @@ describe('the interface form (F-118)', () => {
   });
 
   it('gives the next hole a free name', () => {
-    const hole = (id: string) => ({ id, x: '0', y: '0' });
+    const hole = (id: string) => ({ id, x: '0', y: '0', toward: '0' });
     expect(freeHole([])).toBe('a');
     expect(freeHole([hole('a'), hole('c')])).toBe('b');
     const letters = [...'abcdefghijklmnopqrstuvwxyz'].map(hole);
@@ -80,6 +116,10 @@ describe('the interface form (F-118)', () => {
     expect(interfaceWord(SCREWS)).toBe('2 × M3');
     expect(interfaceWord(PINS)).toBe('1 pin, 4 mm');
     expect(interfaceWord(view({ outline: { d_mm: { expr: 'boss' } } }))).toBe('Outline');
+    expect(interfaceWord(HOOKS)).toBe('2 × snap fit');
+    expect(interfaceWord(TAIL)).toBe('1 × click-in dovetail');
+    expect(jointSizes(HOOKS)).toEqual([['Length', '15 mm'], ['Width', 'hook_width'], ['Undercut', '1.2 mm']]);
+    expect(jointSizes(PINS)).toEqual([]);
     expect(outlineWord(SCREWS)).toBe('40 mm × 30 mm');
     expect(outlineWord(PINS)).toBe('⌀ 20 mm');
   });
@@ -128,6 +168,34 @@ describe('two parts that share an interface (F-118, F-119)', () => {
     expect(core.interfaces[0]!.holes[0]).toEqual({ id: 'a', at_mm: [-78, 10, 26] });
     await core.undo();
     expect(core.interfaces[0]!.holes[0]).toEqual({ id: 'a', at_mm: [-75, 10, 26] });
+  });
+
+  it('gives a hook and its catch the same new width in one step, and an arrow in the view (F-118)', async () => {
+    const joint = { kind: 'snap_fit', length_mm: 15, width_mm: 8, undercut_mm: 1.2, use: 'repeated', fit: 'sliding' };
+    const holes = [{ id: 'a', at_mm: [40, 0], toward_deg: 90 }];
+    await core.edit('set_interface', { name: 'lid', on: { skeleton: 'deck' }, holes, joint }, 'Share a hook');
+    const side = (part: string, end: string, face: string) => ({ part, interface: 'lid', side: end, id: 'lid_side', on: { face }, intent: 'Holds the lid' });
+    await core.edit('apply_interface', side('chassis', 'base', 'body.end'), 'The catch');
+    await core.edit('apply_interface', side('mount', 'attached', 'body.start'), 'The hook');
+    const made = () => ['chassis', 'mount'].map((part) => core.parts.find(({ id }) => id === part)!.features.at(-1)!.inputs);
+    expect(made()).toMatchObject([{ end: 'catch', width_mm: 8 }, { end: 'hook', width_mm: 8 }]);
+
+    const shared = () => core.interfaces.find(({ name }) => name === 'lid')!;
+    window.openLayout({ kind: 'interface', name: 'lid' });
+    expect(inspected(core, window)!.table!.rows).toEqual([['Chassis', 'Lid side', 'has the catches'], ['Mount', 'Lid side', 'has the hooks']]);
+    const { point, direction } = skeletonMarks(core, window).at(-1)!.frame;
+    expect(point).toEqual([40, 0, 26]);
+    expect(direction!.map((n) => Math.round(n * 1e9) / 1e9)).toEqual([0, 1, 0]);
+
+    const fields = { ...interfaceFields(shared(), ''), width: '11' };
+    const result = await core.edit('set_interface', interfaceEdit(interfaceCall(fields), shared())!, 'A wider hook');
+    expect(result).toMatchObject({ ok: true, affected: ['chassis', 'mount'] });
+    expect(made()).toMatchObject([{ width_mm: 11 }, { width_mm: 11 }]);
+    await core.undo();
+    expect(made()).toMatchObject([{ width_mm: 8 }, { width_mm: 8 }]);
+    // Each kind has features of its own, so the parts let go of theirs first.
+    const tail = interfaceCall({ ...fields, joint: 'dovetail', depth: '3' });
+    expect(await core.edit('set_interface', interfaceEdit(tail, shared())!, 'A tail')).toMatchObject({ ok: false, error: { field: 'joint.kind' } });
   });
 
   it('follows the wheelbase: the plate gets other holes and the mount moves', async () => {

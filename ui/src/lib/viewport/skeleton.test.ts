@@ -39,6 +39,20 @@ describe('the skeleton in the viewport (F-117)', () => {
     expect(drawn(layer).getCenter(new Vector3()).distanceTo(new Vector3(10, 20, 30))).toBeCloseTo(0);
   });
 
+  it('gives a point that points a way an arrow that way, past its cross (F-118)', () => {
+    const layer = new SkeletonLayer();
+    layer.set([mark({ kind: 'point', point: [10, 20, 30] })], PARTS);
+    const cross = drawn(layer);
+    for (const direction of [[1, 0, 0], [0, 0, -1]] as Frame['direction'][]) {
+      layer.set([mark({ kind: 'point', point: [10, 20, 30], direction: direction! })], PARTS);
+      const box = drawn(layer);
+      const arm = cross.max.x - 10;
+      expect(direction![0] === 1 ? box.max.x - 10 : 30 - box.min.z).toBeCloseTo(4 * arm);
+      // No longer the other way.
+      expect(direction![0] === 1 ? box.min.x : box.max.z).toBeCloseTo(direction![0] === 1 ? cross.min.x : cross.max.z);
+    }
+  });
+
   it('draws a space as a box of its own size, whatever parts there are (F-407)', () => {
     const layer = new SkeletonLayer();
     layer.set([mark({ kind: 'space', point: [10, 20, 4], size: [140, 50, 20] })], PARTS);

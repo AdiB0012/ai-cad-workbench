@@ -21,7 +21,7 @@
 //! an edit that breaks the part, or a move that puts a feature before one
 //! it uses, is refused (F-104; Appendix B, section 6).
 
-use acw_core::{ChangeSet, Dimension, Intent, ProjectState, carried, expr};
+use acw_core::{ChangeSet, Dimension, Intent, ProjectState, carried, expr, interface};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -240,12 +240,25 @@ pub(crate) fn apply_set(
             merged.insert(key.clone(), value.clone());
         }
     }
+    // Places of its own take a feature off its interface. A dovetail's are the
+    // two ends of its run, instead of a place and a length.
+    let run = |key: &&str| set.contains_key(*key);
+    let runs = feature["type"] == "dovetail"
+        && feature["at"].get("interface").is_some()
+        && ["from_mm", "to_mm"].iter().any(run);
+    if runs {
+        for key in ["at", "length_mm"].iter().filter(|key| !run(key)) {
+            merged.remove(*key);
+        }
+    }
     // What an interface places has no word in the add tools (F-118), so a
     // plain one stands in for it while they read the rest.
-    let shared = shared_places(feature).filter(|(field, _)| !set.contains_key(*field));
-    if let Some((field, plain)) = shared {
-        merged.insert(field.into(), plain);
+    if !runs && !set.contains_key("at") {
+        follows(feature, set)?;
+        stand_in(feature, &mut merged);
     }
+    let shared = shared_outline(feature).filter(|_| !set.contains_key("entities"));
+    merged.extend(shared.map(|plain| ("entities".into(), plain)));
     let read = read_as(kind, &Value::Object(merged)).map_err(|mut err| {
         // The add tool's input is the call's `set`; its rules are this
         // tool's rules.
@@ -278,6 +291,10 @@ pub(crate) fn apply_set(
         err
     })?;
     let mut out = feature.as_object().cloned().unwrap_or_default();
+    if runs {
+        out.remove("at");
+        out.remove("length");
+    }
     for key in set.keys() {
         let plain = plain_name(key);
         out.remove(plain);
@@ -298,16 +315,56 @@ pub(crate) fn apply_set(
     Ok(Value::Object(out))
 }
 
-/// The field of `feature` that takes its places from an interface, as an add
-/// tool's input names it, and a plain value the tool would take there.
-fn shared_places(feature: &Value) -> Option<(&'static str, Value)> {
-    if feature["at"].get("interface").is_some() {
-        return Some(("at", json!([{ "id": "p", "at_mm": [0.0, 0.0] }])));
+/// Refuse to change by itself what an interface gives `feature` for both
+/// sides of its joint (F-118).
+fn follows(feature: &Value, set: &Map<String, Value>) -> Result<(), ToolError> {
+    let held = interface::held(feature);
+    let other = |(key, value): &(&String, &Value)| {
+        let field = plain_name(key);
+        held.contains(&field) && feature.get(field) != Some(&to_graph(key, value))
+    };
+    let Some((key, _)) = set.iter().find(other) else {
+        return Ok(());
+    };
+    let name = feature["at"]["interface"].as_str().unwrap_or_default();
+    Err(invalid(
+        format!("set.{key}"),
+        format!(
+            "{key} is the interface {name:?}'s to say, for this part and the one it meets: change \
+             it there with set_interface"
+        ),
+    ))
+}
+
+/// Puts plain places into `inputs`, those of `feature`, for the ones an
+/// interface gives it, as its add tool takes them.
+fn stand_in(feature: &Value, inputs: &mut Map<String, Value>) {
+    if feature["at"].get("interface").is_none() {
+        return;
     }
+    let mut point = json!({ "id": "p", "at_mm": [0.0, 0.0] });
+    match feature["type"].as_str() {
+        Some("dovetail") => {
+            inputs.remove("at");
+            inputs.remove("length_mm");
+            inputs.insert("from_mm".into(), json!([0.0, 0.0]));
+            inputs.insert("to_mm".into(), json!([1.0, 0.0]));
+            return;
+        }
+        Some("snap_fit") => {
+            inputs.insert("toward_deg".into(), json!(0.0));
+        }
+        Some("split_joint") => point["toward_deg"] = json!(0.0),
+        _ => {}
+    }
+    inputs.insert("at".into(), json!([point]));
+}
+
+/// A plain shape for a sketch that draws an interface's outline.
+fn shared_outline(feature: &Value) -> Option<Value> {
     let entities = feature["entities"].as_array()?;
-    let plain = json!([{ "id": "o", "circle": { "centre_mm": [0.0, 0.0], "d_mm": 1.0 } }]);
     let shared = entities.iter().any(|e| e.get("outline").is_some());
-    shared.then_some(("entities", plain))
+    shared.then(|| json!([{ "id": "o", "circle": { "centre_mm": [0.0, 0.0], "d_mm": 1.0 } }]))
 }
 
 /// The feature types whose inputs `set` can change: every type of Appendix

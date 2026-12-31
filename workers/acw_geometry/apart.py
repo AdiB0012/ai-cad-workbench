@@ -25,7 +25,8 @@ two things that slide along each other, a press fit or a lip of up to 0.4 mm
 are no obstacle, and one that is 0.6 mm wide always is. A mesh strays from
 its surface by at most 0.1 mm, which the same rule takes in.
 
-A snap hook bends out of the way, so its arm stops nothing. A heat insert is
+A snap hook bends out of the way, so its arm stops nothing, and nor does the
+ridge of a sliding joint that clicks in between two parts. A heat insert is
 melted into its body and never leaves it, so the two are not looked at.
 
 What any of this means is the core's to say.
@@ -157,7 +158,7 @@ class _Thing:
 
     def mesh(self) -> Array:
         """Its triangles, one row of three corners each, without the arms of
-        its snap hooks."""
+        what bends out of the way."""
         if self._mesh is None:
             found = [np.empty((0, 3, 3))]
             for face, name in zip(self.item.faces, self.item.called, strict=True):
@@ -177,7 +178,8 @@ class _Thing:
 
 
 def _things(part: dict[str, Any]) -> list[_Thing]:
-    hooks = {f["id"] for f in part["features"] if f["type"] == "snap_fit" and f.get("end") == "hook"}
+    hooks = {f["id"] for f in part["features"]
+             if (f["type"] == "snap_fit" and f.get("end") == "hook") or f.get("springs", False)}
     kinds = {f["id"]: f.get("kind", f["type"]) for f in part["features"]}
     return [_Thing(item, part.get("tools", {}), hooks, kinds) for item in _items(part)]
 

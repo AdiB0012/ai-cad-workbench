@@ -25,7 +25,7 @@ use crate::types::{Id, Intent, Length, PlaneRef, PositiveLength};
 
 pub struct AddStandardPart;
 
-/// The kinds of standard part the app generates.
+// The kinds of standard part the app generates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]

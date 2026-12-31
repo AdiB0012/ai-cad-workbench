@@ -18,8 +18,8 @@ use serde_json::Value;
 use crate::carried;
 use crate::component;
 use crate::graph::{
-    Count, CrossPartRef, Entity, Extrude, Feature, Gear, Hole, HoleAt, HoleKind, Mirror, Operation,
-    Pattern, StandardAt, StandardKind, StandardPart, StandardStyle,
+    Count, CrossPartRef, Entity, Extrude, Feature, Gear, Hole, HoleAt, HoleKind, InterfaceRef,
+    JointAt, Mirror, Operation, Pattern, StandardAt, StandardKind, StandardPart, StandardStyle,
 };
 use crate::params::Evaluation;
 use crate::rebuild::THROUGH;
@@ -378,7 +378,11 @@ impl<'a> Graph<'a> {
                     DovetailEnd::Tail => "dovetail",
                     DovetailEnd::Slot => "dovetail_slot",
                 };
-                (what, mm(&f.depth), None)
+                (
+                    what,
+                    mm(&f.depth),
+                    f.at.as_ref().and_then(|on| self.places(on)),
+                )
             }
             Feature::SnapFit(f) => {
                 let what = match f.end {
@@ -387,7 +391,13 @@ impl<'a> Graph<'a> {
                 };
                 (what, mm(&f.length), self.at(&f.at))
             }
-            Feature::SplitJoint(f) => ("split_joint", None, counted(f.at.len())),
+            Feature::SplitJoint(f) => {
+                let count = match &f.at {
+                    JointAt::Points(points) => counted(points.len()),
+                    JointAt::Interface(on) => self.places(on),
+                };
+                ("split_joint", None, count)
+            }
             Feature::Text(f) => ("text", mm(&f.height), None),
             Feature::Gear(f) if f.bought => ("gear", Some(Main::Bought(self.gear(f))), None),
             Feature::Gear(f) => ("gear", Some(Main::Size(self.gear_name(f))), None),
@@ -469,11 +479,14 @@ impl<'a> Graph<'a> {
         match at {
             HoleAt::Points(points) => counted(points.len()),
             HoleAt::Sketch { sketch } => self.drawn(sketch),
-            HoleAt::CrossPart(CrossPartRef::Interface(on)) => {
-                counted(self.state.interface(&on.interface)?.holes.len())
-            }
+            HoleAt::CrossPart(CrossPartRef::Interface(on)) => self.places(on),
             HoleAt::CrossPart(_) => None,
         }
+    }
+
+    /// The places of an interface.
+    fn places(&self, on: &InterfaceRef) -> Option<u32> {
+        counted(self.state.interface(&on.interface)?.holes.len())
     }
 
     /// The point entities of sketch `id`.

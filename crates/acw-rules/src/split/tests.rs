@@ -631,3 +631,36 @@ fn a_flange_for_a_wide_nozzle_has_thicker_walls() {
         assert!((lug.length_mm - length).abs() < 1e-9, "{wall}: {lug:?}");
     }
 }
+
+/// The groove beside a slot at an interface keeps two lines of a 0.8 mm
+/// nozzle, 1.6 mm, to the slot and to the edge it starts at, whatever the
+/// fit class.
+#[test]
+fn the_ridge_of_a_sliding_joint_at_an_interface_leaves_a_wall_beside_its_slot() {
+    use crate::joint::{DovetailEnd, dovetail};
+    use crate::split::kind::{CATCH_LENGTH_MM, SHORTEST_SLIDE_MM, catch_at_mm};
+    let t = crate::fit::default_table("bambu-lab-p1s", "pla")
+        .unwrap()
+        .unwrap();
+    for fit in [FitClass::Press, FitClass::Sliding, FitClass::Loose] {
+        for (depth, width) in [(2.0, None), (3.0, Some(6.0)), (5.0, Some(12.0))] {
+            let size = |end| dovetail(end, depth, width, fit, Some(&t)).unwrap();
+            let tail = size(DovetailEnd::Tail).wide_mm;
+            let slot = size(DovetailEnd::Slot)
+                .neck_mm
+                .max(size(DovetailEnd::Slot).wide_mm);
+            let groove =
+                split(Shape::Catch, End::Socket, Layout::default(), fit, Some(&t)).unwrap();
+            let half = CATCH_LENGTH_MM / 2.0 + groove.extend_mm;
+            for length in [SHORTEST_SLIDE_MM, 40.0] {
+                let [along, beside] = catch_at_mm(length, tail);
+                assert!(
+                    beside - half - slot / 2.0 >= 1.6,
+                    "{fit:?} {depth} {width:?}"
+                );
+                let start = along + length / 2.0 - groove.width_mm / 2.0;
+                assert!(start >= 1.6, "{fit:?}: {start}");
+            }
+        }
+    }
+}

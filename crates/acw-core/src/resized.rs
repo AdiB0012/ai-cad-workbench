@@ -147,6 +147,7 @@ fn sizes_of(kind: &str) -> &'static [(&'static str, &'static [&'static str])] {
         "dovetail" => &[
             ("neck_mm", &["side:left", "side:right"]),
             ("depth_mm", &["top", "floor"]),
+            ("length_mm", &["end", "start"]),
         ],
         // A hook's length runs to its barb's underside, a catch's to its end.
         "snap_fit" => &[
