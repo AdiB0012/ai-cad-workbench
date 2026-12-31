@@ -52,6 +52,7 @@ const EMPTY: Slices = {
   printers: PRINTERS.view(),
   fits: mockFits(PRINTERS.view().printers, new Map()),
   costs: { month: null, providers: [], project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 }, error: null },
+  benchmark: { offers: [], running: null, runs: [], error: null },
   materials: { materials: [], editable: false, error: null },
   components: { components: [], editable: false, error: null },
   component_files: { open: false, over: false, step_file: null, datasheet: null, refused: null, fields: [], loose: [] },

@@ -8,6 +8,7 @@ pub mod analysis;
 pub mod args;
 pub mod assembly;
 pub mod assembly_order;
+pub mod benchmark;
 pub mod bridge;
 pub mod build_plates;
 pub mod calibration;
@@ -26,6 +27,7 @@ pub mod costs;
 pub mod coupon;
 pub mod desk;
 mod error;
+pub mod evaluation;
 pub mod first_run;
 pub mod fit_flag;
 pub mod fixes;
@@ -279,6 +281,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::filament_price_set,
             commands::price_set,
             commands::budget_set,
+            commands::benchmark_start,
+            commands::benchmark_stop,
+            commands::benchmark_remove,
             commands::chat_attach_image,
             commands::chat_detach_image,
             commands::chat_new,
@@ -390,6 +395,14 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
                         .set_worker(started.worker);
                 }
                 Err(err) => crate::report!("parts cannot be rebuilt in this session: {err}"),
+            }
+            // F-312: the evaluation tasks, which come with the app.
+            match (app.path().resource_dir(), app.path().app_cache_dir()) {
+                (Ok(resources), Ok(cache)) => {
+                    let python = geometry::python(&resources, geometry::python_override());
+                    networker.start_benchmark(app.handle(), resources, python, cache);
+                }
+                _ => crate::report!("no model can be tested: the system gives no folder for it"),
             }
             Ok(())
         })
