@@ -138,7 +138,7 @@ fn prusaslicer_slices_a_plate_and_runs_no_script_of_the_users() {
     }
     let places = settings(&program, dir.path(), &script);
     let slicer = Installed::picked(&program).unwrap();
-    let job = Job::new(&slicer, &places, &target(&places), false).unwrap();
+    let job = Job::new(&slicer, &places, &target(&places), None).unwrap();
     let folder = dir.path().join("job");
     job.write(&folder).unwrap();
     plate(&folder.join(PART));

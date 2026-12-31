@@ -1115,6 +1115,7 @@ impl Gate {
             made_for: target.made_for(),
             settings,
             supports,
+            support_angle_deg: export_slicer_3mf::support_angle_deg(supports),
         });
         if let Some(problem) = placed.problem {
             outcome

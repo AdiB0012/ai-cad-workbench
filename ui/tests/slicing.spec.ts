@@ -25,7 +25,7 @@ async function openGearbox(page: Page) {
   return opened;
 }
 
-const sliceAs = (page: Page, says: 'numbers' | 'waits' | { code: 'failed' | 'no_printer' | 'too_slow'; slicer: string; detail: string | null }) =>
+const sliceAs = (page: Page, says: 'numbers' | 'bare' | 'waits' | { code: 'failed' | 'no_printer' | 'too_slow'; slicer: string; detail: string | null }) =>
   page.evaluate((how) => window.__acwMockCore?.sliceAs(how), says);
 
 const sent = (page: Page, command: string) =>
@@ -128,6 +128,15 @@ test('Print prep shows the numbers one by one, and asks for the price', async ({
     window.__acwMockCore?.checkAs('motor_mount', [{ check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['base.side[front]'] }]),
   );
   await expect(fact(page, 'Support')).toHaveText('2.4 g, 1.90 cm³');
+  await expect(facts(page).locator('[data-bare]')).toHaveCount(0);
+
+  // A slicer that puts none there leaves the overhang in the air, and the part says so.
+  await sliceAs(page, 'bare');
+  await expect(fact(page, 'Support')).toHaveText('none');
+  const bare = 'The slicer put no supports under what hangs over.';
+  await expect(facts(page).locator('[data-bare]')).toContainText(bare);
+  await page.getByRole('navigation', { name: 'Mode' }).getByRole('button', { name: 'Design' }).click();
+  await expect(facts(page).locator('[data-bare]')).toContainText(bare);
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });

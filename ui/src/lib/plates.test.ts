@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Actions } from './actions';
-import type { BuildPlateView, PieceView } from './core';
+import type { BuildPlateView, PieceView, SlicedPart } from './core';
 import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
 import { setLocale } from './i18n/index.svelte';
 import { hasFailed, movePiece, noteCameOut, registerPlateActions, registerPlateRows, showPlate, whyNotArrange } from './plate-actions';
-import { allOnPlates, freePlate, leftOver, openPieces, partsOn, pickedPiece, pickedPlate, pieceCount, pieceName, piecesOf, platesBeside, plateNotes, plateSupportNote, supportNote } from './plates';
+import { allOnPlates, freePlate, leftOver, openPieces, partsOn, pickedPiece, pickedPlate, pieceCount, pieceName, piecesOf, plateBareNote, platesBeside, plateNotes, plateSupportNote, supportNote } from './plates';
 import { groupsBesidePlates, piecesNote, plateRowStatus, plateShown } from './print-prep';
 import { View } from './view.svelte';
 
@@ -211,6 +211,23 @@ describe('what is wrong on a plate, in words', () => {
     expect(plateSupportNote(plate([mount, piece('wheel', 1, { supports: null })], { supports: null }))).toBeNull();
     setLocale('de');
     expect(note(mount, piece('wheel', 1))?.text).toMatch(/^Stützen im Slicer einschalten, aber nur für .+\.$/);
+  });
+
+  it('names the parts that need supports and got none from the slicer (F-510)', async () => {
+    const { state } = await open();
+    const profile = { slicer: 'orcaslicer' as const, printer: 'P1S', process: 'Standard', filament: 'PLA', layer_height_mm: 0.2, adjusted: false, support_angle_deg: 44 };
+    const print = (support_grams: number): SlicedPart => ({ time_s: 60, grams: 5, support_grams, support_cm3: support_grams, profile, cost: null });
+    const alone = (part: string, support_grams: number) => ({ part, supports: true, sliced: print(support_grams), not_sliced: null });
+    const needy = plate([piece('wheel', 1, { supports: true }), piece('wheel', 2, { supports: true }), piece('nose', 1, { supports: true }), piece('rear_wing', 1)]);
+    const note = (sliced: SlicedPart | null) => plateBareNote(state, needy, sliced);
+    state.slicing = { ...state.slicing, parts: [alone('wheel', 0), alone('nose', 1.2)] };
+    expect(note(print(0))).toBe('The slicer put no supports under Wheel and Nose. What hangs over there prints in the air and can sag.');
+    // The plate has some, so the part's own print says which one has none.
+    expect(note(print(1.2))).toContain('no supports under Wheel.');
+    state.slicing = { ...state.slicing, parts: [alone('wheel', 0.8), alone('nose', 1.2)] };
+    expect(note(print(2))).toBeNull();
+    expect(note(null)).toBeNull();
+    expect(plateBareNote(state, plate([piece('rear_wing', 1)]), print(0))).toBeNull();
   });
 
   it('names the blocks of a test piece that need supports (F-513)', () => {

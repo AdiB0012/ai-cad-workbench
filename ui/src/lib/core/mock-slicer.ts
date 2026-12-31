@@ -10,6 +10,9 @@ const NAMES: Record<SlicerApp, string> = {
   prusaslicer: 'PrusaSlicer',
 };
 
+/** The threshold angle to set for supports, as the core works it out from the checks' limit of 45 degrees. */
+export const SUPPORT_ANGLE_DEG = 44;
+
 /** A program the user points at: its path, and why it cannot be used, if it cannot. */
 export interface MockProgram {
   path: string;
@@ -70,7 +73,7 @@ export class MockSlicer {
     const found = this.found.map((app) => ({ app, name: NAMES[app] }));
     const chosen = this.chosen();
     const works = chosen !== null && chosen.problem === null;
-    return { looked: true, found, chosen, in_use: works ? chosen.name : (found[0]?.name ?? null), connect: this.hasConnect };
+    return { looked: true, found, chosen, in_use: works ? chosen.name : (found[0]?.name ?? null), connect: this.hasConnect, support_angle_deg: SUPPORT_ANGLE_DEG };
   }
 
   private chosen(): ChosenSlicer | null {

@@ -10309,6 +10309,7 @@ mod tests {
                 filament: order.target.material.name.clone(),
                 layer_height_mm: 0.2,
                 adjusted: false,
+                support_angle_deg: None,
             },
             packed: (order.print).then(|| {
                 let sliced = format!("{} sliced", fs::read_to_string(&order.file).unwrap());

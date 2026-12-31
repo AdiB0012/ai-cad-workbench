@@ -345,6 +345,7 @@ impl Gate {
             .geometry
             .export_plate(&request, &label)
             .map_err(export_error)?;
+        let supports = plate.supports().filter(|supports| *supports);
         let mut outcome = Outcome::measured(&ExportedPlate {
             slicer: None,
             plate: number,
@@ -357,7 +358,8 @@ impl Gate {
             target: plate.target_name.clone(),
             made_for: plate.target.made_for(),
             settings: export_slicer_3mf::settings(&plate.target),
-            supports: plate.supports().filter(|supports| *supports),
+            supports,
+            support_angle_deg: export_slicer_3mf::support_angle_deg(supports),
         });
         let mut said: Vec<PieceId> = Vec::new();
         for now in &plate.pieces {

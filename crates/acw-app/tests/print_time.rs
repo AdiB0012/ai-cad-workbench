@@ -452,6 +452,51 @@ fn a_real_slicer_prints_each_piece_where_the_app_put_it() {
     run.stop();
 }
 
+/// F-504, F-510: what the checks warn about gets support in the slicer, also
+/// where its own preset leaves the part bare: a side that leans 55 degrees,
+/// since the preset has support from 60 degrees on, and a narrow ledge, a small
+/// overhang to the slicer. A side at 40 degrees prints by itself (ACW-263).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON and a slicer in ACW_SLICER"]
+fn each_overhang_the_checks_warn_about_gets_support() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = start(dir.path(), None);
+    let ledge = [
+        (20.0, 20.0, 0.0, json!(10.0)),
+        (23.0, 20.0, 10.0, json!(3.0)),
+    ];
+    part(&run, "ledge", &ledge);
+    for (part, degrees) in [("leaning", 55.0_f64), ("upright", 40.0)] {
+        let over = 10.0 * degrees.to_radians().tan();
+        let corners = [[0.0, 0.0], [10.0, 0.0], [10.0 + over, 10.0], [over, 10.0]];
+        let lines: Vec<Value> = (0..4)
+            .map(|i| {
+                json!({ "id": format!("side_{i}"),
+                        "line": { "from_mm": corners[i], "to_mm": corners[(i + 1) % 4] } })
+            })
+            .collect();
+        run.edit("create_part", json!({ "part": part }));
+        run.edit(
+            "add_sketch",
+            json!({ "part": part, "id": "outline", "intent": "A block that leans",
+                    "on": { "plane": "XZ", "offset_mm": 0 }, "entities": lines }),
+        );
+        run.edit(
+            "add_extrude",
+            json!({ "part": part, "id": "body", "intent": "The block", "profile": "outline",
+                    "distance_mm": 20, "operation": "new" }),
+        );
+    }
+    for (part, supports) in [("ledge", true), ("leaning", true), ("upright", false)] {
+        let row = of(&run, part);
+        println!("F-504 {part}: {}", row["sliced"]);
+        assert_eq!(row["supports"], supports, "{row}");
+        let grams = number(&row, "support_grams");
+        assert_eq!(grams > 0.02, supports, "{part}: {grams} g of support");
+    }
+    run.stop();
+}
+
 /// F-511, F-504: on a plate where one part needs support, the slicer gives it
 /// to that part alone, as when each is printed by itself. Two bars with an eye
 /// through them lie as near to a block as the app puts them. With support for

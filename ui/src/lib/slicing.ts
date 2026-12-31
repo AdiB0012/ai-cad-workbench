@@ -3,7 +3,7 @@
 // there is none. The core runs the slicer and prices the filament; this only
 // formats what it sent. The app's own estimate of the mass stands beside it
 // (`lib/mass.ts`).
-import type { NotSliced, NotSlicedCode, PartSlicing, PlateSlicing, PriceOf, SlicedPart, SlicerApp } from './core';
+import type { NotSliced, NotSlicedCode, PartSlicing, PlateSlicing, PriceOf, SlicedPart, SlicerApp, SlicerInUse } from './core';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 
 /** The names of the slicers the app can run without a window. */
@@ -55,6 +55,25 @@ export function supportText(sliced: SlicedPart): string {
   return t('slicing.support', { grams: sliced.support_grams.toFixed(1), volume: sliced.support_cm3.toFixed(2) });
 }
 
+/** Whether a print that needs supports came out of the slicer without any, so what hangs over prints in the air. */
+export function isBare(supports: boolean, sliced: SlicedPart | null): boolean {
+  return supports && sliced !== null && sliced.support_grams <= 0;
+}
+
+/**
+ * What to set for the supports in the window of the slicer in use, in its own
+ * words: the values it starts with leave some overhangs without any (F-509).
+ * Without one the app knows, in those of Bambu Studio, whose printers are the
+ * built-in ones.
+ */
+export function supportSettings({ in_use, support_angle_deg: angle }: SlicerInUse): string {
+  const app = (Object.keys(SLICERS) as SlicerApp[]).find((one) => SLICERS[one] === in_use) ?? 'bambustudio';
+  return angle === null ? '' : t(`slicer.supports.${app}`, { angle });
+}
+
+/** The tooltip of what to do about supports: `how`, where there is more to say, and why the slicer's own values will not do. */
+export const supportTitle = (how: string | null = null): string => [how, t('slicer.supportsWhy')].filter((line) => line !== null).join('\n');
+
 /** The line under a part: its time, its filament with the support in it, and what that costs. */
 export function sliceLine(sliced: SlicedPart): string {
   const grams = sliced.grams.toFixed(1);
@@ -84,11 +103,12 @@ export function slicedBy({ profile }: SlicedPart): string {
 
 /** The tooltip of the numbers: the exact time, and the presets, which the user may pick otherwise in the slicer. */
 export function sliceTitle(sliced: SlicedPart): string {
-  const { printer, process, filament: spool, adjusted } = sliced.profile;
+  const { printer, process, filament: spool, adjusted, support_angle_deg: angle } = sliced.profile;
   return [
     t('slicing.title', { slicer: slicerName(sliced.profile.slicer), time: exactTime(sliced.time_s) }),
     t('slicing.presets', { printer, process, filament: spool }),
     adjusted ? t('slicing.adjusted') : null,
+    angle === null ? null : t('slicing.supportAngle', { angle }),
     t('slicing.yours'),
   ]
     .filter((line) => line !== null)

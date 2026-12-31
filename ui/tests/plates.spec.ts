@@ -28,6 +28,17 @@ async function openPrep(page: Page, name = 'racer') {
   return opened;
 }
 
+/** Something of `part` hangs over at 60 degrees from now on, and the user prints it with supports. */
+async function hangsOver(page: Page, part: string) {
+  await page.evaluate(async (of) => {
+    const core = window.__acwMockCore!;
+    const { slices } = await core.invoke('project_snapshot');
+    const others = slices.checks!.find((row) => row.part === of)!.results.filter(({ check }) => check !== 'overhang');
+    core.checkAs(of, [{ check: 'overhang', status: 'warn', angle_deg: 60, limit_deg: 45, faces: ['base.side[front]'] }, ...others]);
+    await core.invoke('edit_call', { tool: 'accept_warning', input: { part: of, check: 'overhang' }, label: 'Accept', based_on: slices.project!.revision });
+  }, part);
+}
+
 /** The calls of the plates' tools so far, with their input. */
 const calls = (page: Page) =>
   page.evaluate(() =>
@@ -192,6 +203,21 @@ test('writes one file for the slicer per plate and opens it there (F-511, F-509)
   await piece(page).getByRole('button', { name: 'Take off' }).click();
   await expect(canvas(page)).toHaveAttribute('data-pieces', '4');
   await expect(bar(page, 1)).not.toContainText('Exported');
+});
+
+test('names what to set for the supports, and the parts the slicer gave none (F-511, F-510)', async ({ page }, info) => {
+  await openPrep(page);
+  await hangsOver(page, 'nose');
+  await tool(page, 'Plate').click();
+  await expect(bar(page, 1)).toContainText('Turn supports on in the slicer, but only for Nose. Set “Threshold angle” to 44 there and switch “Remove small overhangs” off');
+  const bare = bar(page, 1).locator('[data-bare]');
+  await expect(bare).toHaveCount(0);
+  await page.evaluate(() => window.__acwMockCore?.sliceAs('bare'));
+  await expect(bare).toHaveText('The slicer put no supports under Nose. What hangs over there prints in the air and can sag.');
+  await page.screenshot({ path: info.outputPath('plate-bare.png') });
+  // The file for the slicer holds no settings, so its row says what to set too.
+  await bar(page, 1).getByRole('button', { name: 'Export 3MF' }).click();
+  await expect(plate(page, 1)).toContainText('Set “Threshold angle” to 44 there');
 });
 
 test('records a whole plate with one piece that failed (F-511, F-903)', async ({ page }) => {

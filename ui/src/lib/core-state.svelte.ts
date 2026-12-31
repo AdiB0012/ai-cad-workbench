@@ -324,7 +324,7 @@ export class CoreState {
   /** The first-run guide (spec section 7, "First run"): the core's first_run slice. */
   firstRun = $state.raw<FirstRunView>({ open: false, printer_picked: false, printable_s: null });
   /** The slicer that opens the user's parts, and what else could (F-509): the core's slicer slice. */
-  slicer = $state.raw<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null, connect: false });
+  slicer = $state.raw<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null, connect: false, support_angle_deg: null });
   /** The print dialog, or `null` while it is closed (F-807): the core's print slice. */
   print = $state.raw<PrintDialogView | null>(null);
   /** What the parts take to print, as the slicer works it out, and what filament costs (F-510): the core's slicing slice. */
