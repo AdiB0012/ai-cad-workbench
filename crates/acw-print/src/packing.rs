@@ -1084,13 +1084,14 @@ mod tests {
             piece: plain(size[0], size[1]),
             center_mm,
         };
-        // As in Bambu Studio 2.9.2.65 on the plate of ACW-265: the box round
-        // both goes from 60 to 160 and from 20 to 140.
+        // Bambu Studio 2.9.2.65 opened a plate with a piece here at
+        // X 209.85 and Y 79.70. The box round both has its middle at 130.85
+        // and 79.7.
         let plate = [
-            at([20.0, 40.0], [70.0, 40.0]),
-            at([30.0, 10.0], [145.0, 135.0]),
+            at([20.0, 20.0], [212.7, 31.4]),
+            at([50.0, 40.0], [64.0, 118.0]),
         ];
-        assert_eq!(usable.slicer_move(&plate), Some([18.0, 48.0]));
+        assert_eq!(usable.slicer_move(&plate), Some([-2.85, 48.3]));
         assert!(usable.in_the_slicers_way(&plate).is_empty());
         // One in the middle stays, also within what nobody sees.
         let near = [at([20.0, 40.0], [128.05, 128.0])];
