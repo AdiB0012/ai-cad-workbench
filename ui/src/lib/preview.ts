@@ -104,7 +104,7 @@ function sliceRows(part: string, was: PartSlicing | undefined, now: PartSlicing 
   const row = (label: string, value: (sliced: SlicedPart) => number, text: (n: number) => string): PreviewRow[] => {
     const [a, b] = [old && value(old), value(next)];
     if (a !== null && text(a) === text(b)) return [];
-    return [{ label, before: a === null ? null : text(a), after: text(b), note: a === null ? null : difference(b - a, text) }];
+    return [{ label, before: a === null ? null : text(a), after: text(b), note: a === null || text(Math.abs(b - a)) === text(0) ? null : difference(b - a, text) }];
   };
   const { cost } = next;
   return [
@@ -270,12 +270,14 @@ export function boughtPlaced({ parts, places }: PreviewView): string[] {
 
 /**
  * The parts the change alters without writing to them: each one that
- * rebuilds, and each one that moves with what it stands on.
+ * rebuilds, and each one that moves with what it stands on. The part that
+ * the change is `about`, such as the one a fix is for, is no other part when
+ * it takes its size from a parameter.
  */
-export function alsoAffected(preview: PreviewView): AlsoAffected | null {
+export function alsoAffected(preview: PreviewView, about: string | null = null): AlsoAffected | null {
   const rebuilt = new Set(preview.meshes.map((mesh) => mesh.part));
   const written = (part: string) => preview.parts.some((p) => p.part === part && (p.change !== 'changed' || p.fields.length + p.features.length > 0));
-  const reshaped = preview.parts.map(({ part }) => part).filter((part) => rebuilt.has(part) && !written(part));
+  const reshaped = preview.parts.map(({ part }) => part).filter((part) => rebuilt.has(part) && !written(part) && part !== about);
   const moves = preview.places.filter((p) => p.moves && p.change === 'changed' && p.fields.length === 0 && !written(p.part));
   const parts = [...new Set([...reshaped, ...moves.map((p) => p.part)])];
   return parts.length > 0 ? { parts, reshaped, moved: movedParts(moves) } : null;

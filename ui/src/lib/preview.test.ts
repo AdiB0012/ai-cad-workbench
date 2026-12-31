@@ -201,6 +201,8 @@ describe('the preview list (F-205)', () => {
     // No slicer ran, before or after: nothing to say here.
     expect(rows([failed], [failed])).toEqual([]);
     expect(rows([takes(1188, 7.2)], [])).toEqual([]);
+    // A step over the last digit that shows is no "+0.0 g" (ACW-270).
+    expect(rows([takes(1188, 3.94)], [takes(1188, 3.96)])).toEqual([{ label: 'preview.filament(Mount)', before: '3.9 g', after: '4.0 g', note: null }]);
     // Nothing that shows changed.
     expect(rows([takes(1188, 7.2)], [takes(1188.2, 7.21)])).toEqual([]);
   });
@@ -436,6 +438,10 @@ describe('what a change does to other parts (F-118, F-119)', () => {
     const own = part('mount', [{ id: 'base', name: 'Base', kind: 'extrude', change: 'added', moved: false, fields: [] }]);
     expect(alsoAffected({ ...EMPTY, parts: [own], meshes: [mesh('mount')] })).toBeNull();
     expect(alsoAffected(EMPTY)).toBeNull();
+    // A fix of the mount that sets a parameter: the card says already whose it is.
+    const thicker: PreviewView = { ...EMPTY, parts: [part('mount'), part('lid')], meshes: [mesh('mount'), mesh('lid')] };
+    expect(alsoAffected(thicker, 'mount')?.parts).toEqual(['lid']);
+    expect(alsoAffected(thicker)?.parts).toEqual(['mount', 'lid']);
   });
 
   it('shows one hole of an interface by where it lay and lies', () => {

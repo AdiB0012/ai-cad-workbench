@@ -12,10 +12,11 @@ export interface PaletteEntry {
 
 /**
  * Lower case without accents, so "ansicht" finds "Ansicht", "a" finds "ä"
- * and "schliessen" finds "schließen".
+ * and "schliessen" finds "schließen". German writes some words both ways, so
+ * "differential" finds "Differenzial" too.
  */
 export function fold(text: string): string {
-  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ß/g, 'ss');
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ß/g, 'ss').replace(/ti(?=al)/g, 'zi');
 }
 
 /**
@@ -39,7 +40,7 @@ export function paletteEntries(
       const enabled = action.enabled?.() ?? true;
       return { id: action.id, title, shortcut: action.shortcut, enabled, folded: fold(title) };
     })
-    .filter((entry) => words.every((w) => entry.folded.includes(w) || entry.id.toLowerCase().includes(w)));
+    .filter((entry) => words.every((w) => entry.folded.includes(w) || fold(entry.id).includes(w)));
   entries.sort(
     (a, b) =>
       Number(b.enabled) - Number(a.enabled) ||

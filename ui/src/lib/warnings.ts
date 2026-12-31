@@ -7,7 +7,7 @@ import type { LayoutView, PartChecks, PartView, ToolWarning } from './core/types
 import { sizeNumber, unmeasuredText } from './component-text';
 import { fitsDetail, fitsLabel, waitingDetail } from './fits';
 import { isMessageKey, t } from './i18n/index.svelte';
-import { featureName, partName, pathName, readable } from './names.svelte';
+import { featureName, isCutFace, partName, pathName, readable } from './names.svelte';
 import { plainMessage } from './refusal';
 
 /** One warning as the window shows it. */
@@ -65,7 +65,7 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
     case 'ORIENTATION_LOST':
       return say('warn', t('warning.lies.label'), t('warning.lies.text', names));
     case 'REF_MOVED':
-      return say('warn', t('warning.moved.label'), t('warning.moved.text', names));
+      return say('warn', t('warning.moved.label'), t(isCutFace(reference) ? 'warning.moved.cut' : 'warning.moved.text', names));
     case 'REF_CHECK_SKIPPED':
       return say('note', t('warning.skipped.label'), t('warning.skipped.text', names));
     case 'AS_MODELED':

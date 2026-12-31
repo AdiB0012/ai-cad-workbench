@@ -35,10 +35,10 @@
   /** Whether the wheels of the steering stand otherwise than straight. */
   const standing = start.ackermann !== '100' || [start.camber, start.toe, start.caster, start.kingpin].some((angle) => Number(angle) !== 0);
 
-  /** A servo of the project says itself how far it turns. */
+  /** A servo of the project says itself how far it turns. A steering that is there keeps the turn it was made with. */
   function drive(servo: string): void {
     fields.servo = servo;
-    fields.turn = servo === '' ? String(USUAL_TURN_DEG) : '';
+    fields.turn = servo !== '' ? '' : steering ? start.turn : String(USUAL_TURN_DEG);
   }
 
   /** The fields that take a number or an expression. */
@@ -94,7 +94,8 @@
     <div class="field">
       <label for="steering-servo">{t('steering.servo')}</label>
       <select id="steering-servo" value={fields.servo} onchange={(event) => drive(event.currentTarget.value)}>
-        <option value="">{t('steering.servoOther')}</option>
+        <!-- A steering keeps how far its servo turns, and not which one it is. -->
+        <option value="">{t(steering ? 'steering.servoKept' : 'steering.servoOther')}</option>
         {#each servos as part (part)}<option value={part}>{partName(part)}</option>{/each}
       </select>
     </div>

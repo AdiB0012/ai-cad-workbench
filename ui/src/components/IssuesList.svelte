@@ -449,7 +449,7 @@
     <section class="part" aria-label={t('assembly.title')}><AssemblyChecks /></section>
   {/if}
   {#if checks.length === 0}
-    {#if !assembly}<p class="empty">{t('checks.empty')}</p>{/if}
+    {#if !assembly}<p class="empty">{t(core.parts.length === 0 ? 'checks.empty' : 'checks.noneMade')}</p>{/if}
   {:else}
     <TargetChange bind:this={change} />
     {#if refused}

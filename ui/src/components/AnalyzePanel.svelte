@@ -38,7 +38,7 @@
   <div class="analyze">
     <PanelSection id="analyze-parts" title={t('analyze.parts')} count={parts.length} open={!folded} ontoggle={() => (folded = !folded)}>
       {#if parts.length === 0}
-        <p class="empty">{t('project.noParts')}</p>
+        <p class="empty">{t(core.parts.length === 0 ? 'project.noParts' : 'analyze.noneMade')}</p>
       {:else}
         {#if tool === 'compare'}<p class="hint">{t(view.reviewing ? 'analyze.pickChanged' : 'analyze.pickTwo')}</p>{/if}
         <ul>

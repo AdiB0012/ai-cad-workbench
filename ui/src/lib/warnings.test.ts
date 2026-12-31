@@ -126,6 +126,12 @@ describe('the notes of an edit (F-900, ACW-216)', () => {
     expect(tones).toEqual(['note', 'note', 'warn', 'warn', 'warn', 'warn']);
   });
 
+  it('say of a joint between two pieces that it sits on their cut, not what the core calls that face', () => {
+    const moved = warningNote(warning('REF_MOVED', { reference: 'cut_piece[cut_1].face' }), NOTHING);
+    expect(moved.text).toMatch(/^M3 hole sits on the face where Front cover was cut/);
+    expect(warningNote(warning('REF_MOVED'), NOTHING).text).toContain('uses floor.end');
+  });
+
   it('use the words of the row in the Checks tab', () => {
     const checks = [{ part: 'cover', fits: null, waiting_corrections: [], components: [{ component: 'servo', name: 'Hitec HS-422', features: ['screw_hole'], unmeasured: [{ size: 'shaft', basis: 'maker' }], outdated: false }] }];
     const note = warningNote(warning('COMPONENT_UNMEASURED'), { ...NOTHING, checks: checks as unknown as PartChecks[] });

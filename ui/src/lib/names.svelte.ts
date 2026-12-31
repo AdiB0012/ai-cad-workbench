@@ -72,6 +72,9 @@ export function pathName(path: string): string {
   return feature === undefined ? path : fullName(part, feature);
 }
 
+/** Whether `face` is the one a cut left on a piece of a split part, whose name nobody gave (F-803). */
+export const isCutFace = (face: string): boolean => /^cut_piece\[[^\]]*\]\.face$/.test(face);
+
 /** What a place of `part` is called: the first one has the part's own id, and the others were given a name. */
 export function placeName(place: string, part: string): string {
   return place === part ? partName(part) : place;

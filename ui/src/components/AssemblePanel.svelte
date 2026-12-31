@@ -153,7 +153,7 @@
     >
       <div class="rows">
         {#if form?.kind === 'joint' && form.name === null}<MovingJointForm joint={null} />{/if}
-        {#if core.joints.length === 0}<p class="empty">{t('moving.none')}</p>{/if}
+        {#if core.joints.length + core.steering.length === 0}<p class="empty">{t('moving.none')}</p>{/if}
         <LoopLift />
         <ul>
           {#each core.joints as joint (joint.joint)}

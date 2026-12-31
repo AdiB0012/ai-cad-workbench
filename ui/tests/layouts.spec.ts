@@ -183,6 +183,21 @@ test('a component that was moved keeps its place in the list, without the tick, 
   expect(errors).toEqual([]);
 });
 
+test('a project of bought parts alone says what the app can tell of it (F-600, F-802)', async ({ page }) => {
+  const { errors } = await startCar(page);
+  await slot(page, 'battery').getByRole('button', { name: /Put in.*Battery/ }).click();
+  await expect(slot(page, 'battery')).toHaveAttribute('data-filled', 'true');
+  await page.keyboard.press('Control+1');
+  // Nothing of it is printed, so no part has a check, now or later.
+  const checks = page.getByRole('region', { name: 'Checks and history' });
+  await checks.getByRole('tab', { name: /^Checks/ }).click();
+  await expect(checks).toContainText('Nothing to print yet, so no part has a check.');
+  await page.keyboard.press('Control+4');
+  await expect(panel(page)).toContainText('Nothing to weigh yet: the project has bought parts only.');
+  await expect(panel(page)).not.toContainText('No parts yet.');
+  expect(errors).toEqual([]);
+});
+
 test('a part that brings its component along fills the place, and is what the row shows', async ({ page }) => {
   const { errors } = await startCar(page, /1:8/);
   const component = 'hsp-02024-differential';

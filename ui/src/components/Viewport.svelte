@@ -361,6 +361,20 @@
     if (core.selectedRefs.length > 0) void core.clearSelection();
   }
 
+  /**
+   * Whether `at` is on a component that a part holds, while that part alone is
+   * picked as a whole, as right after a ready-made mount was added. The
+   * component has entries of its own then, such as the one that swaps it.
+   */
+  function boughtIn(at: Hit): boolean {
+    const body = bodyOf(at.body);
+    const [only, more] = core.selectedRefs;
+    if (!body || !only || more || only.reference || only.part !== body.part) return false;
+    const part = core.parts.find(({ id }) => id === body.part);
+    const named = 'face' in at ? (body.faces[at.face] ?? []) : body.faces[at.faces[0]] ?? [];
+    return part !== undefined && !part.bought && part.features.some(({ id, kind }) => kind === 'component' && named.some((name) => madeBy(id, name)));
+  }
+
   /** Whether the selection holds `at`, by itself or with its whole part. */
   function isSelected(at: Hit): boolean {
     const part = bodyOf(at.body)?.part;
@@ -390,7 +404,7 @@
     const target = at && targetAt(at);
     if (target) {
       turnTo(at);
-      const ready = isSelected(at) ? Promise.resolve(true) : core.selectTarget(target, false);
+      const ready = isSelected(at) && !boughtIn(at) ? Promise.resolve(true) : core.selectTarget(target, false);
       await menu.showOnce(ready, 'selection', clientX, clientY);
     }
   }

@@ -271,7 +271,8 @@
           params: () => ({ provider: t(sourceName(models, provider)) }),
           palette: false,
           pressed: () => more === provider,
-          run: () => (more === provider ? hideMore() : showMore(provider, true)),
+          // The mouse opened it as it came over the row, so the click that follows must not close it.
+          run: () => showMore(provider, true),
         }),
       ),
     ];
