@@ -390,6 +390,13 @@ pub fn catch_at_mm(length_mm: f64, wide_mm: f64) -> [f64; 2] {
     ]
 }
 
+/// How far the middles of two such joints beside each other lie apart at
+/// least, their tails `wide_mm` wide at the widest: a ridge keeps the same
+/// [`CATCH_BESIDE_MM`] from the tail on its other side as from its own.
+pub fn catch_apart_mm(wide_mm: f64) -> f64 {
+    step(wide_mm + 2.0 * CATCH_BESIDE_MM + CATCH_LENGTH_MM)
+}
+
 /// The shortest run of a sliding joint with a catch at an interface: the
 /// thinnest plate such a joint is made for.
 pub const SHORTEST_SLIDE_MM: f64 = 10.0;

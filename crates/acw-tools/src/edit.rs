@@ -240,9 +240,20 @@ pub(crate) fn apply_set(
             merged.insert(key.clone(), value.clone());
         }
     }
+    // Places of its own take a feature off its interface. A dovetail's are the
+    // two ends of its run, instead of a place and a length.
+    let run = |key: &&str| set.contains_key(*key);
+    let runs = feature["type"] == "dovetail"
+        && feature["at"].get("interface").is_some()
+        && ["from_mm", "to_mm"].iter().any(run);
+    if runs {
+        for key in ["at", "length_mm"].iter().filter(|key| !run(key)) {
+            merged.remove(*key);
+        }
+    }
     // What an interface places has no word in the add tools (F-118), so a
     // plain one stands in for it while they read the rest.
-    if !set.contains_key("at") {
+    if !runs && !set.contains_key("at") {
         follows(feature, set)?;
         stand_in(feature, &mut merged);
     }
@@ -280,6 +291,10 @@ pub(crate) fn apply_set(
         err
     })?;
     let mut out = feature.as_object().cloned().unwrap_or_default();
+    if runs {
+        out.remove("at");
+        out.remove("length");
+    }
     for key in set.keys() {
         let plain = plain_name(key);
         out.remove(plain);

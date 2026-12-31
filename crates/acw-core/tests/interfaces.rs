@@ -836,7 +836,7 @@ fn tails_slide_the_way_each_place_points() {
         ("base", "dovetail", dovetail("slot", Value::Null)),
         ("attached", "dovetail", dovetail("tail", Value::Null)),
     ];
-    let state = joined(joint, [json!("0 deg"), json!("-90 deg")], &made);
+    let state = joined(joint, [json!("270 deg"), json!("-90 deg")], &made);
     let (slot, tail) = (last(&state, "chassis"), last(&state, "motor_mount"));
     assert_eq!(places(&slot), places(&tail));
     assert_eq!(places(&slot)[1], ("b".into(), [15.0, 10.0], 270.0));
@@ -887,7 +887,7 @@ fn a_sliding_joint_with_a_catch_has_its_ridge_beside_its_tail() {
         }
         all
     };
-    let toward = [json!("0 deg"), json!("90 deg")];
+    let toward = [json!("90 deg"), json!("90 deg")];
     let state = joined(joint("20 mm"), toward.clone(), &made("20 mm"));
     let of = |part: &str, i: usize| request(&state, part)["features"][i].clone();
     let (groove, ridge) = (of("chassis", 3), of("motor_mount", 3));
@@ -900,7 +900,7 @@ fn a_sliding_joint_with_a_catch_has_its_ridge_beside_its_tail() {
     let ridges = places(&ridge);
     let close = |a: [f64; 2], b: [f64; 2]| (0..2).all(|i| (a[i] - b[i]).abs() < 1e-3);
     assert!(
-        close(ridges[0].1, [-15.0 - 6.0, -10.0 - beside]),
+        close(ridges[0].1, [-15.0 + beside, -10.0 - 6.0]),
         "{ridges:?}"
     );
     assert!(
@@ -920,6 +920,56 @@ fn a_sliding_joint_with_a_catch_has_its_ridge_beside_its_tail() {
         .resolve("mount", &short, &values);
     let message = wrong.unwrap_err().to_string();
     assert!(message.contains("runs 10 mm or more"), "{message}");
+}
+
+/// The tails of one part all slide in at once, and a ridge springs into a
+/// groove of its own.
+#[test]
+fn rails_that_could_not_go_together_are_refused() {
+    let rails = |kind: &str, b: [&str; 3]| {
+        let entry = interface(json!({
+            "joint": { "kind": kind, "length": "20 mm", "depth": "3 mm", "width": "6 mm",
+                       "fit": "sliding" },
+            "holes": [
+                { "id": "a", "at": ["0 mm", "0 mm"] },
+                { "id": "b", "at": [b[0], b[1]], "toward": b[2] },
+            ],
+        }));
+        let state = car();
+        let made = entry.resolve("mount", &state, &state.params().evaluate());
+        made.map(|_| ()).map_err(|err| match err {
+            Error::Interface { field, message, .. } => (field, message),
+            other => panic!("{other}"),
+        })
+    };
+    for kind in ["dovetail", "slide_catch"] {
+        for toward in ["180 deg", "90 deg"] {
+            let (field, message) = rails(kind, ["0 mm", "30 mm", toward]).unwrap_err();
+            assert_eq!(field, "holes[1].toward");
+            assert!(message.contains("point the same way"), "{message}");
+        }
+        assert_eq!(rails(kind, ["0 mm", "30 mm", "360 deg"]), Ok(()));
+    }
+    // A tail 6 mm wide at its face and 3 mm deep is 9.464 mm wide at its top.
+    // With the 8 mm of a ridge and 3 mm on each side of it that is 23.464 mm.
+    for at in [
+        ["0 mm", "14 mm"],
+        ["0 mm", "-23.4 mm"],
+        ["40 mm", "1 mm"],
+        ["19 mm", "0 mm"],
+    ] {
+        let (field, message) = rails("slide_catch", [at[0], at[1], "0 deg"]).unwrap_err();
+        assert_eq!(field, "holes[1].at", "{at:?}");
+        assert!(message.contains("need 23.464 mm between"), "{message}");
+        assert_eq!(rails("dovetail", [at[0], at[1], "0 deg"]), Ok(()));
+    }
+    for at in [["0 mm", "23.5 mm"], ["5 mm", "-23.5 mm"], ["20 mm", "0 mm"]] {
+        assert_eq!(
+            rails("slide_catch", [at[0], at[1], "0 deg"]),
+            Ok(()),
+            "{at:?}"
+        );
+    }
 }
 
 #[test]

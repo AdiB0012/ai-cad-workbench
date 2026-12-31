@@ -23,7 +23,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use acw_rules::split::kind::SHORTEST_SLIDE_MM;
+use acw_rules::joint;
+use acw_rules::split::kind::{SHORTEST_SLIDE_MM, catch_apart_mm};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -612,6 +613,9 @@ pub struct Resolved {
     pub outline: Option<Drawn>,
 }
 
+/// Directions, and lengths in mm, that differ by less are the same.
+const SAME: f64 = 1e-6;
+
 /// One place of an interface as numbers, from the interface's middle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spot {
@@ -636,6 +640,19 @@ impl Spot {
             to_nm(u + ahead * x + right * y),
             to_nm(v + ahead * y - right * x),
         ]
+    }
+
+    /// How far `other` lies the way this one points, and to the right of it.
+    fn to(&self, other: &Self) -> [f64; 2] {
+        let [x, y] = self.toward();
+        let [u, v] = [other.at[0] - self.at[0], other.at[1] - self.at[1]];
+        [u * x + v * y, u * y - v * x]
+    }
+
+    /// Whether both point the same way.
+    fn points_as(&self, other: &Self) -> bool {
+        let [[a, b], [c, d]] = [self.toward(), other.toward()];
+        (a - c).hypot(b - d) < SAME
     }
 }
 
@@ -835,7 +852,28 @@ impl Interface {
             });
         }
         let mm = |source: &Quantity| number(source, Dimension::LENGTH);
-        if let Some(Joint::SlideCatch { length, depth, .. }) = &self.joint {
+        if let Some(Joint::Dovetail { .. } | Joint::SlideCatch { .. }) = &self.joint
+            && let [first, rest @ ..] = holes.as_slice()
+            && let Some(i) = rest.iter().position(|spot| !first.points_as(spot))
+        {
+            // One part has all the tails, and slides in one way.
+            let (a, b) = (first, &rest[i]);
+            return Err(wrong(
+                &format!("holes[{}].toward", i + 1),
+                format!(
+                    "all tails slide in at once, so they point the same way: {:?} points {} \
+                     degrees and {:?} {}",
+                    a.id, a.toward_deg, b.id, b.toward_deg
+                ),
+            ));
+        }
+        if let Some(Joint::SlideCatch {
+            length,
+            depth,
+            width,
+            fit,
+        }) = &self.joint
+        {
             // The tail leans at its end, and its ridge stands beside it.
             let least = SHORTEST_SLIDE_MM.max(mm(depth)?);
             if mm(length)? < least {
@@ -843,6 +881,28 @@ impl Interface {
                     "joint.length",
                     format!("a sliding joint with a catch runs {least} mm or more"),
                 ));
+            }
+            let width = width.as_ref().map(mm).transpose()?;
+            let tail = joint::dovetail(DovetailEnd::Tail, mm(depth)?, width, *fit, None)
+                .map_err(|err| wrong("joint.width", err.to_string()))?;
+            let (length, beside) = (mm(length)?, catch_apart_mm(tail.wide_mm));
+            for (i, b) in holes.iter().enumerate() {
+                let close = |a: &&Spot| {
+                    let [ahead, right] = a.to(b).map(f64::abs);
+                    let in_line = right < SAME && ahead > length - SAME;
+                    !in_line && right < beside - SAME
+                };
+                if let Some(a) = holes[..i].iter().find(close) {
+                    return Err(wrong(
+                        &format!("holes[{i}].at"),
+                        format!(
+                            "the ridge of {:?} or {:?} runs into the other's tail: side by side \
+                             they need {beside} mm between their middles, and in one line {length} \
+                             mm",
+                            a.id, b.id
+                        ),
+                    ));
+                }
             }
         }
         let outline = match &self.outline {

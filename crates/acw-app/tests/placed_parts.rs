@@ -1879,7 +1879,11 @@ fn a_part_slides_on_along_its_interface_and_comes_off_again() {
     car.edit("set_skeleton", json!({ "name": "top", "plane": top }));
     let kinds = [
         ("dovetail", json!({ "depth_mm": 4 }), [0.0, -1.0, 0.0]),
-        ("slide_catch", json!({ "depth_mm": 4 }), [0.0, -1.0, 0.0]),
+        (
+            "slide_catch",
+            json!({ "depth_mm": 3, "width_mm": 6 }),
+            [0.0, -1.0, 0.0],
+        ),
         ("v_guide", json!({ "width_mm": 6 }), [0.0, 0.0, 1.0]),
     ];
     // Three pairs beside each other.
@@ -1888,10 +1892,16 @@ fn a_part_slides_on_along_its_interface_and_comes_off_again() {
         let mut joint = json!({ "kind": kind, "length_mm": 25, "fit": "sliding" });
         let size = size.as_object().unwrap().clone();
         joint.as_object_mut().unwrap().extend(size);
+        // Two rails with a ridge each, as close beside each other as the app
+        // lets them.
+        let mut places = vec![json!({ "id": "a", "at_mm": [-20, 0], "toward_deg": 90 })];
+        if *kind == "slide_catch" {
+            places.push(json!({ "id": "b", "at_mm": [3.464, 0], "toward_deg": 90 }));
+        }
         car.edit(
             "set_interface",
             json!({ "name": kind, "on": { "skeleton": "top" }, "at_mm": [x, 0], "joint": joint,
-                    "holes": [{ "id": "a", "at_mm": [5, 0], "toward_deg": 90 }] }),
+                    "holes": places }),
         );
         for (half, side, face) in [
             ("below", "base", "body.end"),
@@ -1912,6 +1922,26 @@ fn a_part_slides_on_along_its_interface_and_comes_off_again() {
     let met = car.compared();
     assert_eq!(met["findings"], json!([]));
     assert_eq!(met["touching"].as_array().unwrap().len(), 3, "{met}");
+    // Each ridge has its groove for itself, with the fit's play at both ends.
+    // The two faces look at each other, so one's start is at the other's end.
+    for (id, below, above) in [
+        ("a", "start", "end"),
+        ("a", "end", "start"),
+        ("b", "start", "end"),
+        ("b", "end", "start"),
+    ] {
+        let face = |role: &str| json!({ "face": format!("joint_catch[{id}].{role}") });
+        let input = json!({ "part": "slide_catch_below", "place": "slide_catch_below",
+                            "to_part": "slide_catch_above", "to_place": "slide_catch_above",
+                            "what": "distance", "refs": [face(below), face(above)] });
+        let call = json!({ "tool": "measure", "input": input });
+        let answer = car.run.invoke("read_call", call).unwrap();
+        let mm = answer["measure"]["distance_mm"].as_f64();
+        assert!(
+            mm.is_some_and(|mm| (mm - 0.2).abs() < 1e-6),
+            "{id} {below}: {answer}"
+        );
+    }
     let order = car.put_together();
     assert_eq!(order["findings"], json!([]), "{order}");
     assert_eq!(order["not_looked_at"], json!([]), "{order}");

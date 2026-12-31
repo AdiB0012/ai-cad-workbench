@@ -990,6 +990,35 @@ fn what_an_interface_says_is_changed_there_alone() {
     }
 }
 
+/// A tail that gets the two ends of its run goes its own way, as a hole that
+/// gets points of its own does.
+#[test]
+fn a_run_of_its_own_takes_a_tail_off_the_interface() {
+    let mut car = joined(&json!({
+        "holes": [{ "id": "a", "at_mm": [0, 0], "toward_deg": 90 }],
+        "joint": { "kind": "dovetail", "length_mm": 16, "depth_mm": 3, "fit": "sliding" },
+    }));
+    let set = |set: Value| json!({ "part": "mount", "id": "inserts", "set": set });
+    let err = car.refused("set_feature", set(json!({ "from_mm": [0, -6] })));
+    assert!(err.message.contains("to_mm"), "{}", err.message);
+    car.done(
+        "set_feature",
+        set(json!({ "from_mm": [0, -6], "to_mm": [0, 6], "depth_mm": 4 })),
+    );
+    let tail = car.feature("mount", "inserts");
+    assert_eq!(
+        (&tail["from"], &tail["to"], &tail["depth"]),
+        (
+            &json!(["0 mm", "-6 mm"]),
+            &json!(["0 mm", "6 mm"]),
+            &json!("4 mm")
+        )
+    );
+    assert!(tail.get("at").is_none() && tail.get("length").is_none());
+    let taken = acw_core::interface::taken_by(car.state(), "motor_mount");
+    assert_eq!(taken.len(), 1, "{taken:?}");
+}
+
 /// F-507: the ridge that clicks in is a feature beside the tail, and both
 /// follow the interface.
 #[test]
