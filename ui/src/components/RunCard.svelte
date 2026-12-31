@@ -118,6 +118,7 @@
   /** Where the run stands, beside its title. */
   const standing = $derived.by((): string => {
     if (run.state === 'lost') return t('plan.state.lost');
+    if (run.state === 'outdated') return t('run.state.outdated');
     if (run.state === 'decided') return t('run.state.decided', { kept: String(kept), all: String(run.stages.length) });
     if (run.state === 'working') return t('run.state.working', { n: String(at), all: String(run.stages.length) });
     if (run.pause !== null) return t(`run.state.${run.pause}`);
@@ -209,6 +210,7 @@
       <span>{t('run.verified', { held: String(held), all: String(checks.length) })}</span>
     </p>
   {/if}
+  {#if run.state === 'outdated'}<p class="hint">{t('run.outdatedHint')}</p>{/if}
   {#if waits}
     <p class="hint">
       {t(built > 0 ? 'run.reviewHint' : 'run.nothingHint')}{#if left > 0}{` ${t(built > 0 ? 'run.endsHint' : 'run.endsHintNothing')}`}{/if}

@@ -40,6 +40,7 @@ mod gears;
 pub mod geometry;
 pub mod interfaces;
 pub mod joints;
+pub mod kept;
 pub mod layout;
 pub mod layouts;
 pub mod log;

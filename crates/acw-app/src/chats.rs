@@ -15,12 +15,19 @@
 //! A file that cannot be written never stops the assistant. The panel says
 //! that the conversation is not kept, and the next step tries again with
 //! everything the file lacks.
+//!
+//! What a run of several stages has built waits in the staged workspace for
+//! the user, so it goes into a file of its own, apart from the project's
+//! ([`acw_store::runs`], F-215). It is written before the step that tells of
+//! it, and removed after the one that says what the user decided. When the
+//! conversation is opened again on the same model, the run waits as before.
 
 use std::path::{Path, PathBuf};
 
-use acw_agent::Conversation;
-use acw_agent::saved::{Origin, head};
-use acw_store::{ChatFile, Library, Listed, chats};
+use acw_agent::saved::{Gone, Origin, Unfinished, head};
+use acw_agent::{Conversation, Phase};
+use acw_store::{ChatFile, Library, Listed, chats, runs};
+use acw_tools::{ActionLog, CommandPath, Context, kept};
 use serde::Serialize;
 
 use crate::workbench::Failure;
@@ -73,6 +80,20 @@ pub struct Chats {
     /// The digest of the conversation's file as it was read, while the
     /// library could not say yet whether this app wrote it.
     unsure: Option<String>,
+    /// The file of a run that waits for the user, while there is one.
+    run: Option<RunFile>,
+}
+
+/// What the file of a run holds.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct RunFile {
+    /// Its conversation.
+    chat: String,
+    /// The run, by its id there; 0 when the file cannot be read.
+    run: u64,
+    /// The digest of the model it was built on.
+    base: String,
+    calls: usize,
 }
 
 impl Chats {
@@ -111,12 +132,15 @@ impl Chats {
 
     /// Reads the conversation `id`, with its ids from `next_id` on, and goes
     /// on in its file. One that cannot be read stays in the list with the
-    /// reason, and the one shown stays open.
+    /// reason, and the one shown stays open. What a run of it built is staged
+    /// on `path` again, which no turn may hold, `now`.
     pub fn open(
         &mut self,
         id: &str,
         next_id: u64,
         library: Result<&Library, &str>,
+        (path, log): (&mut CommandPath, &mut dyn ActionLog),
+        now: &str,
     ) -> Result<Conversation, Failure> {
         let unknown = || Failure::new("no_chat", format!("there is no conversation \"{id}\""));
         let root = self.root.as_ref().ok_or_else(unknown)?;
@@ -125,11 +149,16 @@ impl Chats {
             .iter()
             .position(|item| item.id == id)
             .ok_or_else(unknown)?;
+        let mut run = None;
         let read = ChatFile::open(root, id)
             .map_err(|err| err.to_string())
             .and_then(|(file, text)| {
-                let chat = Conversation::restore(&text, next_id).map_err(|err| err.to_string())?;
-                Ok((file, chat))
+                let chat = Conversation::restore_with(&text, next_id, |unfinished| {
+                    let (there, staged) = stage_again(root, id, unfinished, path, log, now);
+                    run = there;
+                    staged
+                });
+                Ok((file, chat.map_err(|err| err.to_string())?))
             });
         let (file, mut chat) = match read {
             Ok(read) => read,
@@ -139,7 +168,12 @@ impl Chats {
             }
         };
         self.items[at].error = None;
+        if run.is_none() {
+            // The app ended before it could remove it.
+            let _ = runs::remove(root, id);
+        }
         self.leave();
+        self.run = run;
         // NF-12: nobody's word counts before the library's.
         if chat.origin() == Origin::Own {
             chat.set_origin(Origin::Unknown);
@@ -158,6 +192,7 @@ impl Chats {
         self.tried = None;
         self.save_error = None;
         self.unsure = None;
+        self.run = None;
     }
 
     /// Asks the library whether this app wrote the file the conversation
@@ -191,40 +226,115 @@ impl Chats {
         self.due = Some(at.to_string());
     }
 
-    /// Writes the step that waits, if one does. Says whether it tried, since
-    /// the slice changes with it.
-    pub fn save_due(&mut self, chat: &mut Conversation, library: Result<&Library, &str>) -> bool {
+    /// Writes the step that waits, if one does, and what a run has built on
+    /// `path`. Says whether it tried, since the slice changes with it.
+    pub fn save_due(
+        &mut self,
+        chat: &mut Conversation,
+        library: Result<&Library, &str>,
+        path: Option<&CommandPath>,
+    ) -> bool {
         let Some(at) = self.due.take() else {
             return false;
         };
-        self.save(chat, library, &at);
+        self.save(chat, library, path, &at);
         true
     }
 
     /// Writes what `chat`'s file does not hold yet, `at` the time now. A
     /// file that was removed or changed by another program is left alone,
     /// and the whole conversation goes into a new one.
-    fn save(&mut self, chat: &mut Conversation, library: Result<&Library, &str>, at: &str) {
+    fn save(
+        &mut self,
+        chat: &mut Conversation,
+        library: Result<&Library, &str>,
+        path: Option<&CommandPath>,
+        at: &str,
+    ) {
         self.ask_whose(library, chat);
-        let Some(root) = self.root.clone().filter(|_| chat.is_unsaved()) else {
+        let unfinished = chat.unfinished().zip(path);
+        let Some(root) = self
+            .root
+            .clone()
+            .filter(|_| chat.is_unsaved() || unfinished.is_some())
+        else {
             return;
         };
         if self.file.as_mut().is_some_and(|file| !file.is_intact()) {
             self.file = None;
             chat.save_again();
         }
-        let Some(step) = chat.unsaved_step(at) else {
-            return;
-        };
         self.tried = Some(at.to_string());
-        match self.append(&root, &step, library, at) {
-            Ok(()) => {
+        // The run first: a step may tell of no stage that nothing holds.
+        let mut saved = match unfinished {
+            Some((run, path)) => self.save_run(&root, run, path, at),
+            None => Ok(()),
+        };
+        // What the user says goes into the file all the same.
+        if let Some(step) = chat.unsaved_step(at) {
+            let appended = self.append(&root, &step, library, at);
+            if appended.is_ok() {
                 chat.step_saved();
-                self.save_error = None;
                 self.used(chat, at);
+                if chat.unfinished().is_none() {
+                    self.forget_run(&root);
+                }
             }
-            Err(err) => self.save_error = Some(err.to_string()),
+            saved = saved.and(appended);
         }
+        self.save_error = saved.err().map(|err| err.to_string());
+    }
+
+    /// Writes what the run `now` has built on `path`, unless its file holds
+    /// that already.
+    fn save_run(
+        &mut self,
+        root: &Path,
+        now: Unfinished,
+        path: &CommandPath,
+        at: &str,
+    ) -> Result<(), acw_store::Error> {
+        let chat = self.file(root, at)?.id().to_string();
+        let before = self.run.as_ref().filter(|file| file.run == now.run);
+        let file = RunFile {
+            chat,
+            run: now.run,
+            // Nothing is committed while a run holds the workspace.
+            base: before.map_or_else(
+                || kept::digest(path.transactions().state()),
+                |file| file.base.clone(),
+            ),
+            calls: now.calls,
+        };
+        if self.run.as_ref() == Some(&file) {
+            return Ok(());
+        }
+        let calls = path.staged_calls();
+        let calls = &calls[..now.calls.min(calls.len())];
+        runs::write(root, &file.chat, &kept::text(now.run, &file.base, calls))?;
+        let moved = self.run.replace(file).map(|old| old.chat);
+        if let Some(old) = moved.filter(|old| Some(old.as_str()) != self.current()) {
+            let _ = runs::remove(root, &old);
+        }
+        Ok(())
+    }
+
+    /// Removes the file of a run that is over. One that stays there is tried
+    /// again with the next step, and when its conversation is opened.
+    fn forget_run(&mut self, root: &Path) {
+        if let Some(file) = &self.run
+            && runs::remove(root, &file.chat).is_ok()
+        {
+            self.run = None;
+        }
+    }
+
+    /// The conversation's file, a new one if it has none yet.
+    fn file(&mut self, root: &Path, at: &str) -> Result<&mut ChatFile, acw_store::Error> {
+        Ok(match &mut self.file {
+            Some(file) => file,
+            none => none.insert(ChatFile::create(root, at)?),
+        })
     }
 
     /// Appends `step` to the conversation's file, and has the library know
@@ -241,12 +351,10 @@ impl Chats {
         library: Result<&Library, &str>,
         at: &str,
     ) -> Result<(), acw_store::Error> {
-        let file = match &mut self.file {
-            Some(file) => file,
-            none => none.insert(ChatFile::create(root, at)?),
-        };
+        let sure = self.unsure.is_none();
+        let file = self.file(root, at)?;
         let before = file.sha256();
-        let known = self.unsure.is_none()
+        let known = sure
             && library.is_ok_and(|library| library.add_chat_file(&file.sha256_with(step)).is_ok());
         file.append(step)?;
         if known && let Ok(library) = library {
@@ -261,12 +369,13 @@ impl Chats {
         &mut self,
         chat: &mut Conversation,
         library: Result<&Library, &str>,
+        path: Option<&CommandPath>,
     ) {
-        if !self.save_due(chat, library)
+        if !self.save_due(chat, library, path)
             && self.save_error.is_some()
             && let Some(at) = self.tried.clone()
         {
-            self.save(chat, library, &at);
+            self.save(chat, library, path, &at);
         }
     }
 
@@ -305,6 +414,48 @@ impl Chats {
             foreign: chat.origin() != Origin::Own,
         }
     }
+}
+
+/// Stages what the run `run` of the conversation `id` had built, as its file
+/// has it, on `path`. Answers what the file holds, if there is one, and why
+/// the run does not come back, if it does not. It is only for the very model
+/// it was built on: on another one its changes could undo what came since.
+fn stage_again(
+    root: &Path,
+    id: &str,
+    run: Unfinished,
+    path: &mut CommandPath,
+    log: &mut dyn ActionLog,
+    at: &str,
+) -> (Option<RunFile>, Result<(), Gone>) {
+    let Ok(Some(text)) = runs::read(root, id) else {
+        return (None, Err(Gone::Lost));
+    };
+    let mut file = RunFile {
+        chat: id.to_string(),
+        ..RunFile::default()
+    };
+    let Ok(kept) = kept::read(&text) else {
+        return (Some(file), Err(Gone::Lost));
+    };
+    file.run = kept.run;
+    file.base = kept.base;
+    file.calls = kept.calls.len();
+    let staged = match kept.calls.get(..run.calls) {
+        Some(calls) if file.run == run.run => {
+            let tx = path.transactions();
+            // A fix or a kept version the user looks at holds the workspace.
+            if !tx.is_staging() && file.base == kept::digest(tx.state()) {
+                let revision = tx.revision();
+                path.resume(&Context::agent(Phase::Act), revision, calls, at, log)
+                    .map_err(|_| Gone::Lost)
+            } else {
+                Err(Gone::Outdated)
+            }
+        }
+        _ => Err(Gone::Lost),
+    };
+    (Some(file), staged)
 }
 
 /// The start of a message, as the list shows it: with its secrets replaced,

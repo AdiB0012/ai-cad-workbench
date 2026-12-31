@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use acw_agent::run::{Asked, Failure, Pause, RunLimits, RunState, StageState};
+use acw_agent::saved::{Gone, Origin, Unfinished};
 use acw_agent::{
     AgentError, Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host,
     Limit, Limits, Look, Mode, Outcome, Phase, PlanInput, PlanState, Question, Status, Summary,
@@ -920,8 +921,8 @@ fn a_later_stage_costs_no_more_than_the_first() {
     assert!(grew < 150, "{sizes:?}");
 }
 
-/// D-11: the file keeps a run, and one that had not ended is lost with the
-/// staged workspace.
+/// D-11: the file keeps a run. One that had not ended is lost when nobody kept
+/// what it built.
 #[test]
 fn a_run_comes_back_from_the_file() {
     let now = "2026-12-29T12:00:00Z";
@@ -956,4 +957,227 @@ fn a_run_comes_back_from_the_file() {
     assert_eq!(kept.stages[1].state, Accepted);
     assert_eq!(kept.verdict, run.chat.runs()[0].verdict);
     assert!(!read.is_unsaved(), "nothing was under way");
+}
+
+const NOW: &str = "2026-12-31T12:00:00Z";
+
+impl Script {
+    /// The conversation as another session reads it, and what that is asked to
+    /// stage again. The workspace of this one is there for it, if `kept`.
+    fn after_restart(&self, kept: Result<(), Gone>) -> (Self, Option<Unfinished>) {
+        let mut chat = self.chat.clone();
+        chat.save_again();
+        let file = chat.unsaved_step(NOW).unwrap();
+        let (mut asked, mut staged) = (None, self.host.staged.clone());
+        let mut chat = Conversation::restore_with(&file, 100, |unfinished| {
+            asked = Some(unfinished);
+            staged.truncate(unfinished.calls);
+            kept
+        })
+        .unwrap();
+        chat.set_limits(self.chat.limits());
+        let host = Bench {
+            staged,
+            ..Bench::default()
+        };
+        let next = None;
+        (Self { chat, host, next }, asked)
+    }
+
+    fn card_states(&self) -> Vec<PlanState> {
+        self.chat.plans().iter().map(|card| card.state).collect()
+    }
+}
+
+/// ACW-251: a run whose stages are staged again waits for the user as if it
+/// had been stopped. The stage under way starts anew, and the run ends as it
+/// would have.
+#[test]
+fn a_run_goes_on_after_a_restart() {
+    let mut run = Script::trailer();
+    run.builds("axle").builds("frame");
+    run.says(&[("submit_plan", stage_plan("bed"))]);
+    run.says(&[("create_part", json!({ "part": "bed" }))]);
+    assert_eq!(run.host.staged, ["axle", "frame", "bed"]);
+    let its_card = run.chat.plans()[0].reply;
+
+    let (mut again, asked) = run.after_restart(Ok(()));
+    // What the third stage has made so far is nobody's.
+    let unfinished = Unfinished {
+        run: its_card,
+        calls: 2,
+    };
+    assert_eq!(asked, Some(unfinished));
+    assert_eq!(run.chat.unfinished(), asked);
+    assert_eq!(again.chat.unfinished(), asked);
+    let waits = again.chat.run_waiting().expect("it waits");
+    assert_eq!(waits.state, RunState::Waiting);
+    assert_eq!(waits.pause, Some(Pause::Closed));
+    assert!(waits.can_go_on());
+    assert_eq!(waits.stages[1].calls, 1..2);
+    assert_eq!(
+        again.states(),
+        [Built, Built, StageState::Waiting, StageState::Waiting]
+    );
+    assert_eq!(
+        again.card_states(),
+        [
+            PlanState::Running,
+            PlanState::Review,
+            PlanState::Review,
+            PlanState::Lost
+        ]
+    );
+    // The reply that was cut off is its stage's, not one of the conversation.
+    let last = again.chat.entries().last().unwrap();
+    assert_eq!(last.state, acw_agent::State::Interrupted);
+    assert_eq!(last.stage.map(|of| of.stage), Some(2));
+
+    // The user takes what is there.
+    let (mut taken, _) = run.after_restart(Ok(()));
+    taken.chat.decide_run(&[0, 1]).unwrap();
+    assert_eq!(taken.states(), [Accepted, Accepted, LeftOut, LeftOut]);
+    assert_eq!(taken.chat.unfinished(), None);
+
+    // Or lets it go on.
+    again.next = again.chat.go_on(&mut again.host).unwrap();
+    let text = again.asked();
+    assert!(text.contains("Stage 3 of 4, bed"), "{text}");
+    assert!(text.contains("Build me a trailer."), "{text}");
+    again.builds("bed").builds("hitch");
+    assert_eq!(again.states(), [Built; 4]);
+    assert_eq!(again.host.staged, ["axle", "frame", "bed", "hitch"]);
+    assert!(again.chat.run_waiting().unwrap().verdict.is_some());
+}
+
+/// A run that waited comes back as it waited: at its limit, for an answer, or
+/// for the user's word alone.
+#[test]
+fn a_run_that_waited_waits_the_same_after_a_restart() {
+    let mut run = Script::planned(&trailer());
+    let limits = RunLimits {
+        minutes: 60,
+        cost_usd: 0.025,
+    };
+    run.approve(limits, &[]);
+    run.builds("axle");
+    let (again, _) = run.after_restart(Ok(()));
+    let limit = run.chat.run_waiting().unwrap();
+    assert!(matches!(limit.pause, Some(Pause::Limit(_))));
+    assert_eq!(again.chat.run_waiting().unwrap().pause, limit.pause);
+
+    // The answer starts the stage at once, as before, and goes into the
+    // project plan with it (F-901).
+    let mut run = Script::planned(&trailer());
+    run.approve(LIMITS, &[wheels(&[1, 3])]);
+    run.builds("axle");
+    let (mut again, _) = run.after_restart(Ok(()));
+    let ours = run.chat.run_waiting().unwrap();
+    let theirs = again.chat.run_waiting().unwrap();
+    assert_eq!((theirs.pause, &theirs.asked), (None, &ours.asked));
+    let answer = [Some("70 mm".to_string())];
+    again.next = again
+        .chat
+        .answer_stage(1, &answer, &mut again.host)
+        .unwrap();
+    again.builds("frame").builds("bed").builds("hitch");
+    assert_eq!(answers_of(&again, 3), [("wheels".into(), "70 mm".into())]);
+
+    let (done, _) = again.after_restart(Ok(()));
+    let (ours, theirs) = (again.chat.run_waiting(), done.chat.run_waiting());
+    let (ours, theirs) = (ours.unwrap(), theirs.unwrap());
+    assert_eq!((theirs.pause, &theirs.verdict), (None, &ours.verdict));
+    assert_eq!(theirs.built_in_order(), ours.built_in_order());
+    assert_eq!(answers_of(&done, 3), answers_of(&again, 3));
+    assert_eq!(done.card_states(), again.card_states());
+}
+
+/// A call that waited for a click did not run (F-209), and its stage starts
+/// anew.
+#[test]
+fn a_click_that_never_came_leaves_the_stage_to_start_anew() {
+    let mut run = Script::trailer();
+    run.builds("axle");
+    run.says(&[("submit_plan", stage_plan("frame"))]);
+    run.says(&[("delete_part", json!({ "part": "old" }))]);
+    assert_eq!(run.chat.waiting(), Some(Waiting::Confirmation));
+    let (mut again, _) = run.after_restart(Ok(()));
+    assert_eq!(again.chat.waiting(), Some(Waiting::Run));
+    assert_eq!(again.states()[..2], [Built, StageState::Waiting]);
+    again.next = again.chat.go_on(&mut again.host).unwrap();
+    again.builds("frame");
+    assert_eq!(again.states()[1], Built);
+}
+
+/// The project holds another model than the one the stages were built on. The
+/// run is out of the way at once, and lost only when the conversation goes on
+/// without it.
+#[test]
+fn a_run_on_another_model_is_lost_once_the_conversation_goes_on() {
+    let mut run = Script::trailer();
+    run.builds("axle");
+    let (mut again, _) = run.after_restart(Err(Gone::Outdated));
+    let state = |script: &Script| script.chat.runs()[0].state;
+    assert_eq!(state(&again), RunState::Outdated);
+    assert_eq!(
+        (again.chat.waiting(), again.chat.unfinished()),
+        (None, None)
+    );
+    assert_eq!(again.card_states(), [PlanState::Lost; 2]);
+    again.next = Some(again.chat.send("Again, please.", vec![]).unwrap());
+    let text = again.asked();
+    assert!(text.contains("the project was closed before"), "{text}");
+    let step = again.chat.unsaved_step(NOW).unwrap();
+    assert!(!step.contains("outdated"), "{step}");
+    again.chat.step_saved();
+    assert_eq!(state(&again), RunState::Lost);
+}
+
+/// NF-12: a project from somebody else says what a run may take. "Go on" lets
+/// it take no more than this user's own limits do.
+#[test]
+fn a_run_from_elsewhere_goes_by_the_limits_of_this_user() {
+    let mut run = Script::planned(&trailer());
+    run.chat.set_limits(Limits {
+        minutes: 5,
+        cost_usd: 1.0,
+        ..Limits::DEFAULT
+    });
+    let most = RunLimits {
+        minutes: 24 * 60,
+        cost_usd: 900.0,
+    };
+    run.approve(most, &[]);
+    run.builds("axle");
+    let after = |origin: Origin| {
+        let (mut again, _) = run.after_restart(Ok(()));
+        again.chat.set_origin(origin);
+        again.chat.go_on(&mut again.host).unwrap();
+        again.chat.run().unwrap().limits
+    };
+    assert_eq!(after(Origin::Own), most);
+    for origin in [Origin::Elsewhere, Origin::Unknown] {
+        let limits = after(origin);
+        assert_eq!(limits.minutes, 20, "four stages of five minutes");
+        // The first stage took 3 cents.
+        assert!((limits.cost_usd - 4.03).abs() < 1e-9, "{limits:?}");
+    }
+}
+
+/// A file somebody changed by hand: a run that does not hold together makes
+/// the conversation unreadable, and nothing else.
+#[test]
+fn a_run_that_does_not_hold_together_is_refused() {
+    let mut run = Script::planned(&trailer());
+    run.approve(LIMITS, &[wheels(&[1, 3])]);
+    let file = run.chat.unsaved_step(NOW).unwrap();
+    let read = |file: &str| Conversation::restore_with(file, 1, |_| Ok(()));
+    read(&file).unwrap();
+    for (from, to) in [
+        (r#""stages":[1,3]"#, r#""stages":[1,4]"#),
+        (r#""minutes":60"#, r#""minutes":0"#),
+    ] {
+        assert!(file.contains(from), "{file}");
+        assert!(read(&file.replace(from, to)).is_err(), "{to}");
+    }
 }

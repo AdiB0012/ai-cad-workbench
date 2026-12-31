@@ -26,7 +26,7 @@
 //! checks/         latest check results
 //! logs/agent/     tool-call log per session, and the conversations in chats/
 //! exports/        STEP, STL, 3MF, the shopping list
-//! .acw/           journal and project lock; not versioned
+//! .acw/           journal, project lock, runs that wait for the user; not versioned
 //! .cache/         meshes, solids and renders; safe to delete; not versioned
 //! ```
 //!
@@ -53,7 +53,8 @@
 //! versions the user keeps in [`versions`] (F-114).
 //!
 //! The assistant's conversations are files of a project too ([`chats`],
-//! D-11). What a line of one means is `acw-agent`'s business.
+//! D-11). What a line of one means is `acw-agent`'s business. What a run in
+//! one of them has built waits in [`runs`] until the user decides (F-215).
 //!
 //! The [`logs`] are files in the app's own log folder: they have a size
 //! limit, and a mark there tells a run of the app that crashed (F-121).
@@ -68,6 +69,7 @@ pub mod logs;
 pub mod migrate;
 pub mod project;
 pub mod references;
+pub mod runs;
 pub mod session;
 pub mod versions;
 pub mod waiting;

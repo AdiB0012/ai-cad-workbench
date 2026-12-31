@@ -3453,15 +3453,39 @@ export function createMockCore(
   /** Shows the conversation `id`; the images of the next message go along. Answers why not. */
   function showChat(id: string): Failure | null {
     const draft = state.chat.draft;
-    const read = chats.open(id);
+    const kept = keptRuns.get(id);
+    const fits = kept?.base === designKey(modelNow());
+    const read = chats.open(
+      id,
+      kept &&
+        ((run) => {
+          if (!fits) return { ...run, state: 'outdated', can_go_on: false };
+          const stages = run.stages.map((s): RunStage => (s.state === 'working' ? { ...s, state: 'waiting' } : s));
+          return waits({ ...run, stages }, kept.run, run.state === 'working' ? 'closed' : run.pause, kept.run.ends);
+        }),
+    );
     if ('error' in read) {
       return read.error === null
         ? { code: 'no_chat', detail: `there is no conversation "${id}"` }
         : { code: 'chat_unreadable', detail: read.error };
     }
     state.chat = { ...read, draft };
+    if (kept && fits) {
+      running = kept.run;
+      staged = kept.run.before;
+      keptRuns.delete(id);
+    }
     costs.newSession(read.session);
     return null;
+  }
+  /** The runs that had not ended when their project closed, by their conversations, and the model they were built on (F-215). */
+  const keptRuns = new Map<string, { run: NonNullable<typeof running>; base: string }>();
+  /** The project closes: what the stages of its run built is kept until it opens again. */
+  function keepRun(): void {
+    const id = chats.shown();
+    // The stage under way starts anew.
+    if (running && id !== null) keptRuns.set(id, { run: { ...running, at: null, before: (running.at === null ? staged : running.before) ?? modelNow() }, base: designKey(modelNow()) });
+    running = null;
   }
   /** The model a build changes, while its workspace is open (F-204): what Accept commits. */
   let staged: Model | null = null;
@@ -4518,6 +4542,7 @@ export function createMockCore(
     if (state.project) {
       state.project.saved = true;
     }
+    keepRun();
     dropReply();
     dropFixes();
     costs.newSession();
@@ -4716,6 +4741,7 @@ export function createMockCore(
       return applied();
     },
     project_close: () => {
+      keepRun();
       folder = null;
       open = null;
       dropReply();

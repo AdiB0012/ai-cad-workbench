@@ -1,6 +1,7 @@
 //! A run of several stages through Tauri IPC (F-215, F-205, ACW-239), on
 //! Tauri's mock runtime with a scripted model: what the plan card offers, the
-//! run's questions and stops, and the stages the user accepts one by one.
+//! run's questions and stops, and the stages the user accepts one by one. A
+//! run also waits again after the project was closed (ACW-251).
 //!
 //! The evaluation task `rover-built-alone` has one with the real geometry
 //! worker (`acw-eval`, `tests/eval_tasks.rs`).
@@ -8,7 +9,7 @@
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
 #![allow(clippy::unwrap_used)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -34,17 +35,14 @@ struct Session {
     _app: App<MockRuntime>,
 }
 
-/// The app with a model that answers `scripts`, its settings, and a project
-/// of a trailer with an empty part for each stage: without a geometry worker
-/// no tool can make one.
-fn session(scripts: Vec<Script>) -> Session {
+/// The app with a model that answers `scripts`, and its settings in `dir`.
+fn app_in(dir: tempfile::TempDir, scripts: Vec<Script>) -> Session {
     let model = Arc::new(Scripted::new("scripted model", scripts));
     let mut shell = Shell::new(Options::default(), StartClock::started_at(Instant::now()));
     shell.provider = Some(Arc::clone(&model) as Arc<dyn acw_gateway::Provider>);
     let app = acw_app::builder(mock_builder(), shell)
         .build(mock_context(noop_assets()))
         .unwrap();
-    let dir = tempfile::TempDir::new().unwrap();
     // The mock runtime runs no setup, so the test starts what it needs.
     app.state::<Bench>()
         .start_net(app.handle(), Some(dir.path().join("config")));
@@ -58,15 +56,21 @@ fn session(scripts: Vec<Script>) -> Session {
             let _ = tx.send(patch["set"]["chat"].clone());
         }
     });
-    let session = Session {
+    Session {
         window,
         chats,
         model,
         dir,
         _app: app,
-    };
+    }
+}
+
+/// The app with a project of a trailer, which has an empty part for each
+/// stage: without a geometry worker no tool can make one.
+fn session(scripts: Vec<Script>) -> Session {
+    let session = app_in(tempfile::TempDir::new().unwrap(), scripts);
     let at = json!({ "folder": session.folder().to_str().unwrap() });
-    session.invoke("project_create", at.clone()).unwrap();
+    session.invoke("project_create", at).unwrap();
     for name in PARTS {
         let part = json!({ "aliases": {}, "bodies": ["main"], "features": [], "part": name,
                            "schema_version": 1 });
@@ -76,8 +80,8 @@ fn session(scripts: Vec<Script>) -> Session {
         )
         .unwrap();
     }
-    session.invoke("project_close", json!({})).unwrap();
-    session.invoke("project_open", at).unwrap();
+    session.close();
+    session.open();
     session
 }
 
@@ -106,6 +110,30 @@ impl Session {
             invoke_key: INVOKE_KEY.to_string(),
         };
         get_ipc_response(&self.window, request).map(|body| body.deserialize().unwrap())
+    }
+
+    fn close(&self) {
+        self.invoke("project_close", json!({})).unwrap();
+    }
+
+    fn open(&self) {
+        let at = json!({ "folder": self.folder().to_str().unwrap() });
+        self.invoke("project_open", at).unwrap();
+    }
+
+    /// The files of runs that wait for the user.
+    fn kept_runs(&self) -> usize {
+        let runs = self.folder().join(".acw").join("runs");
+        std::fs::read_dir(runs).map_or(0, |files| files.count())
+    }
+
+    /// Accepts the `stages` of the run that waits, each named after its part.
+    fn accept(&self, stages: &[usize]) -> Result<Value, Value> {
+        let stages: Vec<Value> = stages
+            .iter()
+            .map(|n| json!({ "stage": n, "label": format!("The {}", PARTS[*n]) }))
+            .collect();
+        self.invoke("chat_run_accept", json!({ "stages": stages }))
     }
 
     fn slices(&self) -> Value {
@@ -448,15 +476,8 @@ fn a_stage_built_late_can_rest_on_a_later_one_of_the_plan() {
     let ties: Vec<&Value> = (0..3).map(|n| &stages[n]["rests_on"]).collect();
     assert_eq!(ties, [&json!([2]), &json!([0, 2]), &json!([])]);
 
-    let accept = |stages: &[usize]| {
-        let stages: Vec<Value> = stages
-            .iter()
-            .map(|n| json!({ "stage": n, "label": format!("The {}", PARTS[*n]) }))
-            .collect();
-        s.invoke("chat_run_accept", json!({ "stages": stages }))
-    };
-    assert_eq!(accept(&[0, 1]).unwrap_err()["code"], "refused");
-    accept(&[0, 1, 2]).unwrap();
+    assert_eq!(s.accept(&[0, 1]).unwrap_err()["code"], "refused");
+    s.accept(&[0, 1, 2]).unwrap();
     let slices = s.slices();
     assert_eq!(
         states(&slices["chat"]),
@@ -560,4 +581,250 @@ fn the_switch_is_kept_and_a_plan_gets_its_stages() {
     s.invoke("chat_new", json!({ "drop_unsaved": true }))
         .unwrap();
     assert_eq!(s.slices()["chat"]["mode"], "assistant");
+}
+
+/// A run whose first two stages are built, while the model builds the third.
+fn in_the_third_stage() -> Session {
+    let mut scripts = vec![submitting(plan())];
+    scripts.extend(builds("frame", "300 mm"));
+    scripts.extend(builds("bed", "frame_length - 20 mm"));
+    let [hitch_plan, hitch_step, _] = builds("hitch", "50 mm");
+    scripts.extend([hitch_plan, hitch_step, Script::hang(&["Now the"])]);
+    let s = session(scripts);
+    let planned = s.planned();
+    let card = &planned["plans"][0];
+    let args = json!({ "plan": card["reply"], "edited": null,
+                       "limits": card["picks"]["limits"] });
+    s.invoke("chat_run", args).unwrap();
+    s.until(|chat| {
+        let calls =
+            |m: &Value| m["stage"]["stage"] == 2 && m["calls"][0]["tool"] == "set_parameter";
+        !chat["turn"].is_null() && chat["messages"].as_array().unwrap().iter().any(calls)
+    });
+    s
+}
+
+/// The chat of a run that was closed in its third stage and waits again.
+fn waits_again(s: &Session) -> Value {
+    let slices = s.slices();
+    let chat = &slices["chat"];
+    assert_eq!(states(chat), ["built", "built", "waiting"]);
+    assert_eq!(
+        [&chat["waiting"], &chat["turn"]],
+        [&json!("run"), &Value::Null]
+    );
+    let run = &chat["runs"][0];
+    assert_eq!([&run["state"], &run["pause"]], ["waiting", "closed"]);
+    assert_eq!(run["can_go_on"], true);
+    // The bed's length goes by the frame's.
+    assert_eq!(run["stages"][1]["rests_on"], json!([0]));
+    // F-205: nothing of it is in the project.
+    assert!(s.parameters().is_empty());
+    assert_eq!(slices["history"]["undo"], json!([]));
+    chat.clone()
+}
+
+/// ACW-251, "Done when": the project closes in the middle of a run with two
+/// finished stages. Opened again, the user accepts one of them.
+#[test]
+fn the_finished_stages_of_a_run_wait_after_the_project_was_closed() {
+    let s = in_the_third_stage();
+    s.close();
+    assert_eq!(s.kept_runs(), 1);
+    // A look at the project changes nothing about it.
+    s.open();
+    waits_again(&s);
+    s.close();
+    s.open();
+    let chat = waits_again(&s);
+    let cards = chat["plans"].as_array().unwrap();
+    let cards: Vec<&Value> = cards.iter().map(|card| &card["state"]).collect();
+    assert_eq!(cards, ["running", "review", "review", "lost"]);
+    // The reply that was cut off says so, and belongs to its stage.
+    let last = chat["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        [&last["state"], &last["stage"]["stage"]],
+        [&json!("interrupted"), &json!(2)]
+    );
+    let err = s
+        .invoke("chat_send", json!({ "text": "And now?" }))
+        .unwrap_err();
+    assert_eq!(err["code"], "review_waiting");
+
+    // The bed rests on the frame, also after the restart.
+    assert_eq!(s.accept(&[1]).unwrap_err()["code"], "refused");
+    s.accept(&[0]).unwrap();
+    let slices = s.slices();
+    assert_eq!(
+        states(&slices["chat"]),
+        ["accepted", "rejected", "left_out"]
+    );
+    assert_eq!(s.parameters(), ["frame_length"]);
+    assert_eq!(slices["history"]["undo"], json!(["The frame"]));
+
+    // Decided: nothing waits any more, here or after the next restart.
+    s.close();
+    assert_eq!(s.kept_runs(), 0);
+    s.open();
+    let slices = s.slices();
+    assert_eq!(slices["chat"]["runs"][0]["state"], "decided");
+    assert_eq!(slices["chat"]["waiting"], Value::Null);
+    assert_eq!(s.parameters(), ["frame_length"]);
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &to);
+        } else if entry.file_name() != "lock" {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+/// The app dies in the third stage. "Go on" builds that stage anew, and the
+/// user accepts all three.
+#[test]
+fn a_run_goes_on_after_a_crash() {
+    let crashed = in_the_third_stage();
+    let dir = tempfile::TempDir::new().unwrap();
+    // What the disk has at that moment, for an app of its own.
+    copy(crashed.dir.path(), dir.path());
+    let s = app_in(dir, builds("hitch", "60 mm").into());
+    s.open();
+    waits_again(&s);
+    while s.chats.try_recv().is_ok() {}
+    s.invoke("chat_run_go_on", json!({})).unwrap();
+    let done = s.until(|chat| chat["turn"].is_null() && chat["waiting"] == "run");
+    assert_eq!(states(&done), ["built", "built", "built"]);
+    assert_eq!(done["runs"][0]["pause"], Value::Null);
+    // The stage reads what the earlier ones built, and nothing of its first
+    // try.
+    let asked = format!("{:?}", s.model.requests()[0]);
+    assert!(asked.contains("bed_length"), "{asked}");
+    assert!(!asked.contains("Now the"), "{asked}");
+    assert!(!asked.contains("hitch_length"), "{asked}");
+
+    s.accept(&[0, 1, 2]).unwrap();
+    let slices = s.slices();
+    assert_eq!(
+        slices["history"]["undo"],
+        json!(["The hitch", "The bed", "The frame"])
+    );
+    let hitch = &slices["parameters"][2];
+    assert_eq!(
+        [&hitch["name"], &hitch["value"]],
+        [&json!("hitch_length"), &json!("60.00 mm")]
+    );
+}
+
+/// Another program changed the project while it was closed. The stages were
+/// built on what is no longer there, so they wait only for the files as they
+/// were, and until the conversation goes on.
+#[test]
+fn a_run_does_not_go_onto_a_changed_project() {
+    let s = in_the_third_stage();
+    s.model.push(Script::reply(&["Of course."]));
+    s.close();
+    let params = s.folder().join("params.toml");
+    let before = std::fs::read_to_string(&params).unwrap();
+    let changed = format!("{before}frame_length = \"250 mm\"\n");
+    std::fs::write(&params, &changed).unwrap();
+    let outdated = || {
+        s.open();
+        let slices = s.slices();
+        assert_eq!(slices["chat"]["runs"][0]["state"], "outdated");
+        assert_eq!(slices["chat"]["waiting"], Value::Null);
+        assert_eq!(s.parameters(), ["frame_length"]);
+        assert_eq!(slices["parameters"][0]["value"], "250.00 mm");
+        assert_eq!(s.kept_runs(), 1);
+    };
+    outdated();
+    s.close();
+
+    std::fs::write(&params, &before).unwrap();
+    s.open();
+    waits_again(&s);
+    s.close();
+
+    std::fs::write(&params, &changed).unwrap();
+    outdated();
+    while s.chats.try_recv().is_ok() {}
+    s.invoke("chat_send", json!({ "text": "Never mind it." }))
+        .unwrap();
+    let after = s.until(|chat| chat["turn"].is_null() && !chat["runs"][0].is_null());
+    assert_eq!(
+        after["messages"].as_array().unwrap().last().unwrap()["text"],
+        "Of course."
+    );
+    s.close();
+    assert_eq!(s.kept_runs(), 0);
+    s.open();
+    assert_eq!(s.slices()["chat"]["runs"][0]["state"], "lost");
+}
+
+/// The finished stages cannot be written. The panel says so, the conversation
+/// is kept all the same, and the next try writes what is missing (NF-08).
+#[test]
+fn stages_that_cannot_be_kept_are_told_and_tried_again() {
+    let mut scripts = vec![submitting(plan())];
+    scripts.extend(builds("frame", "300 mm"));
+    scripts.extend(builds("bed", "frame_length - 20 mm"));
+    scripts.push(Script::reply(&["No hitch."]));
+    let s = session(scripts);
+    // A file in the place of the folder.
+    let runs = s.folder().join(".acw").join("runs");
+    std::fs::write(&runs, "").unwrap();
+    let done = s.run(&s.planned()["plans"][0]);
+    assert_eq!(states(&done), ["built", "built", "failed"]);
+    let error = || s.slices()["chats"]["save_error"].clone();
+    let asked = Instant::now();
+    while error().is_null() && asked.elapsed() < WAIT {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        error().as_str().unwrap().contains("not a folder"),
+        "{}",
+        error()
+    );
+    let chats = s.folder().join("logs").join("agent").join("chats");
+    let file = std::fs::read_dir(chats).unwrap().next().unwrap().unwrap();
+    let text = std::fs::read_to_string(file.path()).unwrap();
+    assert!(text.lines().last().unwrap().contains("\"built\""), "{text}");
+
+    std::fs::remove_file(&runs).unwrap();
+    s.close();
+    assert_eq!(s.kept_runs(), 1);
+    s.open();
+    let chat = s.slices()["chat"].clone();
+    assert_eq!(states(&chat), ["built", "built", "failed"]);
+    assert_eq!(
+        [&chat["waiting"], &chat["runs"][0]["pause"]],
+        [&json!("run"), &Value::Null]
+    );
+    s.accept(&[0, 1]).unwrap();
+    assert_eq!(s.parameters(), ["bed_length", "frame_length"]);
+}
+
+/// Another program took the conversation's file away. The conversation goes
+/// on in a new one, and its run with it.
+#[test]
+fn a_run_goes_along_when_its_conversation_gets_a_new_file() {
+    let s = in_the_third_stage();
+    let chats = s.folder().join("logs").join("agent").join("chats");
+    let file = std::fs::read_dir(&chats).unwrap().next().unwrap().unwrap();
+    std::fs::remove_file(file.path()).unwrap();
+    s.invoke("chat_stop", json!({})).unwrap();
+    s.until(|chat| chat["waiting"] == "run");
+    s.close();
+    assert_eq!(s.kept_runs(), 1);
+    s.open();
+    let chat = s.slices()["chat"].clone();
+    assert_eq!(states(&chat), ["built", "built", "waiting"]);
+    assert_eq!(chat["runs"][0]["pause"], "stopped");
+    s.accept(&[0]).unwrap();
+    assert_eq!(s.parameters(), ["frame_length"]);
 }

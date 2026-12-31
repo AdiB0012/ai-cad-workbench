@@ -1,15 +1,23 @@
 // The mock core's conversations (D-11): what `crates/acw-app/src/chats.rs`
 // does with files, kept in memory by project folder.
-import type { ChatItem, ChatsView, ChatView, Failure } from './types';
+import type { ChatItem, ChatRun, ChatsView, ChatView, Failure } from './types';
 
 interface Kept {
   item: ChatItem;
   chat: ChatView;
 }
 
-/** A conversation as it is read back: what was under way when its project closed is over. */
-function readBack(chat: ChatView): ChatView {
+/** What becomes of a run that had not ended when its project closed (F-215). */
+export type RunAgain = (run: ChatRun) => ChatRun;
+
+const LOST: RunAgain = (run) => ({ ...run, state: 'lost', can_go_on: false });
+
+/** A conversation as it is read back: what was under way when its project closed is over, but for a run that waits `again`. */
+function readBack(chat: ChatView, again: RunAgain): ChatView {
   const undecided = (state: string) => state === 'working' || state === 'waiting';
+  const runs = chat.runs.map((run) => (undecided(run.state) ? again(run) : run));
+  const open = runs.find((run) => run.state === 'waiting');
+  const kept = open ? [open.plan, ...open.stages.flatMap((stage) => (stage.state === 'built' ? (stage.plan ?? []) : []))] : [];
   const live = chat.turn !== null || chat.waiting === 'confirmation';
   const last = chat.messages.at(-1);
   const waiting = chat.waiting === 'answers' || chat.waiting === 'approval' || chat.waiting === 'project_plan' ? chat.waiting : null;
@@ -18,7 +26,7 @@ function readBack(chat: ChatView): ChatView {
     ...chat,
     draft: [],
     turn: null,
-    waiting,
+    waiting: open ? 'run' : waiting,
     confirming: null,
     nearing: [],
     messages: chat.messages.map((m) => ({
@@ -28,9 +36,9 @@ function readBack(chat: ChatView): ChatView {
       images: m.images.map((image) => ({ ...image, kept: false })),
     })),
     plans: chat.plans.map((p) =>
-      ['building', 'review', 'running'].includes(p.state) ? { ...p, state: 'lost', ended: p.ended ?? reply } : p,
+      ['building', 'review', 'running'].includes(p.state) && !kept.includes(p.reply) ? { ...p, state: 'lost', ended: p.ended ?? reply } : p,
     ),
-    runs: chat.runs.map((run) => (undecided(run.state) ? { ...run, state: 'lost', can_go_on: false } : run)),
+    runs,
   };
 }
 
@@ -99,13 +107,18 @@ export class MockChats {
     return this.items()[0]?.id ?? null;
   }
 
-  /** The conversation `id`, read back, or why it cannot be. */
-  open(id: string): ChatView | { error: string | null } {
+  /** The conversation `id`, read back, or why it cannot be. A run of it that had not ended is what `again` makes of it. */
+  open(id: string, again: RunAgain = LOST): ChatView | { error: string | null } {
     const kept = this.files().get(id);
     if (!kept || kept.item.error !== null) return { error: kept?.item.error ?? null };
     this.leave();
     this.current = id;
-    return readBack(structuredClone(kept.chat));
+    return readBack(structuredClone(kept.chat), again);
+  }
+
+  /** The id of the conversation the panel shows. */
+  shown(): string | null {
+    return this.current;
   }
 
   isCurrent(id: string): boolean {

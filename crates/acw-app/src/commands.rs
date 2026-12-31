@@ -2461,7 +2461,10 @@ pub async fn chat_open<R: Runtime>(
     id: String,
     drop_unsaved: bool,
 ) -> Result<Applied, Failure> {
-    in_background(app, bench, move |wb, _| wb.chat_open(&id, drop_unsaved)).await
+    in_background(app, bench, move |wb, at| {
+        wb.chat_open(&id, drop_unsaved, at)
+    })
+    .await
 }
 
 /// Accepts the change the assistant's build left in the staged workspace:
