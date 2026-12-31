@@ -386,7 +386,8 @@ fn lay(target: &Target, blocks: &mut [Block]) -> Result<(), ToolError> {
     let tall = blocks
         .iter()
         .any(|b| usable.fit(b.size_mm).excess_mm[2] > 0.0);
-    let laid = row((usable.x_mm - length) / 2.0, usable.y_mm / 2.0).or_else(|| row(0.0, 0.0));
+    let [x, y] = usable.middle_mm();
+    let laid = row(x - length / 2.0, y).or_else(|| row(0.0, 0.0));
     let Some(laid) = laid.filter(|_| !tall) else {
         return Err(too_large(blocks));
     };

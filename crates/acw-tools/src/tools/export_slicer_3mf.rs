@@ -5,11 +5,13 @@
 //! file records them and the answer lists them; the user picks them in the
 //! slicer (Appendix A, 2.14).
 
+use acw_print::packing::{Lying, Piece};
 use acw_print::{Target, VolumeVerdict};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::envelope::Warning;
 use crate::error::ErrorCode;
 use crate::registry::{Example, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
@@ -76,6 +78,26 @@ pub struct ExportedForSlicer {
     /// off too, or some places stay without supports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_angle_deg: Option<u32>,
+    /// How far the slicer moves the part when it opens the file, to the right
+    /// along X and to the back along Y: it puts it in the middle of the
+    /// plate. Left out when it lies there already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slicer_move_mm: Option<[f64; 2]>,
+}
+
+/// The warning on what lies in the way once the slicer moved it to the middle
+/// of the plate.
+pub const MOVED_INTO_THE_WAY: &str = "MOVED_INTO_THE_WAY";
+
+/// The [`MOVED_INTO_THE_WAY`] warning on `part`, of which `called` says which
+/// piece it is.
+pub fn moved_into_the_way(part: &str, called: &str) -> Warning {
+    Warning::new(MOVED_INTO_THE_WAY)
+        .in_part(part)
+        .saying(format!(
+            "the slicer moves everything to the middle of the plate, where {called} lies on a \
+             place the printer cannot reach; move it back there before slicing"
+        ))
 }
 
 /// The threshold angle to set in the slicer for a file that prints with
@@ -107,6 +129,8 @@ pub struct Placement {
     /// The point of the plate the middle of the part's box sits over,
     /// counted from the front-left corner of the printable area.
     pub plate_center_mm: [f64; 2],
+    /// How far a slicer moves it from there ([`acw_print::Usable::slicer_move`]).
+    pub slicer_move_mm: Option<[f64; 2]>,
     /// Why the part does not fit the plate as it lies, in English, for a
     /// `DOES_NOT_FIT` warning. The file is written all the same: the user
     /// may scale, turn or split the part in the slicer (AD-17).
@@ -114,7 +138,7 @@ pub struct Placement {
 }
 
 /// Where a part whose box is `size_mm`, along X, Y and Z, goes on the
-/// plate of `target` (F-509, F-802). The middle of the printable area when
+/// plate of `target` (F-509, F-802). The middle of the bed when
 /// the part lies there clear of every exclusion zone, else the free place
 /// nearest it ([`acw_print::Usable::spot_on_plate`]). A part with no such
 /// place, or too tall, goes on the middle with the reason. A part whose box
@@ -122,10 +146,11 @@ pub struct Placement {
 /// worker then refuses what it cannot export.
 pub fn placement(target: &Target, size_mm: Option<[f64; 3]>) -> Placement {
     let usable = &target.printer.usable;
-    let middle = [usable.x_mm / 2.0, usable.y_mm / 2.0];
+    let middle = usable.middle_mm();
     let Some(size) = size_mm else {
         return Placement {
             plate_center_mm: middle,
+            slicer_move_mm: None,
             problem: None,
         };
     };
@@ -143,8 +168,14 @@ pub fn placement(target: &Target, size_mm: Option<[f64; 3]>) -> Placement {
         // NF-12: an imported printer's name came from a slicer's file.
         Some(format!("on the {}, {why}", target.printer.label()))
     };
+    let center_mm = spot.unwrap_or(middle);
+    let piece = Piece {
+        size_mm: [size[0], size[1]],
+        supports: false,
+    };
     Placement {
-        plate_center_mm: spot.unwrap_or(middle),
+        plate_center_mm: center_mm,
+        slicer_move_mm: usable.slicer_move(&[Lying { piece, center_mm }]),
         problem,
     }
 }

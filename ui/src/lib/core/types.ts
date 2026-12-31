@@ -2798,6 +2798,16 @@ export interface BuildPlateView {
   printable: boolean | null;
   /** Its file for the slicer is written, as the plate is now. */
   prepared: boolean;
+  /** Where a slicer that opens its file moves everything on it, or `null` when it leaves it as it is. */
+  in_slicer: InSlicer | null;
+}
+
+/** What a slicer does with a plate it opens: it moves everything on it to the middle, as one. */
+export interface InSlicer {
+  /** To the right along X and to the back along Y. */
+  move_mm: [number, number];
+  /** The pieces that then lie where the printer cannot print. */
+  in_the_way: PieceId[];
 }
 
 /** Names a piece on a plate: `copy` tells those of one part apart, from 1. */

@@ -10937,6 +10937,16 @@
             "description": "The slicer the file was opened in. Left out when the call did not ask\nfor it, and with a SLICER_NOT_OPENED warning when none started.",
             "type": "string"
           },
+          "slicer_move_mm": {
+            "description": "How far the slicer moves all pieces as one when it opens the file, to\nthe right along X and to the back along Y: it puts them in the middle\nof the plate. Left out when they lie there already.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
           "support_angle_deg": {
             "description": "With `supports`: the threshold angle to set there. What leaves small\noverhangs or bridges out, or allows supports on the plate alone, goes\noff too, or some places stay without supports.",
             "format": "uint32",
@@ -11156,6 +11166,16 @@
           "settings": {
             "$ref": "#/$defs/SlicerSettings",
             "description": "The settings to pick in the slicer. Left out when the target pins none."
+          },
+          "slicer_move_mm": {
+            "description": "How far the slicer moves the part when it opens the file, to the right\nalong X and to the back along Y: it puts it in the middle of the\nplate. Left out when it lies there already.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
           },
           "support_angle_deg": {
             "description": "With `supports`: the threshold angle to set there. What leaves small\noverhangs or bridges out, or allows supports on the plate alone, goes\noff too, or some places stay without supports.",
@@ -13565,6 +13585,16 @@
           "slicer": {
             "description": "The slicer the file was opened in. Left out, with a SLICER_NOT_OPENED warning that says why, when the file was written but no slicer started.",
             "type": "string"
+          },
+          "slicer_move_mm": {
+            "description": "How far the slicer moves the part when it opens the file, to the right\nalong X and to the back along Y: it puts it in the middle of the\nplate. Left out when it lies there already.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
           },
           "support_angle_deg": {
             "description": "With `supports`: the threshold angle to set there. What leaves small\noverhangs or bridges out, or allows supports on the plate alone, goes\noff too, or some places stay without supports.",

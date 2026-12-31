@@ -6,6 +6,10 @@
 //! ([`acw_print::packing`]). Each part lies as the user laid it down (F-506),
 //! and a piece is turned about Z alone, in quarter turns.
 //!
+//! **A slicer moves a plate** to its middle, as one
+//! ([`acw_print::Usable::slicer_move`]). So what the app places by itself
+//! stays clear there too. Where the user puts a piece, it stays.
+//!
 //! **A locked plate** stays as it is: arranging leaves it alone, and no piece
 //! goes on it or off it, until the user unlocks it or records its print.
 //!
@@ -139,16 +143,40 @@ impl Laying {
         })
     }
 
+    /// A free place beside `others` that leaves everything clear once a
+    /// slicer moved it to the middle of the plate: the one nearest `wish`,
+    /// else one nearest a corner of the plate.
+    fn free_in_slicer(
+        &self,
+        others: &[Lying],
+        wish: [f64; 2],
+        turns: &[u16],
+    ) -> Option<([f64; 2], u16)> {
+        let usable = &self.target.printer.usable;
+        let (right, back) = (usable.x_mm, usable.y_mm);
+        let corners = [[0.0, 0.0], [right, 0.0], [0.0, back], [right, back]];
+        let wishes = std::iter::once(wish).chain(corners);
+        let mut tried = wishes.flat_map(|wish| turns.iter().map(move |turn| (wish, *turn)));
+        tried.find_map(|(wish, turn)| {
+            let (center_mm, turn) = self.free(others, wish, &[turn])?;
+            let piece = self.footprint.laid(turn % 180 == 90);
+            let mut all = others.to_vec();
+            all.push(Lying { piece, center_mm });
+            let clear = usable.in_the_slicers_way(&all).is_empty();
+            clear.then_some((center_mm, turn))
+        })
+    }
+
     /// The middle of the plate.
     fn middle(&self) -> [f64; 2] {
-        let usable = &self.target.printer.usable;
-        [usable.x_mm / 2.0, usable.y_mm / 2.0]
+        self.target.printer.usable.middle_mm()
     }
 }
 
 /// Puts pieces of `part` on the plates of `plates` that have room, up to
 /// `count` of them, and says how many found none. They go as near to the
-/// front-left corner as there is room, so that they leave room in one piece.
+/// front-left corner as there is room, so that they leave room in one piece,
+/// and only where the slicer leaves them clear.
 fn beside(
     gate: &mut Gate,
     model: &ProjectState,
@@ -164,7 +192,7 @@ fn beside(
         }
         while open > 0 {
             let others = others_on(gate, model, &plates.0[at]);
-            let Some((spot, turn_deg)) = laying.free(&others, [0.0; 2], &[0, 90]) else {
+            let Some((spot, turn_deg)) = laying.free_in_slicer(&others, [0.0; 2], &[0, 90]) else {
                 break;
             };
             let copy = plates.free_copy(part);
@@ -402,7 +430,13 @@ fn put(
             (Some(turn), _) => vec![turn],
             (None, turn) => vec![turn, (turn + 90) % 360],
         };
-        laying.free(&others_on(gate, model, plate), wish, &turns)
+        let others = others_on(gate, model, plate);
+        let free = || laying.free(&others, wish, &turns);
+        if place.at_mm.is_some() || stays.is_some() {
+            return free();
+        }
+        // The app picks the place.
+        laying.free_in_slicer(&others, wish, &turns).or_else(free)
     };
     let suits = |plate: &BuildPlate| made_for(model, plate) == Some(laying.target_name.as_str());
     let new = |number: u32| BuildPlate {

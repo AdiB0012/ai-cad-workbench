@@ -920,6 +920,85 @@ fn a_part_that_grew_needs_a_new_layout() {
     );
 }
 
+/// ACW-265: a slicer moves everything on a plate to its middle. The plate says
+/// how far, what then lies in the cutter's corner, and so does its file.
+#[test]
+fn a_plate_says_where_the_slicer_moves_it() {
+    let (mut path, _) = project(&[("cube", 40.0, 40.0), ("bar", 200.0, 10.0)]);
+    let place = |path: &mut CommandPath, part: &str, at: [f64; 2], turn: u16| {
+        let place = json!({ "part": part, "copy": 1, "at_mm": at, "turn_deg": turn });
+        done(path, "change_plates", json!({ "place": place }));
+    };
+    // Laid out by the app, it lies where the slicer puts it.
+    arrange(&mut path, &[("cube", 1), ("bar", 1)]);
+    assert_eq!(now(&mut path)[0].in_slicer, None);
+    let file = done(&mut path, "export_plate", json!({ "plate": 1 }));
+    assert_eq!(file.measure.get("slicer_move_mm"), None);
+
+    // By hand it lies elsewhere, and the slicer moves both as one.
+    place(&mut path, "bar", [190.0, 110.0], 90);
+    place(&mut path, "cube", [100.0, 30.0], 0);
+    let there = now(&mut path)[0].in_slicer.clone().unwrap();
+    assert_eq!(there.move_mm, [-32.0, 18.0]);
+    assert_eq!(there.in_the_way, []);
+    let file = done(&mut path, "export_plate", json!({ "plate": 1 }));
+    assert_eq!(file.measure["slicer_move_mm"], json!([-32.0, 18.0]));
+    assert!(file.warnings.is_empty(), "{:?}", file.warnings);
+
+    // The cube is clear of the corner here, and in it over there.
+    place(&mut path, "bar", [206.0, 110.0], 90);
+    place(&mut path, "cube", [40.0, 20.0], 0);
+    let plate = now(&mut path).remove(0);
+    assert!(plate.is_printable());
+    let there = plate.in_slicer.unwrap();
+    assert_eq!(there.move_mm, [-10.0, 23.0]);
+    assert_eq!(there.in_the_way, [piece("cube", 1)]);
+    let file = done(&mut path, "export_plate", json!({ "plate": 1 }));
+    let [warning] = file.warnings.as_slice() else {
+        panic!("one warning: {:?}", file.warnings);
+    };
+    assert_eq!(warning.code, "MOVED_INTO_THE_WAY");
+    assert_eq!(warning.part.as_deref(), Some("cube"));
+}
+
+/// ACW-265: what the app adds to a plate stays clear in the slicer too.
+#[test]
+fn what_joins_a_plate_stays_clear_where_the_slicer_moves_it() {
+    let sizes = [
+        ("bar", 200.0, 10.0),
+        ("cube", 30.0, 40.0),
+        ("slab", 148.0, 10.0),
+    ];
+    // The bar, 100 mm wide and 200 mm long, lies in the back right corner. So
+    // the slicer moves what joins it to the left and to the front: a cube
+    // beside the cutter's corner, or a slab as near to the middle of the plate
+    // as it goes, would come to lie on that corner.
+    let place = json!({ "part": "bar", "copy": 1, "at_mm": [206.0, 156.0], "turn_deg": 90 });
+    let joined = [
+        // "Put on a plate" looks for a place from the front left corner on.
+        (
+            "arrange_plates",
+            json!({ "pieces": [{ "part": "cube", "count": 1 }], "keep_plates": true }),
+        ),
+        // "One more" and "Move to plate" look from the middle on.
+        (
+            "change_plates",
+            json!({ "place": { "part": "slab", "plate": 1 } }),
+        ),
+    ];
+    for (tool, input) in joined {
+        let (mut path, _) = project(&sizes);
+        arrange(&mut path, &[("bar", 1)]);
+        done(&mut path, "change_plates", json!({ "place": place }));
+        done(&mut path, tool, input);
+        assert_eq!(on_plates(&path).len(), 1, "{tool}");
+        let plate = now(&mut path).remove(0);
+        assert_eq!(plate.pieces.len(), 2, "{tool}");
+        let hit = plate.in_slicer.map(|there| there.in_the_way);
+        assert!(hit.is_none_or(|pieces| pieces.is_empty()), "{tool}");
+    }
+}
+
 /// The whole plate printed: what came out leaves it with a record for each
 /// part, what failed stays for the next try, and one undo takes it back.
 #[test]

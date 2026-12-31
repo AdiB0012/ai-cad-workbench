@@ -24,10 +24,12 @@ const AT: &str = "2026-12-23T11:00:00Z";
 const TOOL: &str = "open_in_slicer";
 
 /// A stand-in for the worker, which writes no file. The part `broken` does
-/// not rebuild, because of its feature `body`.
+/// not rebuild, because of its feature `body`. A `wide` one is clear of the
+/// cutter's corner only beside the middle of the plate.
 #[derive(Clone, Default)]
 struct Files {
     broken: bool,
+    wide: bool,
 }
 
 impl Geometry for Files {
@@ -40,9 +42,14 @@ impl Geometry for Files {
                 .in_part("plate")
                 .at_feature("body"));
         }
+        let far = if self.wide {
+            [240.0, 220.0, 4.0]
+        } else {
+            [20.0, 20.0, 4.0]
+        };
         Ok(json!({ "bodies": { "main": {
             "volume_mm3": 1000.0,
-            "bbox_mm": { "min": [0.0, 0.0, 0.0], "max": [20.0, 20.0, 4.0] },
+            "bbox_mm": { "min": [0.0, 0.0, 0.0], "max": far },
         } } }))
     }
 
@@ -200,6 +207,21 @@ fn the_slicer_gets_the_file_the_export_writes_and_the_answer_names_both() {
     assert_eq!(path.transactions().revision(), before);
 }
 
+/// ACW-265: the slicer moves what it opens to the middle of the plate.
+#[test]
+fn the_answer_says_where_the_slicer_moves_the_part() {
+    let files = Files {
+        wide: true,
+        ..Files::default()
+    };
+    let mut path = project(files, &Studio::default());
+    let done = hand(&mut path, true, &mut MemoryLog::default());
+    assert_eq!(done.measure["slicer"], "Bambu Studio");
+    assert_eq!(done.measure["slicer_move_mm"], json!([0.0, -11.0]));
+    let codes: Vec<&str> = done.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["MOVED_INTO_THE_WAY"]);
+}
+
 #[test]
 fn a_slicer_that_does_not_open_leaves_the_file_and_says_why() {
     let studio = Studio {
@@ -237,7 +259,13 @@ fn a_part_without_a_file_opens_no_slicer() {
     assert_eq!(done.error.unwrap().code, ErrorCode::InvalidInput);
 
     // A part that does not rebuild: the answer names the feature to mend.
-    let mut path = project(Files { broken: true }, &studio);
+    let mut path = project(
+        Files {
+            broken: true,
+            ..Files::default()
+        },
+        &studio,
+    );
     let done = hand(&mut path, true, &mut MemoryLog::default());
     let err = done.error.unwrap();
     assert_eq!(err.code, ErrorCode::InvalidInput);
@@ -286,7 +314,13 @@ fn neither_a_trial_of_a_fix_nor_a_replay_starts_the_slicer() {
     // The model asks for a part that does not rebuild. The search for its
     // fixes tries the call again on a copy that does (F-214).
     let studio = Studio::default();
-    let mut path = project(Files { broken: true }, &studio);
+    let mut path = project(
+        Files {
+            broken: true,
+            ..Files::default()
+        },
+        &studio,
+    );
     let agent = begin(&mut path, false);
     let click = path.user_clicked(&agent, TOOL, &plate()).unwrap();
     let refused = call(&mut path, &agent, Some(&click));

@@ -256,9 +256,17 @@ fn a_part_the_middle_puts_on_a_no_go_zone_moves_clear_of_it() {
     let p1s = target("bambu-lab-p1s", "pla");
     let mut path = project(&files, Some(&p1s), None);
     let done = hand(&mut path, &plate());
-    assert!(done.ok && done.warnings.is_empty(), "{done:?}");
+    assert!(done.ok, "{done:?}");
     let layout = files.asked.lock().unwrap()[0].1.clone();
     assert_eq!(layout["plate_center_mm"], json!([128.0, 139.0]));
+    // The slicer moves it to the middle all the same, and the answer says so
+    // (ACW-265).
+    assert_eq!(done.measure["slicer_move_mm"], json!([0.0, -11.0]));
+    let [warning] = done.warnings.as_slice() else {
+        panic!("one warning: {:?}", done.warnings);
+    };
+    assert_eq!(warning.code, "MOVED_INTO_THE_WAY");
+    assert_eq!(warning.part.as_deref(), Some("plate"));
 }
 
 #[test]

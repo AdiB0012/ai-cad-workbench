@@ -54,6 +54,19 @@ pub struct BuildPlateView {
     pub printable: Option<bool>,
     /// Whether its file for the slicer is in `exports/`, as it is now.
     pub prepared: bool,
+    /// Where a slicer that opens its file moves everything on it. `None` when
+    /// it leaves it as it is, and while a part on it waits for its rebuild.
+    pub in_slicer: Option<InSlicer>,
+}
+
+/// What a slicer does with a plate it opens: it moves everything on it to the
+/// middle, as one.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InSlicer {
+    /// To the right along X and to the back along Y.
+    pub move_mm: [f64; 2],
+    /// The pieces that then lie where the printer does not reach.
+    pub in_the_way: Vec<PieceId>,
 }
 
 /// A piece of a part on a plate.
@@ -263,6 +276,10 @@ pub fn view<'a>(
                 printable: (!plate.pieces.iter().any(|now| building(&now.piece.part)))
                     .then(|| plate.is_printable()),
                 prepared: is_prepared(plate, files),
+                in_slicer: plate.in_slicer.as_ref().map(|there| InSlicer {
+                    move_mm: there.move_mm,
+                    in_the_way: there.in_the_way.clone(),
+                }),
             })
             .collect(),
         parts: counts,
