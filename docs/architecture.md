@@ -2276,7 +2276,7 @@ A build plate holds several parts that print at once (F-511). `plates.json` says
   - **A place the app picks** for one more piece is one where all stay clear after the move, if the plate has such a place.
   - **A piece the user places** stays there. The plate then says how far the slicer moves everything, and names the pieces that would lie where the printer cannot print. The file is written all the same, with a `MOVED_INTO_THE_WAY` warning for each.
   - **What the app has sliced**, for the print time and for "Print plate…", prints where the window shows it: on the command line no slicer moves anything.
-  - **The middle** is that of the whole bed. With two extruders the area both reach can lie to one side of it, so the importer notes where it is (`usable.bed_middle_mm`).
+  - **The middle** is that of the whole bed. With two extruders the area both reach can lie to one side of it, so the importer notes where it is (`usable.bed_middle_mm`). The slicer takes the bed of the printer that is picked in it when it opens the file. Picking another one afterwards moves nothing.
 - **The same every time** (NF-09). Lengths are whole hundredths of a millimetre and nothing is random, so the same parts lie the same way in every run and on every computer.
 - **Arranging again** makes every plate anew that is not locked. **"Put on a plate"** for one part leaves the plates as they are: its pieces go where there is room, and the rest on new ones. So it may bring a part there that is not ready yet, and the next arranging leaves that part out.
 - **By hand.** A piece goes to the free place nearest to where the user drops it, so no two ever overlap by a drag. A plate that is full, locked or made for something else refuses it.
@@ -2287,7 +2287,7 @@ A build plate holds several parts that print at once (F-511). `plates.json` says
 - **Recording** a plate gives each part on it one record with its number of pieces, and a second one for those that failed (F-903). The pieces that came out leave the plate, and the failed ones stay for the next print. It is one undo step, and one entry of the timeline. A print of one part keeps its number too, so one that is needed more often later is still to print.
 - **No model** sees the plates: the four tools are `never_ai`. What they do is the user's bench work, and a model has no wish of its own about it.
 
-Checked with OrcaSlicer 2.5.4 and Bambu Studio 2.8.2: both open the arranged plates of the test car in their window with every piece where the app shows it, and slice all four. The G-code prints each piece with its middle where the app put it. Bambu Studio says on opening that it loads the shapes alone, as it does with every 3MF without its own settings. On a preset that counts from the middle of the bed, OrcaSlicer takes a plate only in those coordinates.
+Checked with OrcaSlicer 2.5.4 and Bambu Studio 2.8.2: both open the arranged plates of the test car in their window with every piece where the app shows it, and slice all four. A plate laid out by hand lies in OrcaSlicer's window where the app says it moves to. The G-code prints each piece with its middle where the app put it. Bambu Studio says on opening that it loads the shapes alone, as it does with every 3MF without its own settings. On a preset that counts from the middle of the bed, OrcaSlicer takes a plate only in those coordinates.
 
 ### Test pieces
 
