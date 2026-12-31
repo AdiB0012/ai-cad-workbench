@@ -37,6 +37,7 @@
   import type { FieldKind } from '../lib/menu/schema';
   import { selectionLabel } from '../lib/selection-label';
   import type { View } from '../lib/view.svelte';
+  import { warningNotes } from '../lib/warnings';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import Icon from './Icon.svelte';
@@ -253,7 +254,11 @@
     if (gone) return;
     if (result?.ok) {
       // The new feature is picked, so its properties show what changed.
-      if (id !== null) core.select(at, id);
+      if (id !== null) {
+        core.select(at, id);
+        // They hold a warning too, such as a cut that takes nothing away, which nothing in the view shows.
+        if (warningNotes(result.warnings, core).some(({ tone }) => tone === 'warn')) view.show({ part: at, feature: id });
+      }
       onclose();
     } else {
       last = { key: JSON.stringify(call), result, adds: isNew && id !== null ? { part: at, id } : null };

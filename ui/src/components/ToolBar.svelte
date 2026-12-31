@@ -65,14 +65,19 @@
 {/if}
 
 <style>
-  /* In the middle of the view where there is room, and never over the view's
-     own bar or under the view menu, which have the least width of the outer
-     columns: the menu's longest name is "Ansicht: Rechts", and in a narrow
-     view it is a cube. */
+  /* In the middle of the view where there is room, and never under the view
+     menu, which has the last column's least width: its longest name is
+     "Ansicht: Rechts", and in a narrow view it is a cube. */
   .row {
     flex: none;
     display: grid;
-    grid-template-columns: minmax(46px, 1fr) auto minmax(144px, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto minmax(144px, 1fr);
+  }
+  /* More than one row can reach down to the view's own bar, so it stays beside that. */
+  @container (max-width: 720px) {
+    .row {
+      grid-template-columns: minmax(46px, 1fr) auto minmax(144px, 1fr);
+    }
   }
   @container (max-width: 560px) {
     .row {
