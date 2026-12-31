@@ -123,3 +123,8 @@ export function at(part: number, span: [number, number]): number {
 export function kept(at: number, span: [number, number]): number {
   return at >= span[0] && at <= span[1] ? at : snapped(at, span);
 }
+
+/** Where a plane stands in mm, as its panel and its handle say it. A face at 0 comes out of the mesh a hair below, and no size reads "-0.00". */
+export function placeText(at: number): string {
+  return (Math.abs(at) < 0.005 ? 0 : at).toFixed(2);
+}

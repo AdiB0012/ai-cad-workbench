@@ -61,6 +61,16 @@ test('the default table shows its values and sources until the pair is calibrate
   expect(outside).toEqual([]);
 });
 
+test('in a small window the steps come into view, and another section starts at its top', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await open(page);
+  await openCalibration(page);
+  await settings(page).getByRole('button', { name: 'Calibrate…' }).click();
+  await expect(wizard(page).getByRole('button', { name: 'Save coupon…' })).toBeInViewport({ ratio: 1 });
+  await settings(page).getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Materials' }).click();
+  await expect(settings(page).getByRole('heading', { level: 3, name: 'Materials' })).toBeInViewport({ ratio: 1 });
+});
+
 test('the wizard saves the coupon, previews the report and saves the calibration', async ({ page }) => {
   const { errors, outside } = await open(page);
   await openCalibration(page);

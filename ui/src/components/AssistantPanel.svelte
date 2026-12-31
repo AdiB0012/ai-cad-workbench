@@ -35,6 +35,7 @@
   import { broke } from '../lib/failure';
   import { fixText } from '../lib/fixes';
   import { failureMessage, t } from '../lib/i18n/index.svelte';
+  import { isTextField } from '../lib/keyboard';
   import { featureName, partName, partNames } from '../lib/names.svelte';
   import { costWarnings, limitNote } from '../lib/costs';
   import { answers as somebodyAnswers } from '../lib/programs';
@@ -302,9 +303,14 @@
     if (!list) return;
     // Only a way up is the user's: the browser reports the list's own scroll
     // late, and a fast reply has grown past that place by then.
-    if (atEnd(list)) following = true;
+    if (atEnd(list)) following ||= list.scrollTop > stood;
     else if (list.scrollTop < stood) following = false;
     stood = list.scrollTop;
+  }
+
+  /** The browser glides up from the end in small steps, and a reply that grows meanwhile would take the list back. So the wheel or the key itself says that the user goes up. */
+  function goesUp(): void {
+    if (list && list.scrollTop > 0) following = false;
   }
 
   // A card that goes, or a note above the message box, makes the list shorter
@@ -357,6 +363,10 @@
   const acted = (): void => {
     arriving = false;
   };
+  function onkey(event: KeyboardEvent): void {
+    acted();
+    if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) && list?.contains(event.target as Node) && !isTextField(event.target)) goesUp();
+  }
 
   // The list follows the turn under way, unless the user scrolled up: each
   // reply as it grows, its tools, and the card the turn ends with. Without a
@@ -472,9 +482,9 @@
   }
 </script>
 
-<div class="chat" bind:this={panel} onpointerdowncapture={acted} onkeydowncapture={acted}>
+<div class="chat" bind:this={panel} onpointerdowncapture={acted} onkeydowncapture={onkey}>
   <ProgramStrip />
-  <ol class="messages" bind:this={list} {onscroll} aria-label={t('chat.conversation')}>
+  <ol class="messages" bind:this={list} {onscroll} onwheel={(event) => event.deltaY < 0 && !event.ctrlKey && goesUp()} aria-label={t('chat.conversation')}>
     {#each rows as row (row.key)}
       {#if row.run}
         <li><RunCard run={row.run} plan={chat.plans.find((p) => p.reply === row.run.plan) ?? null} onstart={toReply} /></li>

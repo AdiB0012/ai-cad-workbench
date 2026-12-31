@@ -54,11 +54,11 @@ test('each part shows its checks against its target with a green badge', async (
     const wall = part(page, id).locator('li[data-check="min_wall"]');
     await expect(wall).toHaveAttribute('data-status', 'pass');
     await expect(wall).toContainText('Minimum wall');
-    await expect(wall).toContainText('The thinnest wall is 4.00 mm; from 0.84 mm a wall prints well.');
+    await expect(wall).toContainText('Within a layer the thinnest wall is 4.00 mm; from 0.84 mm a wall prints well.');
     const detail = part(page, id).locator('li[data-check="smallest_feature"]');
     await expect(detail).toHaveAttribute('data-status', 'pass');
     await expect(detail).toContainText('Smallest feature');
-    await expect(detail).toContainText('The thinnest detail is 4.00 mm; the nozzle draws down to 0.40 mm.');
+    await expect(detail).toContainText('Within a layer the thinnest detail is 4.00 mm; the nozzle draws down to 0.40 mm.');
   }
   expect(await badge(page, 'motor_mount', 'overhang')).toBe(await token(page, '--ok'));
   expect(errors).toEqual([]);

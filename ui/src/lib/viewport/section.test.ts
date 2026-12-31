@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
 import { faceLook, lighterLook } from './scene';
-import { at, axisOf, clipPlane, flipped, hides, kept, KEPT_MM, sectionAt, share, sideTowards, snapped, stepFor, wayOf } from './section';
+import { at, axisOf, clipPlane, flipped, hides, kept, KEPT_MM, placeText, sectionAt, share, sideTowards, snapped, stepFor, wayOf } from './section';
 
 describe('the section slider', () => {
   it('steps by 1, 2 or 5 times a power of ten', () => {
     expect([110, 8, 40, 1000, 0.5, 0].map(stepFor)).toEqual([0.5, 0.02, 0.1, 2, 0.01, 0.01]);
+  });
+
+  it('names no place below zero that rounds to it', () => {
+    expect([-1e-7, -0, 0.004, -0.02, 12.5].map(placeText)).toEqual(['0.00', '0.00', '0.00', '-0.02', '12.50']);
   });
 
   it('keeps the cut on its steps and inside the model', () => {

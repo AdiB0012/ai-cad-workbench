@@ -160,6 +160,28 @@ test('the chat follows a reply until the user scrolls up, and a new message goes
   await expect.poll(fromEnd).toBeLessThan(2);
 });
 
+test('one turn of the wheel leaves the end of a growing reply, also while the browser glides (F-200)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  const list = conversation(page);
+  const fromEnd = () => list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await page.evaluate((pieces) => window.__acwMockCore?.scriptReply({ pieces, pieceMs: 10 }), Array.from({ length: 150 }, (_, n) => `Line ${n}.\n\n`));
+  await box(page).fill('Tell me more.');
+  await box(page).press('Enter');
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
+  // The first small step of a glide, still within what counts as the end.
+  await list.evaluate((el) => {
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    el.scrollBy({ top: -6 });
+  });
+  const top = await list.evaluate((el) => el.scrollTop);
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'done');
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(top);
+  // Down to the end again, it goes on with what comes.
+  await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+  await expect.poll(fromEnd).toBeLessThan(2);
+});
+
 test('what starts or goes on with a reply brings the chat to its end, and so does another conversation (F-200)', async ({ page }) => {
   await open(page);
   await openGearbox(page);

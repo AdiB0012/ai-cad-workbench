@@ -19,7 +19,7 @@
   // the materials section edits and adds materials (MaterialsSettings).
   // F-500: the printers section lists the printers and imports them from a
   // slicer (PrintersSection), above their fit tables (CalibrationSection).
-  import { getContext } from 'svelte';
+  import { getContext, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { Failure, Limits, ModelProvider } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -45,6 +45,13 @@
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
   const section = $derived(view.settingsSection);
+
+  /** The section's own page. Another section starts at its top, unless something in it asks to be seen. */
+  let page = $state<HTMLElement>();
+  $effect.pre(() => {
+    void section;
+    untrack(() => page?.scrollTo({ top: 0 }));
+  });
 
   /** What the user typed into each provider's key field, until it is saved. */
   let typed = $state<Record<string, string>>({});
@@ -328,7 +335,7 @@
         <!-- F-121: below the sections, so it is there for an error in any of them. -->
         <div class="report"><ActionButton id="problem.open" variant="text" /></div>
       </div>
-      <section aria-labelledby="settings-section-title">
+      <section aria-labelledby="settings-section-title" bind:this={page}>
         <h3 id="settings-section-title">{t(`settings.${section}`)}</h3>
         {#if section === 'project'}
           <ProjectSettings />
