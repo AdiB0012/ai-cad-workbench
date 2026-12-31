@@ -154,3 +154,34 @@ fn data_that_breaks_a_rule_is_refused() {
     let newer = TEXT.replace("schema_version = 1", "schema_version = 2");
     assert!(SnapFitRules::parse("bad.toml", &newer).is_err());
 }
+
+#[test]
+fn a_seated_catch_starts_where_the_hook_holds_and_clears_its_foot() {
+    let t = table();
+    let c = catch(6.0, 1.2, FitClass::Sliding, Some(&t)).unwrap();
+    let s = seated(15.0, 1.2, SnapUse::Once, &c).unwrap();
+    // The pocket is longer than the lead by the clearance on each side.
+    assert_eq!(s.below_mm, 14.8);
+    // Half of 0.67 x 2.156 % x 15² / 1.2, the arm of the material that bends
+    // the furthest, PA-CF.
+    assert_eq!(s.foot_mm, foot_mm(15.0, 1.2, SnapUse::Once).unwrap());
+    assert!((1.35..1.36).contains(&s.foot_mm), "{s:?}");
+    // No arm of a material that comes with the app has a larger fillet.
+    let rules = builtin().unwrap();
+    for id in crate::builtin_ids().filter(|id| *id != "tpu") {
+        let limit = rules.strain_limit(&material(id)).unwrap();
+        for use_ in [SnapUse::Once, SnapUse::Repeated] {
+            let arm = hook(15.0, 6.0, 1.2, use_, limit, id).unwrap();
+            let foot = foot_mm(15.0, 1.2, use_).unwrap();
+            assert!(arm.root_fillet_mm <= foot, "{id}: {arm:?} {foot}");
+        }
+    }
+}
+
+#[test]
+fn a_short_arm_leaves_no_wall_to_hold_on() {
+    let c = catch(6.0, 1.2, FitClass::Loose, Some(&table())).unwrap();
+    assert!(seated(2.5, 1.2, SnapUse::Once, &c).is_ok());
+    let err = seated(2.0, 1.2, SnapUse::Once, &c).unwrap_err().to_string();
+    assert!(err.contains("than the hook goes in, 1.6 mm"), "{err}");
+}

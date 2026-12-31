@@ -6,22 +6,22 @@
 //! one change set, and the gate rebuilds each part that takes a side.
 //!
 //! The feature does hold what the joint gives its side, such as a hole's
-//! kind and size, for everything that reads a part's file. So a change of
+//! kind and size or a hook's width, for everything that reads a part's file. So a change of
 //! the joint writes these into every feature that takes a side.
 
 use std::collections::BTreeSet;
 
 use acw_core::interface::{
-    HOLE_POINTS, Joint, Made, Outline, Side, Taken, Thread, seat_in, taken_by,
+    HOLE_POINTS, Joint, Made, Outline, Side, Taken, Thread, held, seat_in, taken_by,
 };
 use acw_core::{ChangeSet, Error, Interface, Placement, ProjectState, Why};
 use serde_json::{Map, Value, json};
 
 use crate::add::{self, Added};
 use crate::assembly::{fields_of, record};
-use crate::edit::{apply_set, input_quantity};
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
+use crate::fit_feedback::keep_correction;
 use crate::motion::nothing_turns;
 use crate::policy::Context;
 use crate::sketch;
@@ -167,6 +167,17 @@ fn interface(input: &SetInterfaceInput, was: Option<&Interface>) -> Result<Inter
         joint.insert("into".into(), json!(into));
     }
     fields.extend(given);
+    // Screws and pins point nowhere, so places that stay for them say it no
+    // longer. Along the first axis says nothing either.
+    let points_nowhere = input.holes.is_none()
+        && (input.joint.as_ref())
+            .is_some_and(|joint| matches!(joint.kind, JointKind::Screws | JointKind::Pins));
+    let holes = fields.get_mut("holes").and_then(Value::as_array_mut);
+    for hole in holes.into_iter().flatten().filter_map(Value::as_object_mut) {
+        if points_nowhere || hole.get("toward") == Some(&json!("0 deg")) {
+            hole.remove("toward");
+        }
+    }
     // Zeros say nothing, so the file leaves them out.
     for (field, zero) in [("at", json!(["0 mm", "0 mm"])), ("turn", json!("0 deg"))] {
         if fields.get(field) == Some(&zero) {
@@ -208,9 +219,7 @@ fn known_size(joint: &Joint) -> Result<(), ToolError> {
     use acw_core::graph::HoleKind;
     use acw_rules::standard::NutStyle;
     let parts = acw_rules::standard::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
-    let Made::Hole { size: thread, .. } = joint.side(Side::Base) else {
-        return Ok(());
-    };
+    let thread = size.split('x').next().unwrap_or(size);
     let held = match into.hole() {
         HoleKind::HeatInsert => parts.insert(size).map(drop),
         HoleKind::CaptiveNut => parts.nut(NutStyle::Hex, thread).map(drop),
@@ -236,12 +245,8 @@ fn followed(
     let had = was.and_then(|was| was.joint.as_ref());
     let holes = |t: &&Taken| t.side.is_some();
     if let Some(first) = taken.iter().find(holes) {
-        let same = matches!(
-            (had, &now.joint),
-            (Some(Joint::Screws { .. }), Some(Joint::Screws { .. }))
-                | (Some(Joint::Pins { .. }), Some(Joint::Pins { .. }))
-        );
-        if had.is_some() && !same {
+        let kind = |joint: Option<&Joint>| joint.map(Joint::kind);
+        if had.is_some() && kind(had) != kind(now.joint.as_ref()) {
             return Err(ToolError::invalid(
                 if now.joint.is_none() {
                     "holes"
@@ -249,9 +254,11 @@ fn followed(
                     "joint.kind"
                 },
                 format!(
-                    "{} of {} makes what {name:?} asks for now, and screws and pins are features \
-                     of two types: delete the features that take a side of it first",
-                    first.feature, first.part
+                    "{} of {} makes what {name:?} asks for now, {}, and each kind of joint has \
+                     features of its own: delete the features that take a side of it first",
+                    first.feature,
+                    first.part,
+                    kind(had).unwrap_or_default(),
                 ),
             )
             .in_part(&first.part)
@@ -277,8 +284,12 @@ fn followed(
             let Some(at) = crate::edit::position(features, &t.feature) else {
                 continue;
             };
-            features[at] = apply_set(part, &features[at], &made(joint.side(side)))?;
-            wrote = true;
+            let type_name = features[at]["type"].as_str().unwrap_or_default();
+            let sides = joint.side(side);
+            if let Some(made) = sides.iter().find(|made| made.type_name() == type_name) {
+                features[at] = made_so(&features[at], made);
+                wrote = true;
+            }
         }
         if wrote {
             change = change.set_part(part, graph);
@@ -287,25 +298,27 @@ fn followed(
     Ok(change)
 }
 
-/// What a side has, as the inputs of `add_hole` or `add_pin`.
-fn made(side: Made<'_>) -> Map<String, Value> {
-    let fields = match side {
-        Made::Hole { kind, size } => json!({ "kind": kind, "size": size }),
-        Made::Pin {
-            end,
-            diameter,
-            length,
-            fit,
-        } => json!({
-            "end": end, "fit": fit,
-            "diameter_mm": input_quantity(&json!(diameter), "mm"),
-            "length_mm": input_quantity(&json!(length), "mm"),
-        }),
-    };
-    match fields {
-        Value::Object(fields) => fields,
-        _ => Map::new(),
+/// What a side has, as the fields a feature of the graph holds.
+fn made(side: &Made<'_>) -> Map<String, Value> {
+    let words = side.words().into_iter();
+    let sizes = side
+        .sizes()
+        .into_iter()
+        .map(|(field, mm)| (field, json!(mm)));
+    let fields = words.chain(sizes);
+    fields.map(|(field, value)| (field.into(), value)).collect()
+}
+
+/// `feature`, which takes a side of an interface, as its new joint makes it.
+fn made_so(feature: &Value, side: &Made<'_>) -> Value {
+    let mut out = feature.as_object().cloned().unwrap_or_default();
+    for field in held(feature) {
+        out.remove(*field);
     }
+    out.extend(made(side));
+    // F-904: a correction is for the fit the print showed.
+    keep_correction(feature, &mut out);
+    Value::Object(out)
 }
 
 /// `apply_interface@1`: a part takes a side of an interface, or draws its
@@ -349,23 +362,19 @@ pub fn apply_interface(
         apply_interface::Side::Base => Side::Base,
         apply_interface::Side::Attached => Side::Attached,
     };
-    let (kind, mut fields) = match (input.item(), &interface.joint, &interface.outline) {
+    let features = match (input.item(), &interface.joint, &interface.outline) {
         (Item::Holes, Some(joint), _) => {
-            let side_has = joint.side(side);
-            let kind = match side_has {
-                Made::Hole { .. } => "hole",
-                Made::Pin { .. } => "pin",
+            let at = json!({ "interface": name, "item": HOLE_POINTS, "side": side });
+            let one = |made_: &Made<'_>| {
+                let mut fields = made(made_);
+                fields.insert("at".into(), at.clone());
+                (made_.type_name(), fields)
             };
-            let mut fields = made(side_has);
-            fields.insert(
-                "at".into(),
-                json!({ "interface": name, "item": HOLE_POINTS, "side": side }),
-            );
-            (kind, fields)
+            joint.side(side).iter().map(one).collect()
         }
         (Item::Outline, _, Some(_)) => {
             let outline = json!([{ "id": "o", "outline": { "interface": name } }]);
-            ("sketch", Map::from_iter([("entities".into(), outline)]))
+            vec![("sketch", Map::from_iter([("entities".into(), outline)]))]
         }
         (item, _, _) => {
             let what = match item {
@@ -378,17 +387,63 @@ pub fn apply_interface(
             ));
         }
     };
-    let common = json!({
-        "part": part, "id": input.id, "intent": input.intent, "on": input.on, "body": input.body,
-    });
-    if let Value::Object(common) = common {
-        fields.extend(common.into_iter().filter(|(_, value)| !value.is_null()));
+    let added = one_or_two(input, features, ctx, model)?;
+    Ok(measured(input, model, added, place))
+}
+
+/// What a call that takes a side adds.
+struct Sided {
+    /// The type of the feature the call names.
+    kind: &'static str,
+    added: Added,
+    /// The id of the second feature its joint needs.
+    with: Option<String>,
+}
+
+/// Adds `features`, which one side of a joint has, to the call's part. The
+/// first gets the call's id, and the ridge or the groove that clicks in
+/// beside it `<id>_catch`. That one comes before it in the part: a slot may
+/// divide the face that both are on.
+fn one_or_two(
+    input: &ApplyInterfaceInput,
+    features: Vec<(&'static str, Map<String, Value>)>,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Sided, ToolError> {
+    let mut before = model.clone();
+    let mut change = ChangeSet::default();
+    let mut with = None;
+    let mut first = None;
+    for (i, (kind, mut fields)) in features.into_iter().enumerate().rev() {
+        let id = match i {
+            0 => input.id.as_str().to_string(),
+            _ => format!("{}_catch", input.id.as_str()),
+        };
+        let common = json!({
+            "part": input.part, "id": id, "intent": input.intent, "on": input.on,
+            "body": input.body,
+        });
+        if let Value::Object(common) = common {
+            fields.extend(common.into_iter().filter(|(_, value)| !value.is_null()));
+        }
+        let mut added = add::added(kind, &fields, ctx, &before)?;
+        added
+            .change
+            .intents
+            .extend(std::mem::take(&mut change.intents));
+        before
+            .apply(&added.change)
+            .map_err(|err| ToolError::invalid("id", err.to_string()))?;
+        if i == 0 {
+            first = Some((kind, added));
+        } else {
+            change = added.change;
+            with = Some(id);
+        }
     }
-    let mut added = add::added(kind, &fields, ctx, model)?;
-    if let Some(place) = &place {
-        added.change = added.change.set_placement(part, place.clone());
-    }
-    Ok(measured(kind, input, model, added, place.is_some()))
+    let (kind, added) =
+        first.ok_or_else(|| ToolError::denied("the joint of the interface makes nothing"))?;
+    Ok(Sided { kind, added, with })
 }
 
 /// The place a call makes for a part that stands nowhere: on the interface,
@@ -446,12 +501,21 @@ fn placed(
 /// What a call that takes a side reports: the rules engine's numbers and the
 /// ids of the holes, beside what the rebuild measures.
 fn measured(
-    kind: &str,
     input: &ApplyInterfaceInput,
     model: &ProjectState,
-    added: Added,
-    placed: bool,
+    sided: Sided,
+    place: Option<Placement>,
 ) -> Outcome {
+    let Sided {
+        kind,
+        mut added,
+        with,
+    } = sided;
+    let placed = place.is_some();
+    if let Some(place) = place {
+        added.change = added.change.set_placement(input.part.as_str(), place);
+    }
+    let change = added.change.clone();
     let built = add::built(model, &added);
     let feature = built
         .as_ref()
@@ -465,6 +529,7 @@ fn measured(
     let through = feature.as_ref().is_some_and(|f| f["through"] == true);
     let measure = SideMeasure {
         made: kind.to_string(),
+        with: with.clone(),
         holes: ids.map(str::to_string).collect(),
         kind: feature
             .as_ref()
@@ -473,6 +538,7 @@ fn measured(
         depth_mm: number("depth_mm")
             .or(number("length_mm"))
             .filter(|_| !through),
+        thickness_mm: number("thickness_mm"),
         fit_source: None,
         area_mm2: feature
             .as_ref()
@@ -485,13 +551,20 @@ fn measured(
         faces_made: Vec::new(),
     };
     let own = Outcome::measured(&measure);
-    let mut outcome = add::rebuilt(added, false);
+    // With a second feature the names of both count as made.
+    let mut outcome = add::rebuilt(added, with.is_some());
     outcome.measure = own.measure;
     if kind == "sketch" {
         // A sketch has no volume, and its part may have no body yet.
         outcome.measure_from = None;
     } else if let Some((_, fits)) = &built {
         add::fit_measure(&mut outcome, fits, input.id.as_str());
+    }
+    if let Some(with) = &with {
+        let part = input.part.as_str();
+        outcome
+            .warnings
+            .extend(add::fit_warning(model, part, with, &change, &[with]));
     }
     outcome
 }
@@ -528,7 +601,7 @@ pub(crate) fn input_field(field: &str) -> String {
     let (path, last) = field.rsplit_once('.').unwrap_or(("", field));
     let (name, index) = last.split_at(last.find('[').unwrap_or(last.len()));
     let name = match name {
-        "turn" => "turn_deg".to_string(),
+        "turn" | "toward" => format!("{name}_deg"),
         "skeleton" => name.to_string(),
         other => format!("{other}_mm"),
     };
@@ -588,10 +661,27 @@ pub fn interface_line(interface: &Interface, taken: &[Taken]) -> String {
             ", {count} pins {diameter} x {length} {}",
             word(json!(fit))
         )),
+        Some(joint) => {
+            line.push_str(&format!(", {count} {}", joint.kind()));
+            for (field, size) in joint.sizes() {
+                line.push_str(&format!(" {field} {size}"));
+            }
+            let words = serde_json::to_value(joint).unwrap_or_default();
+            for field in ["use", "fit"] {
+                if let Some(word) = words[field].as_str() {
+                    line.push_str(&format!(" {field} {word}"));
+                }
+            }
+        }
     }
+    let points = interface.joint.as_ref().is_some_and(Joint::points);
     for (i, hole) in interface.holes.iter().enumerate() {
         let before = if i == 0 { " at" } else { "," };
         line.push_str(&format!("{before} {} ({})", hole.id, hole.at.join(", ")));
+        if points {
+            let toward = hole.toward.as_deref().unwrap_or("0 deg");
+            line.push_str(&format!(" toward {toward}"));
+        }
     }
     match &interface.outline {
         None => {}

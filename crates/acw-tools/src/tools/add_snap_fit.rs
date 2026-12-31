@@ -38,19 +38,17 @@ pub struct AddSnapFitInput {
     // No text for the model: the tool's summary says it (F-307).
     #[schemars(with = "SnapEndSchema")]
     pub end: SnapEnd,
-    /// In the face's frame: 0 along its x axis, 90 along its y axis. A
-    /// hook: the way its barb points. A catch: the way the arm runs along
-    /// the face, from root to tip.
+    /// From the face's x axis: the way a hook's barb points, or the way the
+    /// arm runs along the catch's face, from root to tip.
     pub toward_deg: Angle,
-    /// How far the barb's square underside stands from the face: the
-    /// length of arm that bends.
+    /// From the face to the barb's square underside: what bends.
     pub length_mm: PositiveLength,
     /// The arm's width across its bending; 5 mm or more prints well.
     pub width_mm: PositiveLength,
-    /// How far the barb reaches past the arm: how far the arm bends as it
-    /// snaps in.
+    /// How far the barb reaches past the arm, and the arm bends.
     pub undercut_mm: PositiveLength,
-    /// An arm for repeated use bends to 60 % of the strain limit.
+    /// once: snapped in and left. repeated: opened again and again, so it
+    /// bends to 60 % of the strain limit.
     #[serde(rename = "use")]
     #[schemars(with = "SnapUseSchema")]
     pub use_: SnapUse,
@@ -63,9 +61,7 @@ pub struct AddSnapFitInput {
 #[schemars(inline)]
 #[allow(dead_code)]
 enum SnapEndSchema {
-    /// The arms with their barbs.
     Hook,
-    /// The pockets the barbs drop into.
     Catch,
 }
 
@@ -75,9 +71,7 @@ enum SnapEndSchema {
 #[schemars(inline)]
 #[allow(dead_code)]
 enum SnapUseSchema {
-    /// Snapped in and left.
     Once,
-    /// Opened again and again.
     Repeated,
 }
 

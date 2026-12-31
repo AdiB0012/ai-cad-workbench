@@ -876,3 +876,268 @@ fn a_part_stands_on_an_interface_and_the_summary_says_what_is_shared() {
     let place = summary.measure["places"]["nose"].as_str().unwrap();
     assert!(place.contains("motor_mount"), "{place}");
 }
+
+/// A snap fit between the chassis and the mount: two arms, each against a wall
+/// of the chassis.
+fn snapped(patch: Value) -> Value {
+    let joint = json!({ "kind": "snap_fit", "length_mm": 15, "width_mm": 8, "undercut_mm": 1.2,
+                        "use": "repeated", "fit": "sliding" });
+    json!({
+        "name": "motor_mount", "joint": with(joint, patch),
+        "holes": [
+            { "id": "a", "at_mm": [-15, 0], "toward_deg": 180 },
+            { "id": "b", "at_mm": [15, 0] },
+        ],
+    })
+}
+
+/// The chassis and the mount, which meet by `joint`, a call of
+/// `set_interface`.
+fn joined(joint: &Value) -> Car {
+    let mut car = apart();
+    car.done("set_interface", with(interface(), joint.clone()));
+    car.done("apply_interface", base());
+    car.done("apply_interface", attached());
+    car
+}
+
+/// F-118: a wider hook reaches the hooks and their catches in one undo step.
+#[test]
+fn a_wider_hook_is_wider_in_both_parts_in_one_step() {
+    let mut car = apart();
+    car.done("set_interface", with(interface(), snapped(json!({}))));
+    let catch = car.done("apply_interface", base());
+    assert_eq!(catch.measure["made"], "snap_fit");
+    assert_eq!(catch.measure["holes"], json!(["a", "b"]));
+    assert_eq!(catch.warnings[0].code, "FIT_UNCALIBRATED");
+    let hook = car.done("apply_interface", attached());
+    assert!(hook.measure["thickness_mm"].as_f64().unwrap() > 0.5);
+    assert_eq!(hook.measure["depth_mm"], json!(15.0));
+    for (part, id, end) in [
+        ("chassis", "mount_holes", "catch"),
+        ("mount", "inserts", "hook"),
+    ] {
+        let made = car.feature(part, id);
+        assert_eq!(
+            (&made["type"], &made["end"]),
+            (&json!("snap_fit"), &json!(end))
+        );
+        assert_eq!(
+            (&made["width"], &made["use"]),
+            (&json!("8 mm"), &json!("repeated"))
+        );
+        assert!(made.get("toward").is_none());
+    }
+
+    let before = car.state().clone();
+    let wider = car.done(
+        "set_interface",
+        with(
+            json!({ "name": "motor_mount" }),
+            json!({
+                "joint": snapped(json!({ "width_mm": 10 }))["joint"],
+            }),
+        ),
+    );
+    assert_eq!(wider.affected, ["chassis", "mount"]);
+    for (part, id) in [("chassis", "mount_holes"), ("mount", "inserts")] {
+        assert_eq!(car.feature(part, id)["width"], "10 mm", "{part}");
+    }
+    // The places kept the way they point.
+    let holes = &car.state().interface("motor_mount").unwrap().holes;
+    assert_eq!(holes[0].toward.as_deref(), Some("180 deg"));
+    assert_eq!(holes[1].toward, None);
+    car.undo();
+    assert_eq!(car.state(), &before);
+
+    let summary = car.done("get_model_summary", json!({}));
+    let line = summary.measure["interfaces"]["motor_mount"]
+        .as_str()
+        .unwrap();
+    for words in [
+        "2 snap_fit length 15 mm width 8 mm undercut 1.2 mm use repeated fit sliding at a (-15 mm, ",
+        "toward 180 deg, b (15 mm, 0 mm) toward 0 deg",
+    ] {
+        assert!(line.contains(words), "{line}");
+    }
+}
+
+#[test]
+fn what_an_interface_says_is_changed_there_alone() {
+    let slide = json!({ "kind": "slide_catch", "length_mm": 16, "depth_mm": 3, "fit": "sliding" });
+    let rail = json!({ "holes": [{ "id": "a", "at_mm": [0, 0], "toward_deg": 90 }],
+                       "joint": slide });
+    for (joint, field) in [
+        (snapped(json!({})), "undercut_mm"),
+        (rail.clone(), "length_mm"),
+        (rail, "sloped"),
+    ] {
+        let mut car = joined(&joint);
+        let err = car.refused(
+            "set_feature",
+            json!({ "part": "mount", "id": "inserts", "set": { field: "start" } }),
+        );
+        assert_eq!(err.field.as_deref(), Some(&*format!("set.{field}")));
+        assert!(err.message.contains("set_interface"), "{}", err.message);
+        // The rest is edited as in any other feature.
+        car.done(
+            "set_feature",
+            json!({ "part": "mount", "id": "inserts", "set": { "on": { "face": "base.end" } } }),
+        );
+        let made = car.feature("mount", "inserts");
+        assert_eq!(made["on"], json!({ "face": "base.end" }));
+        assert_eq!(made["at"]["interface"], "motor_mount");
+    }
+}
+
+/// A tail that gets the two ends of its run goes its own way, as a hole that
+/// gets points of its own does.
+#[test]
+fn a_run_of_its_own_takes_a_tail_off_the_interface() {
+    let mut car = joined(&json!({
+        "holes": [{ "id": "a", "at_mm": [0, 0], "toward_deg": 90 }],
+        "joint": { "kind": "dovetail", "length_mm": 16, "depth_mm": 3, "fit": "sliding" },
+    }));
+    let set = |set: Value| json!({ "part": "mount", "id": "inserts", "set": set });
+    let err = car.refused("set_feature", set(json!({ "from_mm": [0, -6] })));
+    assert!(err.message.contains("to_mm"), "{}", err.message);
+    car.done(
+        "set_feature",
+        set(json!({ "from_mm": [0, -6], "to_mm": [0, 6], "depth_mm": 4 })),
+    );
+    let tail = car.feature("mount", "inserts");
+    assert_eq!(
+        (&tail["from"], &tail["to"], &tail["depth"]),
+        (
+            &json!(["0 mm", "-6 mm"]),
+            &json!(["0 mm", "6 mm"]),
+            &json!("4 mm")
+        )
+    );
+    assert!(tail.get("at").is_none() && tail.get("length").is_none());
+    let taken = acw_core::interface::taken_by(car.state(), "motor_mount");
+    assert_eq!(taken.len(), 1, "{taken:?}");
+}
+
+/// F-507: the ridge that clicks in is a feature beside the tail, and both
+/// follow the interface.
+#[test]
+fn a_sliding_joint_with_a_catch_makes_two_features_a_side() {
+    let rail = |depth: f64| {
+        json!({ "holes": [{ "id": "a", "at_mm": [0, 0], "toward_deg": 90 }],
+                "joint": { "kind": "slide_catch", "length_mm": 16, "depth_mm": depth,
+                           "fit": "sliding" } })
+    };
+    let mut car = apart();
+    car.done("set_interface", with(interface(), rail(3.0)));
+    let slot = car.done("apply_interface", base());
+    assert_eq!(
+        (&slot.measure["made"], &slot.measure["with"]),
+        (&json!("dovetail"), &json!("mount_holes_catch"))
+    );
+    let flagged: Vec<_> = slot.warnings.iter().map(|w| w.feature.as_deref()).collect();
+    assert_eq!(flagged, [Some("mount_holes"), Some("mount_holes_catch")]);
+    car.done("apply_interface", attached());
+    let state = car.state();
+    for part in ["chassis", "mount"] {
+        let features = state.part(part).unwrap()["features"].as_array().unwrap();
+        for feature in features.iter().rev().take(2) {
+            let why = feature["intent"].as_str().unwrap();
+            assert!(state.intent(why).is_some(), "{why}");
+        }
+    }
+    let ridge = car.feature("mount", "inserts_catch");
+    assert_eq!(
+        (&ridge["shape"], &ridge["end"]),
+        (&json!("catch"), &json!("plug"))
+    );
+    assert_eq!(car.feature("mount", "inserts")["sloped"], "end");
+
+    // Another fit is another fit of the tail and of the ridge.
+    let mut loose = rail(4.0);
+    loose["joint"]["fit"] = json!("loose");
+    loose["joint"]["width_mm"] = json!(10);
+    car.done(
+        "set_interface",
+        with(json!({ "name": "motor_mount" }), loose),
+    );
+    for (part, id) in [("chassis", "mount_holes"), ("mount", "inserts")] {
+        let run = car.feature(part, id);
+        assert_eq!(
+            (&run["depth"], &run["width"]),
+            (&json!("4 mm"), &json!("10 mm"))
+        );
+        assert_eq!(car.feature(part, &format!("{id}_catch"))["fit"], "loose");
+    }
+    // Without a width of its own the tail is 4 times as wide as it is deep.
+    car.done(
+        "set_interface",
+        with(json!({ "name": "motor_mount" }), rail(4.0)),
+    );
+    assert!(car.feature("mount", "inserts").get("width").is_none());
+
+    let plain = json!({ "kind": "dovetail", "length_mm": 16, "depth_mm": 3, "fit": "sliding" });
+    let err = car.refused(
+        "set_interface",
+        json!({ "name": "motor_mount", "joint": plain }),
+    );
+    assert_eq!(err.field.as_deref(), Some("joint.kind"));
+    assert!(err.message.contains("slide_catch"), "{}", err.message);
+}
+
+#[test]
+fn each_kind_of_joint_takes_sizes_of_its_own() {
+    let mut car = apart();
+    for (joint, field, says) in [
+        (
+            snapped(json!({ "use": null }))["joint"].clone(),
+            "joint.use",
+            "is missing",
+        ),
+        (
+            snapped(json!({ "size": "M3" }))["joint"].clone(),
+            "joint.size",
+            "a snap_fit takes",
+        ),
+        (
+            json!({ "kind": "v_guide", "length_mm": 20, "fit": "sliding" }),
+            "joint.width_mm",
+            "a v_guide takes",
+        ),
+        (
+            json!({ "kind": "slide_catch", "length_mm": 8, "depth_mm": 3, "fit": "sliding" }),
+            "joint.length_mm",
+            "runs 10 mm or more",
+        ),
+        (
+            json!({ "kind": "pins", "diameter_mm": 4, "length_mm": 4, "fit": "press", "width_mm": 3 }),
+            "joint.width_mm",
+            "pins take",
+        ),
+    ] {
+        let err = car.refused(
+            "set_interface",
+            with(interface(), json!({ "joint": joint })),
+        );
+        assert_eq!(err.field.as_deref(), Some(field), "{}", err.message);
+        assert!(err.message.contains(says), "{}", err.message);
+    }
+    // A way to point is nothing screws have; ones that were there go.
+    let points = json!([{ "id": "a", "at_mm": [0, 0], "toward_deg": 90 }]);
+    let err = car.refused(
+        "set_interface",
+        with(interface(), json!({ "holes": points })),
+    );
+    assert_eq!(err.field.as_deref(), Some("holes"), "{}", err.message);
+    let guide = json!({ "kind": "v_guide", "length_mm": 20, "width_mm": 6, "fit": "sliding" });
+    car.done(
+        "set_interface",
+        with(interface(), json!({ "holes": points, "joint": guide })),
+    );
+    car.done(
+        "set_interface",
+        json!({ "name": "motor_mount", "joint": { "kind": "screws", "size": "M3" } }),
+    );
+    let holes = &car.state().interface("motor_mount").unwrap().holes;
+    assert_eq!(holes[0].toward, None);
+}

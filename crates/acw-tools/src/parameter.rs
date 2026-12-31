@@ -23,12 +23,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use acw_core::interface::held;
 use acw_core::{ChangeSet, Dimension, Intent, ProjectState, Quantity, expr, pieces};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::core_executor::{THROUGH, author, invalid, rewrite_quantities};
-use crate::edit::{COUNTS, apply_set, position, to_input};
+use crate::edit::{COUNTS, apply_set, plain_name, position, to_input};
 use crate::envelope::Outcome;
 use crate::error::ToolError;
 use crate::fit_feedback::keeps_number;
@@ -491,9 +492,8 @@ fn lines(feature: &Value, input: &Value) -> Vec<Line> {
     numbers.retain(|n| !keeps_number(feature, &n.path));
     // What the joint of an interface gives a feature is the interface's to
     // name (F-118).
-    if feature["type"] == "pin" && feature["at"].get("interface").is_some() {
-        numbers.retain(|n| !matches!(n.field.as_str(), "diameter_mm" | "length_mm"));
-    }
+    let held = held(feature);
+    numbers.retain(|n| !held.contains(&plain_name(&n.path)));
     let mut lines: Vec<Line> = Vec::new();
     for number in numbers {
         let at = lines.iter().position(|line| {

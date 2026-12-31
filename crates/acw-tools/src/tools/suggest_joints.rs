@@ -23,7 +23,7 @@ pub struct Piece {
     pub face: FaceName,
 }
 
-/// A kind of joint between two printed pieces.
+// A kind of joint between two printed pieces.
 // The kinds' own comments are no doc comments, so the model's tool list
 // holds the names alone and stays short. Appendix A, 2.23 describes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

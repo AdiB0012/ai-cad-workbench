@@ -286,6 +286,13 @@
     "cache_write_tokens": 10847,
     "output_tokens": 709
   },
+  "lid-that-snaps": {
+    "replies": 9,
+    "input_tokens": 221087,
+    "cache_read_tokens": 166673,
+    "cache_write_tokens": 54414,
+    "output_tokens": 1424
+  },
   "logo-on-a-lid": {
     "replies": 10,
     "input_tokens": 222793,

@@ -36,13 +36,13 @@ use crate::graph::{
     self, AlignmentPin, AxisRef, BaseAxis, BasePlane, Boolean, BooleanOperation, Chamfer, Circle,
     CircleEntity, Component, Count, CrossPartRef, Direction, Dovetail, DovetailEnd, Drawing,
     Entity, Expect, Extrude, FaceRef, Feature, FileUnit, Fillet, FitClass, FitCorrection, Hole,
-    HoleAt, HoleKind, HolePoint, Import, InterfaceRef, Loft, MAIN_BODY, Mirror, NamedEdgeRef,
-    Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Polygon, Rect, Revolve, Roof,
-    RoofShape, SCHEMA_VERSION, Shell, ShellDirection, Sketch, SketchOn, SketchPlane, Slot, SlotRun,
-    Smooth, SnapEnd, SnapFit, SplineEntity, SplitEnd, SplitJoint, SplitShape, StandardAt,
-    StandardPart, Sweep, Text, TextStyle, Tilt, Up, Wing,
+    HoleAt, HoleKind, HolePoint, Import, InterfaceRef, JointAt, Loft, MAIN_BODY, Mirror,
+    NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Polygon, Rect,
+    Revolve, Roof, RoofShape, SCHEMA_VERSION, Shell, ShellDirection, Sketch, SketchOn, SketchPlane,
+    Slot, SlotRun, Smooth, SnapEnd, SnapFit, SplineEntity, SplitEnd, SplitJoint, SplitShape,
+    StandardAt, StandardPart, Sweep, Text, TextStyle, Tilt, Up, Wing,
 };
-use crate::interface::{self, Drawn, HOLE_POINTS, Interface, Made, Outline};
+use crate::interface::{self, Drawn, HOLE_POINTS, Interface, Joint, Made, Outline, Spot};
 use crate::memo::{Around, Memo};
 use crate::mirrored;
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
@@ -71,6 +71,8 @@ use acw_rules::split;
 
 /// A revolve's default angle, and the most it may turn.
 const FULL_TURN_DEG: f64 = 360.0;
+
+const QUARTER_TURN_DEG: f64 = 90.0;
 
 /// How close to 360 deg an angle counts as a full turn, so `2 * pi rad`
 /// is one whatever the rounding (NF-09).
@@ -147,8 +149,8 @@ pub struct Beside {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Laid {
     pub interface: Interface,
-    /// The hole pattern around its middle, by id.
-    pub holes: Vec<(String, [f64; 2])>,
+    /// The hole pattern around its middle.
+    pub holes: Vec<Spot>,
     pub outline: Option<Drawn>,
     /// Its own space in the part's.
     pub seat: Pose,
@@ -864,7 +866,7 @@ fn shown(mm: f64) -> f64 {
 
 /// `mm` to the nearest nanometre, far below what the kernel tells apart, so
 /// a request with many letters stays short.
-fn to_nm(mm: f64) -> f64 {
+pub(crate) fn to_nm(mm: f64) -> f64 {
     // Adding zero makes a negative zero a plain one.
     (mm * 1e6).round() / 1e6 + 0.0
 }
@@ -930,6 +932,27 @@ fn seat(pose: &Pose) -> Value {
     json!({ "origin_mm": pose.move_mm, "x": axis(0), "normal": axis(2) })
 }
 
+/// The points a feature's request has.
+fn points_of(out: &mut Value) -> &mut Vec<Value> {
+    if !out["points"].is_array() {
+        out["points"] = Value::Array(Vec::new());
+    }
+    match &mut out["points"] {
+        Value::Array(points) => points,
+        _ => unreachable!("made an array above"),
+    }
+}
+
+/// A place of an interface as the worker gets it, with the way it points
+/// when what the interface's joint puts there points anywhere.
+fn placed(joint: &Joint, spot: &Spot) -> Value {
+    let mut out = json!({ "id": spot.id, "at_mm": spot.at });
+    if joint.points() {
+        out["toward_deg"] = json!(spot.toward_deg);
+    }
+    out
+}
+
 fn plane_name(plane: BasePlane) -> &'static str {
     match plane {
         BasePlane::Xy => "XY",
@@ -967,6 +990,32 @@ fn snap_end(end: SnapEnd) -> &'static str {
     match end {
         SnapEnd::Hook => "hook",
         SnapEnd::Catch => "catch",
+    }
+}
+
+/// Where a dovetail runs.
+enum Run<'g> {
+    /// In the face's frame, with the four expressions of its ends.
+    Between {
+        from: [f64; 2],
+        to: [f64; 2],
+        ends: [&'g str; 4],
+    },
+    /// At each place of an interface, with its length also as written.
+    At {
+        on: &'g InterfaceRef,
+        length: f64,
+        source: &'g str,
+    },
+}
+
+impl Run<'_> {
+    /// The expressions its length comes from.
+    fn sources(&self) -> Vec<&str> {
+        match self {
+            Self::Between { ends, .. } => ends.to_vec(),
+            Self::At { source, .. } => vec![source],
+        }
     }
 }
 
@@ -1387,9 +1436,9 @@ impl<'g> Resolver<'g> {
             Feature::Import(_) => return Self::import_faces(name),
             Feature::Pin(f) => return self.pin_faces(&PinView::joint(f), name),
             Feature::AlignmentPin(f) => return self.pin_faces(&PinView::alignment(f), name),
-            Feature::Dovetail(f) => return Self::dovetail_faces(f, name),
+            Feature::Dovetail(f) => return self.dovetail_faces(f, name),
             Feature::SnapFit(f) => return self.snap_faces(f, name),
-            Feature::SplitJoint(f) => return Self::split_faces(f, name),
+            Feature::SplitJoint(f) => return self.split_faces(f, name),
             Feature::Text(f) => return Self::text_faces(f, name),
             Feature::Gear(f) => return Self::gear_faces(f, name),
             Feature::MirrorImage(_) => {
@@ -1813,14 +1862,17 @@ impl<'g> Resolver<'g> {
         match at {
             HoleAt::Points(points) => Some(ids(points)),
             HoleAt::Sketch { sketch } => self.sketch_points(sketch),
-            HoleAt::CrossPart(CrossPartRef::Interface(on)) => {
-                let laid = self.pinned.interfaces.get(&on.interface)?.as_ref().ok()?;
-                Some(laid.holes.iter().map(|(id, _)| id.as_str()).collect())
-            }
+            HoleAt::CrossPart(CrossPartRef::Interface(on)) => self.spots(on),
             // The spec's own ids, which are not in the part: a hole of a
             // name it lacks is found missing by the worker.
             HoleAt::CrossPart(_) => None,
         }
+    }
+
+    /// The ids of an interface's places, when the project has them.
+    fn spots(&self, on: &InterfaceRef) -> Option<Vec<&'g str>> {
+        let laid = self.pinned.interfaces.get(&on.interface)?.as_ref().ok()?;
+        Some(laid.holes.iter().map(|spot| spot.id.as_str()).collect())
     }
 
     /// A pin's names: `f[<point>].outer` and `.top` for a pin,
@@ -1857,9 +1909,10 @@ impl<'g> Resolver<'g> {
     /// A dovetail's names: `f.side[left]` and `f.side[right]`, its flanks
     /// as seen walking from `from` to `to`; `f.top` of a tail and
     /// `f.floor` of a slot; and `f.start` and `f.end`, a tail's ends, and a
-    /// slot's where it stops inside the part (Appendix B, 4.3).
-    fn dovetail_faces(f: &Dovetail, name: &FaceName) -> Result<(), String> {
-        let roles = match f.end {
+    /// slot's where it stops inside the part (Appendix B, 4.3). At an
+    /// interface each has its place's id as key.
+    fn dovetail_faces(&self, f: &'g Dovetail, name: &FaceName) -> Result<(), String> {
+        let what = match f.end {
             DovetailEnd::Tail => {
                 "a dovetail's tail makes top, side[left], side[right], start and end"
             }
@@ -1868,8 +1921,22 @@ impl<'g> Resolver<'g> {
                  where it stops inside the part"
             }
         };
-        let (None, Tail::Role(role)) = (&name.key, &name.tail) else {
-            return Err(roles.into());
+        let points = f.at.as_ref().map(|on| self.spots(on));
+        let roles = match points {
+            Some(_) => format!("{what}, each after [<point id>]"),
+            None => what.to_owned(),
+        };
+        let role = match (&points, &name.key, &name.tail) {
+            (None, None, Tail::Role(role)) => role,
+            (Some(points), Some(Key::Id(point)), Tail::Role(role)) => {
+                if let Some(points) = points
+                    && !points.contains(&point.as_str())
+                {
+                    return Err(format!("it has no point {point:?}"));
+                }
+                role
+            }
+            _ => return Err(roles),
         };
         let made = match role {
             Role::Side(side) => side == "left" || side == "right",
@@ -1878,7 +1945,7 @@ impl<'g> Resolver<'g> {
             Role::Floor => f.end == DovetailEnd::Slot,
             _ => false,
         };
-        if made { Ok(()) } else { Err(roles.into()) }
+        if made { Ok(()) } else { Err(roles) }
     }
 
     /// A text's names, each for the faces of all its letters: `f.wall` and
@@ -1911,7 +1978,8 @@ impl<'g> Resolver<'g> {
     /// fillets at its root. A catch makes `.side[front]`, the far side the
     /// way the arm goes in, `.side[back]`, the side the hook holds on,
     /// `.side[left]`, `.side[right]` and `.floor`, where the pocket stops
-    /// inside the part (Appendix B, 4.3).
+    /// inside the part, and at an interface `.chamfer`, where the wall's edge
+    /// is cut back for the fillet at the arm's root (Appendix B, 4.3).
     fn snap_faces(&self, f: &SnapFit, name: &FaceName) -> Result<(), String> {
         let roles = match f.end {
             SnapEnd::Hook => {
@@ -1920,7 +1988,7 @@ impl<'g> Resolver<'g> {
             }
             SnapEnd::Catch => {
                 "a snap fit's catch makes [<point id>].side[front], .side[back], .side[left], \
-                 .side[right], and .floor where it stops inside the part"
+                 .side[right], .floor where it stops inside the part, and .chamfer at an interface"
             }
         };
         let (Some(Key::Id(point)), Tail::Role(role)) = (&name.key, &name.tail) else {
@@ -1933,7 +2001,8 @@ impl<'g> Resolver<'g> {
         }
         let made = match role {
             Role::Side(side) => ["front", "back", "left", "right"].contains(&side.as_str()),
-            Role::Top | Role::Chamfer | Role::Under => f.end == SnapEnd::Hook,
+            Role::Top | Role::Under => f.end == SnapEnd::Hook,
+            Role::Chamfer => f.end == SnapEnd::Hook || f.at.interface().is_some(),
             Role::FaceOf(side) => f.end == SnapEnd::Hook && (side == "front" || side == "back"),
             Role::Floor => f.end == SnapEnd::Catch,
             _ => false,
@@ -1943,7 +2012,7 @@ impl<'g> Resolver<'g> {
 
     /// The names of a split part's joint, each with its point's id as key:
     /// the roles the rules engine gives its shape and end (Appendix B, 4.3).
-    fn split_faces(f: &SplitJoint, name: &FaceName) -> Result<(), String> {
+    fn split_faces(&self, f: &'g SplitJoint, name: &FaceName) -> Result<(), String> {
         let roles = split::roles(f.shape, f.end);
         let made = |role: &Role| match role {
             Role::Side(side) => roles.contains(&format!("side[{side}]").as_str()),
@@ -1952,7 +2021,11 @@ impl<'g> Resolver<'g> {
         };
         match (&name.key, &name.tail) {
             (Some(Key::Id(point)), Tail::Role(role)) if made(role) => {
-                if f.at.iter().any(|p| p.id == *point) {
+                let points = match &f.at {
+                    JointAt::Points(points) => Some(points.iter().map(|p| p.id.as_str()).collect()),
+                    JointAt::Interface(on) => self.spots(on),
+                };
+                if points.is_none_or(|points: Vec<&str>| points.contains(&point.as_str())) {
                     Ok(())
                 } else {
                     Err(format!("it has no point {point:?}"))
@@ -2338,16 +2411,16 @@ impl<'g> Resolver<'g> {
         a == b || matches!((plain(a), plain(b)), (Some(a), Some(b)) if (a - b).abs() < 1e-9)
     }
 
-    /// The points of an interface for the hole or the pin `id`, whose own
-    /// fields say it is made as `mine`. A side has what the interface's joint
-    /// gives it, so that the two sides go together.
-    fn interface_points(
+    /// Places the feature `id`, whose own fields say it is made as `mine`, at
+    /// the places of an interface, and gives them back. A side has what the
+    /// interface's joint gives it, so that the two sides go together.
+    fn seated(
         &self,
         id: &str,
         on: &InterfaceRef,
         mine: Made<'_>,
         out: &mut Value,
-    ) -> Result<(), Error> {
+    ) -> Result<&'g [Spot], Error> {
         let laid = self.laid(id, "at.interface", &on.interface)?;
         if on.item != HOLE_POINTS {
             return Err(self.slip(
@@ -2367,24 +2440,26 @@ impl<'g> Resolver<'g> {
             ));
         };
         let theirs = joint.side(on.side);
-        if !mine.agrees(&theirs, |a, b| self.same_length(a, b)) {
+        if !theirs
+            .iter()
+            .any(|theirs| mine.agrees(theirs, |a, b| self.same_length(a, b)))
+        {
+            let theirs: Vec<String> = theirs.iter().map(Made::to_string).collect();
             return Err(self.error(
                 id,
                 "at.side",
                 format!(
-                    "the {} side of interface {:?} has {theirs}, and this feature makes {mine}; \
+                    "the {} side of interface {:?} has {}, and this feature makes {mine}; \
                      both sides follow the interface, so change it there with set_interface",
                     on.side.word(),
                     on.interface,
+                    theirs.join(" and "),
                 ),
             ));
         }
-        let points = laid.holes.iter();
-        out["points"] = points
-            .map(|(id, at)| json!({ "id": id, "at_mm": at }))
-            .collect();
+        out["points"] = laid.holes.iter().map(|spot| placed(joint, spot)).collect();
         out["seat"] = seat(&laid.seat);
-        Ok(())
+        Ok(&laid.holes)
     }
 
     /// A shape's own turn in degrees, none when it is not given.
@@ -3200,7 +3275,7 @@ impl<'g> Resolver<'g> {
             HoleAt::CrossPart(CrossPartRef::Interface(on)) => {
                 let size = f.size.as_deref().unwrap_or_default();
                 let mine = Made::Hole { kind: f.kind, size };
-                self.interface_points(id, on, mine, &mut out)?;
+                self.seated(id, on, mine, &mut out)?;
             }
             HoleAt::CrossPart(CrossPartRef::Skeleton { .. }) => {
                 return Err(self.error(id, "at", NOT_AT_THE_SKELETON));
@@ -3613,7 +3688,7 @@ impl<'g> Resolver<'g> {
                     length: p.length,
                     fit: p.fit,
                 };
-                self.interface_points(id, on, mine, &mut out)?;
+                self.seated(id, on, mine, &mut out)?;
             }
             HoleAt::CrossPart(CrossPartRef::Component { .. } | CrossPartRef::Placed(_)) => {
                 return Err(self.error(id, "at", "a component's points take holes, not pins"));
@@ -3640,16 +3715,29 @@ impl<'g> Resolver<'g> {
         let on = self.face(id, "on.face", &f.on)?;
         let body = self.worked_on(id, f.body.as_deref())?;
         self.lies_on(id, "on.face", &on["face"], body)?;
-        let toward = self
-            .quantity(id, "toward", &f.toward, Dimension::ANGLE)?
-            .rem_euclid(FULL_TURN_DEG);
+        let toward = match (&f.toward, f.at.interface()) {
+            (Some(toward), None) => {
+                let toward = self.quantity(id, "toward", toward, Dimension::ANGLE)?;
+                Some(toward.rem_euclid(FULL_TURN_DEG))
+            }
+            (None, Some(_)) => None,
+            (None, None) => {
+                return Err(self.error(id, "toward", "a snap fit needs the way its hook points"));
+            }
+            (Some(_), Some(_)) => {
+                let message = "at an interface each place says which way it points";
+                return Err(self.error(id, "toward", message));
+            }
+        };
         let length = self.positive(id, "length", &f.length)?;
         let width = self.positive(id, "width", &f.width)?;
         let undercut = self.positive(id, "undercut", &f.undercut)?;
         let mut out = json!({
             "id": id, "type": "snap_fit", "body": body, "on": on, "end": snap_end(f.end),
-            "toward_deg": toward,
         });
+        if let Some(toward) = toward {
+            out["toward_deg"] = json!(toward);
+        }
         let mut hook = None;
         let catch = match f.end {
             SnapEnd::Hook => {
@@ -3671,11 +3759,17 @@ impl<'g> Resolver<'g> {
                 let limit = rules
                     .strain_limit(material)
                     .map_err(|e| self.error(id, "end", e.to_string()))?;
-                let sized = snap::hook(length, width, undercut, f.use_, limit, &material.id)
-                    .map_err(|e| {
-                        let sources = [&f.length, &f.width, &f.undercut].map(String::as_str);
-                        self.at_odds(id, "length", &sources, e.to_string())
-                    })?;
+                let sources = [&f.length, &f.width, &f.undercut].map(String::as_str);
+                let at_odds =
+                    |e: acw_rules::Error| self.at_odds(id, "length", &sources, e.to_string());
+                let mut sized = snap::hook(length, width, undercut, f.use_, limit, &material.id)
+                    .map_err(at_odds)?;
+                if f.at.interface().is_some() {
+                    // The other part's edge is cut back for a fillet of this
+                    // size, whatever this part is printed with.
+                    let foot = snap::foot_mm(length, undercut, f.use_).map_err(at_odds)?;
+                    sized.root_fillet_mm = sized.root_fillet_mm.min(foot);
+                }
                 // Only the numbers the worker builds go out: the use, the
                 // strain and the material are no geometry, and the request
                 // hashes into the part's version (AD-14).
@@ -3698,6 +3792,14 @@ impl<'g> Resolver<'g> {
                 out["width_mm"] = json!(sized.width_mm);
                 out["length_mm"] = json!(sized.length_mm);
                 out["depth_mm"] = json!(sized.depth_mm);
+                if f.at.interface().is_some() {
+                    let seated = snap::seated(length, undercut, f.use_, &sized).map_err(|e| {
+                        let sources = [&f.length, &f.undercut].map(String::as_str);
+                        self.at_odds(id, "length", &sources, e.to_string())
+                    })?;
+                    out["below_mm"] = json!(seated.below_mm);
+                    out["foot_mm"] = json!(seated.foot_mm);
+                }
                 Some((target, table, sized_by, own, sized))
             }
         };
@@ -3706,11 +3808,29 @@ impl<'g> Resolver<'g> {
                 out["points"] = self.listed_points(id, "a snap fit", points)?
             }
             HoleAt::Sketch { sketch } => out["sketch"] = self.point_sketch(id, sketch)?,
+            HoleAt::CrossPart(CrossPartRef::Interface(on)) => {
+                let mine = Made::Snap {
+                    end: f.end,
+                    length: &f.length,
+                    width: &f.width,
+                    undercut: &f.undercut,
+                    use_: f.use_,
+                    fit: f.fit,
+                };
+                let spots = self.seated(id, on, mine, &mut out)?;
+                if let Some(hook) = &hook {
+                    // The front of the arm stands at the place, flat against
+                    // its wall.
+                    for (point, spot) in points_of(&mut out).iter_mut().zip(spots) {
+                        point["at_mm"] = json!(spot.moved(-hook.thickness_mm / 2.0, 0.0));
+                    }
+                }
+            }
             HoleAt::CrossPart(_) => {
                 return Err(self.error(
                     id,
                     "at",
-                    "a snap fit goes at points of its own or of a sketch",
+                    "a snap fit goes at points of its own, of a sketch or of an interface",
                 ));
             }
         }
@@ -3729,26 +3849,51 @@ impl<'g> Resolver<'g> {
         Ok(out)
     }
 
+    /// Where a dovetail runs: from one point to another, or at the places of
+    /// an interface (F-118).
+    fn run(&self, id: &str, f: &'g Dovetail) -> Result<Run<'g>, Error> {
+        match (&f.from, &f.to, &f.at, &f.length) {
+            (Some(from), Some(to), None, None) => {
+                let ends = [&from[0], &from[1], &to[0], &to[1]].map(String::as_str);
+                let run = Run::Between {
+                    from: self.place(id, "from", from)?,
+                    to: self.place(id, "to", to)?,
+                    ends,
+                };
+                if matches!(&run, Run::Between { from, to, .. } if from == to) {
+                    return Err(self.at_odds(
+                        id,
+                        "to",
+                        &ends,
+                        "a dovetail runs from one point to another, and from and to are the \
+                         same point",
+                    ));
+                }
+                Ok(run)
+            }
+            (None, None, Some(on), Some(length)) => Ok(Run::At {
+                on,
+                length: self.positive(id, "length", length)?,
+                source: length,
+            }),
+            _ => Err(self.error(
+                id,
+                "from",
+                "a dovetail has from and to, or at an interface at and length",
+            )),
+        }
+    }
+
     /// One end of a dovetail (F-503): a tail standing on a planar face,
     /// built as the graph gives it, or the slot it slides into, which the
     /// rules engine sizes from the part's fit table (AD-04, AD-13). Both
-    /// run from `from` to `to` in the face's frame.
+    /// run from `from` to `to` in the face's frame, or as an interface says.
     fn dovetail(&mut self, f: &'g Dovetail) -> Result<Value, Error> {
         let id = f.id.as_str();
         let on = self.face(id, "on.face", &f.on)?;
         let body = self.worked_on(id, f.body.as_deref())?;
         self.lies_on(id, "on.face", &on["face"], body)?;
-        let from = self.place(id, "from", &f.from)?;
-        let to = self.place(id, "to", &f.to)?;
-        if from == to {
-            let ends = [&f.from[0], &f.from[1], &f.to[0], &f.to[1]].map(String::as_str);
-            return Err(self.at_odds(
-                id,
-                "to",
-                &ends,
-                "a dovetail runs from one point to another, and from and to are the same point",
-            ));
-        }
+        let run = self.run(id, f)?;
         let depth = self.positive(id, "depth", &f.depth)?;
         let width = match &f.width {
             Some(width) => Some(self.positive(id, "width", width)?),
@@ -3773,17 +3918,39 @@ impl<'g> Resolver<'g> {
             .map_err(|e| self.error(id, "depth", e.to_string()))?;
         let mut out = json!({
             "id": id, "type": "dovetail", "body": body, "on": on, "end": dovetail_end(f.end),
-            "from_mm": from, "to_mm": to, "neck_mm": sized.neck_mm, "wide_mm": sized.wide_mm,
+            "neck_mm": sized.neck_mm, "wide_mm": sized.wide_mm,
             "depth_mm": sized.depth_mm, "extend_mm": sized.extend_mm,
         });
+        let length = match &run {
+            Run::Between { from, to, .. } => {
+                (out["from_mm"], out["to_mm"]) = (json!(from), json!(to));
+                (to[0] - from[0]).hypot(to[1] - from[1])
+            }
+            Run::At { on, length, source } => {
+                let mine = Made::Dovetail {
+                    end: f.end,
+                    length: source,
+                    depth: &f.depth,
+                    width: f.width.as_deref(),
+                    sloped: f.sloped,
+                    fit: f.fit,
+                };
+                self.seated(id, on, mine, &mut out)?;
+                out["length_mm"] = json!(length);
+                if f.end == DovetailEnd::Slot {
+                    // The tail comes in by the start of its run, so the slot
+                    // goes on from there until it is out of the part.
+                    out["open"] = json!(true);
+                }
+                *length
+            }
+        };
         if let Some(end) = f.sloped {
-            let [dx, dy] = [to[0] - from[0], to[1] - from[1]];
-            if dx.hypot(dy) <= sized.depth_mm {
-                let ends = [&f.from[0], &f.from[1], &f.to[0], &f.to[1]].map(String::as_str);
+            if length <= sized.depth_mm {
                 return Err(self.at_odds(
                     id,
                     "sloped",
-                    &ends,
+                    &run.sources(),
                     "a dovetail with an end that leans at 45 degrees runs further than it is deep",
                 ));
             }
@@ -3880,12 +4047,13 @@ impl<'g> Resolver<'g> {
         let on = self.face(id, "on.face", &f.on)?;
         let body = self.worked_on(id, f.body.as_deref())?;
         self.lies_on(id, "on.face", &on["face"], body)?;
-        if f.at.is_empty() {
+        let listed = f.at.listed();
+        if f.at.interface().is_none() && listed.is_empty() {
             return Err(self.error(id, "at", "a split joint needs one or more points"));
         }
         let mut seen = BTreeSet::new();
         let mut points = Vec::new();
-        for (i, point) in f.at.iter().enumerate() {
+        for (i, point) in listed.iter().enumerate() {
             let field = format!("at[{i}]");
             self.point_id(id, &field, &point.id, &mut seen)?;
             let at = self.point(id, &format!("{field}.at"), &point.at)?;
@@ -3967,8 +4135,11 @@ impl<'g> Resolver<'g> {
         if sized.trim {
             out["trim"] = json!(true);
         }
-        if f.at.iter().any(|p| p.sloped.is_some()) {
+        if listed.iter().any(|p| p.sloped.is_some()) {
             out["slope"] = json!(sized.sloped(layout.wall_mm.unwrap_or_default()));
+        }
+        if let JointAt::Interface(on) = &f.at {
+            self.split_at(id, on, f, fit, &mut out)?;
         }
         if let Some((target, table, sized_by, own)) = table {
             // Only a socket takes the other piece in, so only its fit can be
@@ -3981,6 +4152,71 @@ impl<'g> Resolver<'g> {
         }
         self.faces_on.insert(id, body);
         Ok(out)
+    }
+
+    /// Places a joint for split parts at an interface (F-118): the V of a
+    /// guide along the way each place points, or the ridge that clicks in
+    /// beside its tail, across the way the tail slides.
+    fn split_at(
+        &self,
+        id: &str,
+        on: &InterfaceRef,
+        f: &SplitJoint,
+        fit: FitClass,
+        out: &mut Value,
+    ) -> Result<(), Error> {
+        let own = [("depth", &f.depth), ("wall", &f.wall), ("tip", &f.tip)];
+        for (field, given) in own {
+            if given.is_some() {
+                let message = format!("{field} is not a joint's at an interface: leave it out");
+                return Err(self.error(id, field, message));
+            }
+        }
+        let mine = Made::Split {
+            shape: f.shape,
+            end: f.end,
+            length: f.length.as_deref().unwrap_or_default(),
+            width: f.width.as_deref(),
+            fit,
+        };
+        let spots = self.seated(id, on, mine, out)?;
+        let laid = self.laid(id, "at.interface", &on.interface)?;
+        let beside = match &laid.interface.joint {
+            Some(Joint::SlideCatch {
+                length,
+                depth,
+                width,
+                fit,
+            }) => {
+                let mm = |source: &str| self.values.resolve(source, Dimension::LENGTH);
+                let sizes = || -> Result<_, crate::error::Error> {
+                    let width = width.as_deref().map(mm).transpose()?;
+                    Ok((mm(length)?, mm(depth)?, width))
+                };
+                let (length, depth, width) =
+                    sizes().map_err(|e| self.error(id, "at.interface", e.to_string()))?;
+                let tail = joint::dovetail(DovetailEnd::Tail, depth, width, *fit, None)
+                    .map_err(|e| self.error(id, "at.interface", e.to_string()))?;
+                Some(split::kind::catch_at_mm(length, tail.wide_mm))
+            }
+            _ => None,
+        };
+        if beside.is_some() && f.end == SplitEnd::Plug {
+            // The ridge bends out of the way as the tail slides in, so it
+            // stops nothing when the assembly is taken apart (F-112).
+            out["springs"] = json!(true);
+        }
+        for (point, spot) in points_of(out).iter_mut().zip(spots) {
+            match beside {
+                Some([ahead, right]) => point["at_mm"] = json!(spot.moved(ahead, right)),
+                // A V is swept square to the way it points.
+                None => {
+                    let along = spot.toward_deg + QUARTER_TURN_DEG;
+                    point["toward_deg"] = json!(along.rem_euclid(FULL_TURN_DEG));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Checks that a point's id is one, and the feature's own (rule 1).

@@ -1,0 +1,393 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A box and a lid that share two snap hooks, whose width is one number",
+            "steps": [
+              "A parameter for the width of the hooks",
+              "The ground and the rim of the box as planes of the skeleton",
+              "One interface on the rim, with a hook at the middle of each short wall",
+              "The box, 80 x 50 x 40 mm, hollow with 3 mm walls, and its catches",
+              "The lid, 80 x 50 x 3 mm, with the hooks; it lies on the interface and prints with the hooks up"
+            ],
+            "tools": [
+              "set_parameter",
+              "set_skeleton",
+              "set_interface",
+              "create_part",
+              "add_sketch",
+              "add_extrude",
+              "add_shell",
+              "place_part",
+              "apply_interface",
+              "set_orientation"
+            ],
+            "assertions": [
+              {
+                "id": "box_long",
+                "kind": "size",
+                "part": "box",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "box_wide",
+                "kind": "size",
+                "part": "box",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "box_high",
+                "kind": "size",
+                "part": "box",
+                "axis": "Z",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "lid_long",
+                "kind": "size",
+                "part": "lid",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "lid_wide",
+                "kind": "size",
+                "part": "lid",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "clear",
+                "kind": "no_collisions"
+              },
+              {
+                "id": "goes_together",
+                "kind": "can_be_assembled"
+              },
+              {
+                "id": "checks_box",
+                "kind": "checks_pass",
+                "part": "box"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "First what the two parts share.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "hook_width",
+            "value": "6 mm"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "ground",
+            "plane": {
+              "plane": "XY"
+            },
+            "intent": "The box stands on it"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "rim",
+            "plane": {
+              "plane": "XY",
+              "offset_mm": 40
+            },
+            "intent": "The lid lies on the box there"
+          }
+        },
+        {
+          "tool": "set_interface",
+          "input": {
+            "name": "lid_snap",
+            "on": {
+              "skeleton": "rim"
+            },
+            "holes": [
+              {
+                "id": "left",
+                "at_mm": [
+                  -37,
+                  0
+                ],
+                "toward_deg": 180
+              },
+              {
+                "id": "right",
+                "at_mm": [
+                  37,
+                  0
+                ]
+              }
+            ],
+            "joint": {
+              "kind": "snap_fit",
+              "length_mm": 15,
+              "width_mm": {
+                "expr": "hook_width"
+              },
+              "undercut_mm": 1.2,
+              "use": "repeated",
+              "fit": "sliding"
+            },
+            "intent": "Two hooks under the lid hold it on the box"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The two parts, each with its side.",
+      "calls": [
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "box"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "box",
+            "id": "outline",
+            "intent": "The outline of the box",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "r",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "length_mm": 80,
+                  "width_mm": 50
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "box",
+            "id": "body",
+            "intent": "The box",
+            "profile": "outline",
+            "distance_mm": 40,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_shell",
+          "input": {
+            "part": "box",
+            "id": "hollow",
+            "intent": "Open at the top, 3 mm thick",
+            "open": [
+              {
+                "face": "body.end"
+              }
+            ],
+            "thickness_mm": 3
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "box",
+            "on": {
+              "skeleton": "ground"
+            },
+            "intent": "It stands on the ground"
+          }
+        },
+        {
+          "tool": "apply_interface",
+          "input": {
+            "part": "box",
+            "interface": "lid_snap",
+            "side": "base",
+            "id": "catches",
+            "intent": "The hooks of the lid spring in here",
+            "on": {
+              "face": "body.end"
+            }
+          }
+        },
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "lid"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "lid",
+            "id": "outline",
+            "intent": "The outline of the lid",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "r",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "length_mm": 80,
+                  "width_mm": 50
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "lid",
+            "id": "plate",
+            "intent": "Closes the box",
+            "profile": "outline",
+            "distance_mm": 3,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "apply_interface",
+          "input": {
+            "part": "lid",
+            "interface": "lid_snap",
+            "side": "attached",
+            "id": "hooks",
+            "intent": "They hold the lid on the box",
+            "on": {
+              "face": "plate.start"
+            }
+          }
+        },
+        {
+          "tool": "set_orientation",
+          "input": {
+            "part": "lid",
+            "face": "plate.end"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The box and its lid are built. The hooks and the catches share one set of sizes, so they always fit each other. The lid prints with its hooks up."
+    },
+    {
+      "text": "The width is one parameter, and the hooks and the catches both follow it.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "Hooks 9 mm wide, and the catches with them",
+            "steps": [
+              "Set the width of the hooks to 9 mm; both parts follow"
+            ],
+            "tools": [
+              "set_parameter"
+            ],
+            "assertions": [
+              {
+                "id": "box_long",
+                "kind": "size",
+                "part": "box",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "box_wide",
+                "kind": "size",
+                "part": "box",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "box_high",
+                "kind": "size",
+                "part": "box",
+                "axis": "Z",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "lid_long",
+                "kind": "size",
+                "part": "lid",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "lid_wide",
+                "kind": "size",
+                "part": "lid",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "clear",
+                "kind": "no_collisions"
+              },
+              {
+                "id": "goes_together",
+                "kind": "can_be_assembled"
+              },
+              {
+                "id": "checks_box",
+                "kind": "checks_pass",
+                "part": "box"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The new width.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "hook_width",
+            "value": "9 mm"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The hooks are 9 mm wide now, and the catches in the box got wider with them."
+    }
+  ]
+}

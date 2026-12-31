@@ -1,0 +1,82 @@
+# Two parts that share a snap fit (F-118, F-503): the hooks on the lid and the
+# catches in the box have to stay as wide as each other when the user changes
+# one number. The barbs reach into the walls, so `clear` fails without a catch
+# where each of them goes, and `assembled` says that the lid comes off again.
+# The underside of a barb hangs over, so the lid has no check of its print.
+id = "lid-that-snaps"
+group = "assembly"
+title = "A lid that snaps into a box, then with wider hooks"
+covers = ["F-118", "F-119", "F-503", "F-111", "F-107"]
+
+[[round]]
+say = "I need a box with a lid that snaps shut. The box is 80 mm long, 50 mm wide and 40 mm high outside, open at the top, and its floor and walls are 3 mm thick. It stands on the ground, its length along X, with its middle over X = 0 and Y = 0. The lid is a flat plate, 80 x 50 mm and 3 mm thick, that lies on the rim of the box. Two snap hooks under the lid go down into the box, flat against the inside of its two short walls, each in the middle of its wall. Each arm is 6 mm wide and 15 mm long down to the barb, and the barb reaches 1.2 mm past the arm into a catch in the wall. I will open it again and again, and it should go together with a sliding fit. I may want other hooks later: then the catches have to change along with them."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "placed"
+  mm = [80, 50, 40]
+  middles_mm = [[0, 0, 20]]
+
+  [[round.check]]
+  kind = "section"
+  part = "box"
+  axis = "Z"
+  at_mm = 5
+  mm = [80, 50]
+  area_mm2 = 744
+
+  [[round.check]]
+  kind = "feature"
+  part = "lid"
+  feature = "snap_fit"
+  with = { end = "hook", use = "repeated", length = 15, width = 6, undercut = 1.2 }
+
+  [[round.check]]
+  kind = "feature"
+  part = "box"
+  feature = "snap_fit"
+  with = { end = "catch", fit = "sliding", width = 6, undercut = 1.2 }
+
+  [[round.check]]
+  kind = "clear"
+
+  [[round.check]]
+  kind = "assembled"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "box"
+
+[[round]]
+say = "The hooks feel weak. Make them 9 mm wide."
+
+  [[round.check]]
+  kind = "placed"
+  mm = [80, 50, 40]
+  middles_mm = [[0, 0, 20]]
+
+  [[round.check]]
+  kind = "feature"
+  part = "lid"
+  feature = "snap_fit"
+  with = { end = "hook", use = "repeated", length = 15, width = 9, undercut = 1.2 }
+
+  [[round.check]]
+  kind = "feature"
+  part = "box"
+  feature = "snap_fit"
+  with = { end = "catch", fit = "sliding", width = 9, undercut = 1.2 }
+
+  [[round.check]]
+  kind = "clear"
+
+  [[round.check]]
+  kind = "assembled"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "box"

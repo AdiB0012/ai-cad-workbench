@@ -22,7 +22,7 @@ use acw_rules::test_piece::{self, Cut};
 use serde_json::{Value, json};
 
 use crate::gist::Graph;
-use crate::graph::{CrossPartRef, Feature, HoleAt, SnapEnd, SplitEnd};
+use crate::graph::{Feature, SnapEnd, SplitEnd};
 use crate::params::Evaluation;
 use crate::state::ProjectState;
 
@@ -122,15 +122,9 @@ fn other_name(id: &str) -> Option<String> {
     Some(format!("{joint}_{other}{number}"))
 }
 
-/// Whether both are pins or their holes at one interface.
+/// Whether both are at one interface.
 fn meet(a: &Feature, b: &Feature) -> bool {
-    let interface = |feature: &Feature| match feature {
-        Feature::Pin(pin) => match &pin.at {
-            HoleAt::CrossPart(CrossPartRef::Interface(on)) => Some(on.interface.clone()),
-            _ => None,
-        },
-        _ => None,
-    };
+    let interface = |feature: &Feature| feature.interface().map(|on| on.interface.clone());
     interface(a).is_some_and(|name| interface(b) == Some(name))
 }
 
