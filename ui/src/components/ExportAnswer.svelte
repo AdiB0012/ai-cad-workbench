@@ -10,7 +10,7 @@
   import type { BuildPlateView, ExportedOutline, SlicerSettings } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
-  import { piecesTooNear, plateKey, plateSupportNote, slicerMoveNote, type SupportNote, wayOnPlate } from '../lib/plates';
+  import { piecesTooNear, plateKey, plateSupportNote, moveBackNote, slicerMoveNote, type SupportNote } from '../lib/plates';
   import { supportSettings, supportTitle } from '../lib/slicing';
   import { madeForLine, targetLine } from '../lib/target';
   import ActionButton from './ActionButton.svelte';
@@ -90,7 +90,7 @@
     if (!file || !exported?.warnings.some((w) => w.code === 'MOVED_INTO_THE_WAY')) return null;
     if (plate) return slicerMoveNote(plate, core)?.text ?? null;
     const by = exported.measure.slicer_move_mm as [number, number] | undefined;
-    return by ? t('export.slicerMoves', { way: wayOnPlate([-by[0], -by[1]]) }) : null;
+    return by ? moveBackNote(by) : null;
   });
 
   // F-511: the slicer may move two pieces of a plate apart, or warn.

@@ -224,7 +224,13 @@ describe('what is wrong on a plate, in words', () => {
     });
     const blocked = note({ move_mm: [0, -11], in_the_way: [{ part: 'wheel', copy: 2 }] });
     expect(blocked?.blocks).toBe(true);
-    expect(blocked?.text).toContain('where the printer cannot print: Wheel #2. Move a piece,');
+    expect(blocked?.text).toContain('to the middle, as one: 11 mm to the front. There this would lie where the printer cannot print: Wheel #2. Move a piece,');
+    // One alone goes to the middle wherever it lies here, so it is moved back there.
+    const alone = plate([wheels[0]!], { in_slicer: { move_mm: [-6, 0], in_the_way: [{ part: 'wheel', copy: 1 }] }, printable: true });
+    expect(slicerMoveNote(alone, state)).toEqual({
+      text: 'The slicer moves it to the middle of the plate, where the printer cannot print all of it. Before you slice, move it 6 mm to the right there.',
+      blocks: true,
+    });
     // It gives no file while it cannot print as it lies here.
     expect(note({ move_mm: [0, -11], in_the_way: [] }, false)).toBeNull();
     // A side it does not move along is left out.

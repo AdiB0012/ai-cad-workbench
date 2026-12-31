@@ -4932,7 +4932,7 @@
   "plates.supportsHow": "Wählen Sie sie in der Objektliste des Slicers aus, auch jede Kopie eines Teils, und schalten Sie die Stützen dort ein. Für die ganze Platte eingeschaltet, stehen Stützen auch dort, wo keine nötig sind, und können in das nächste Stück hineinwachsen.",
   "plates.slicerMoves": "Öffnet der Slicer diese Platte, schiebt er alles darauf zusammen in die Mitte: {way}.",
   "plates.slicerMovesHow": "Ein Slicer behält Plätze nur aus seinen eigenen Projektdateien bei. Die Abstände zwischen den Stücken bleiben gleich.",
-  "plates.slicerBlocks": "Öffnet der Slicer diese Platte, schiebt er alles darauf zusammen in die Mitte. Dort läge dann, wo der Drucker nicht drucken kann: {pieces}. Verschieben Sie ein Stück oder ordnen Sie die Platten neu an.",
+  "plates.slicerBlocks": "Öffnet der Slicer diese Platte, schiebt er alles darauf zusammen in die Mitte: {way}. Dort läge dann, wo der Drucker nicht drucken kann: {pieces}. Verschieben Sie ein Stück oder ordnen Sie die Platten neu an.",
   "plates.toLeft": "{mm} mm nach links",
   "plates.toRight": "{mm} mm nach rechts",
   "plates.toFront": "{mm} mm nach vorn",

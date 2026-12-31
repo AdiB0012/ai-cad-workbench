@@ -4932,7 +4932,7 @@
   "plates.supportsHow": "Pick them in the slicer's list of objects, each copy of a part too, and turn supports on there. Turned on for the whole plate, supports also go where none are needed and can grow into the next piece.",
   "plates.slicerMoves": "When the slicer opens this plate, it moves everything on it to the middle, as one: {way}.",
   "plates.slicerMovesHow": "A slicer keeps places only from its own project files. The distances between the pieces stay the same.",
-  "plates.slicerBlocks": "When the slicer opens this plate, it moves everything on it to the middle, as one. There this would lie where the printer cannot print: {pieces}. Move a piece, or arrange the plates again.",
+  "plates.slicerBlocks": "When the slicer opens this plate, it moves everything on it to the middle, as one: {way}. There this would lie where the printer cannot print: {pieces}. Move a piece, or arrange the plates again.",
   "plates.toLeft": "{mm} mm to the left",
   "plates.toRight": "{mm} mm to the right",
   "plates.toFront": "{mm} mm to the front",

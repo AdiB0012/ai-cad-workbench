@@ -964,21 +964,39 @@ fn a_plate_says_where_the_slicer_moves_it() {
 /// ACW-265: what the app adds to a plate stays clear in the slicer too.
 #[test]
 fn what_joins_a_plate_stays_clear_where_the_slicer_moves_it() {
-    let (mut path, _) = project(&[("bar", 200.0, 10.0), ("cube", 30.0, 40.0)]);
-    arrange(&mut path, &[("bar", 1)]);
-    // At the right edge, so that a cube in the front left corner would make
-    // the slicer move both to the left, and the cube into the cutter's.
+    let sizes = [
+        ("bar", 200.0, 10.0),
+        ("cube", 30.0, 40.0),
+        ("slab", 148.0, 10.0),
+    ];
+    // The bar, 100 mm wide and 200 mm long, lies in the back right corner. So
+    // the slicer moves what joins it to the left and to the front: a cube
+    // beside the cutter's corner, or a slab as near to the middle of the plate
+    // as it goes, would come to lie on that corner.
     let place = json!({ "part": "bar", "copy": 1, "at_mm": [206.0, 156.0], "turn_deg": 90 });
-    done(&mut path, "change_plates", json!({ "place": place }));
-    let input = json!({ "pieces": [{ "part": "cube", "count": 9 }], "keep_plates": true });
-    done(&mut path, "arrange_plates", input);
-    let one_more = json!({ "place": { "part": "cube", "plate": 1 } });
-    done(&mut path, "change_plates", one_more);
-    for plate in now(&mut path) {
+    let joined = [
+        // "Put on a plate" looks for a place from the front left corner on.
+        (
+            "arrange_plates",
+            json!({ "pieces": [{ "part": "cube", "count": 1 }], "keep_plates": true }),
+        ),
+        // "One more" and "Move to plate" look from the middle on.
+        (
+            "change_plates",
+            json!({ "place": { "part": "slab", "plate": 1 } }),
+        ),
+    ];
+    for (tool, input) in joined {
+        let (mut path, _) = project(&sizes);
+        arrange(&mut path, &[("bar", 1)]);
+        done(&mut path, "change_plates", json!({ "place": place }));
+        done(&mut path, tool, input);
+        assert_eq!(on_plates(&path).len(), 1, "{tool}");
+        let plate = now(&mut path).remove(0);
+        assert_eq!(plate.pieces.len(), 2, "{tool}");
         let hit = plate.in_slicer.map(|there| there.in_the_way);
-        assert!(hit.is_none_or(|pieces| pieces.is_empty()));
+        assert!(hit.is_none_or(|pieces| pieces.is_empty()), "{tool}");
     }
-    assert!(on_plates(&path)[0].1.len() > 5, "{:?}", on_plates(&path));
 }
 
 /// The whole plate printed: what came out leaves it with a record for each
