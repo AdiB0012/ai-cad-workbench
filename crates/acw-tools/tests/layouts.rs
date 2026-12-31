@@ -856,6 +856,26 @@ fn the_proposed_components_fit_their_slots() {
     }
 }
 
+/// F-413: the 1:10 car offers the library's differential without proposing it,
+/// and says in the plan why it does not suit.
+#[test]
+fn the_rc_car_says_why_it_proposes_no_differential() {
+    for language in ["en", "de"] {
+        let mut bench = Bench::new(empty());
+        bench.done(
+            "start_layout",
+            json!({ "layout": RC_CAR, "language": language }),
+        );
+        let state = bench.state();
+        let mut slots = state.layout().slots.iter();
+        let slot = slots.find(|slot| slot.id == "differential").unwrap();
+        assert_eq!(slot.proposed, None);
+        let mut questions = state.plan().questions.iter();
+        let told = questions.any(|question| question.proposal.contains("HSP 02024"));
+        assert!(told, "{language}");
+    }
+}
+
 /// F-411: with the wheels the layout proposes in their slots, the car has the
 /// measures it was laid out with. Its lowest point is one of the bought parts
 /// while it has no plate.

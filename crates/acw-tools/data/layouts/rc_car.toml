@@ -267,9 +267,9 @@ flip = true
 offset = ["0 mm", "motor_l / 2", "0 mm"]
 
 # From the spur gear on the rear axle towards the left wheel, which it carries,
-# so it stays clear of the motor. None is proposed: the one in the library turns
-# through a bevel gear, for a motor that lies lengthwise. The user's own may be
-# entered as a gear that has the differential inside.
+# so it stays clear of the motor. None is proposed, and the question about it
+# says why the one in the library does not suit. The user's own may be entered
+# as a gear that has the differential inside.
 [[slots]]
 id = "differential"
 name = { en = "Differential", de = "Differenzial" }
@@ -578,7 +578,7 @@ blocks = ["axle_block_left", "axle_block_right"]
 [[questions]]
 id = "differential"
 question = { en = "Which differential goes into the rear axle?", de = "Welches Differenzial kommt in die Hinterachse?" }
-proposal = { en = "A bought ball differential made for the rear axle. Its balls sit in holes of the spur gear, so choose it before the spur gear is made. Without a differential both rear wheels always turn alike, and one of them slips in every corner.", de = "Ein gekauftes Kugeldifferenzial, das zur Hinterachse passt. Seine Kugeln sitzen in Löchern des Hauptzahnrads, also wählen Sie es, bevor das Hauptzahnrad gemacht wird. Ohne Differenzial drehen sich beide Hinterräder immer gleich, und eines rutscht in jeder Kurve." }
+proposal = { en = "A bought ball differential made for the rear axle. Its balls sit in holes of the spur gear, so choose it before the spur gear is made. Without a differential both rear wheels always turn alike, and one of them slips in every corner. The HSP 02024 in the component library does not suit this car: a bevel gear drives it, for a motor that lies lengthwise.", de = "Ein gekauftes Kugeldifferenzial, das zur Hinterachse passt. Seine Kugeln sitzen in Löchern des Hauptzahnrads, also wählen Sie es, bevor das Hauptzahnrad gemacht wird. Ohne Differenzial drehen sich beide Hinterräder immer gleich, und eines rutscht in jeder Kurve. Das HSP 02024 aus der Komponentenbibliothek passt nicht zu diesem Auto: Ein Kegelrad treibt es an, für einen Motor, der längs liegt." }
 cite = ["x12-specs", "differentials"]
 blocks = ["differential"]
 
