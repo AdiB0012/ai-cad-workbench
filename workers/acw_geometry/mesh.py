@@ -10,7 +10,8 @@ triangulation a shape already carries is dropped first, because the mesher
 keeps one that is fine enough, and the bytes would then depend on what was
 meshed before. The linear deflection is a share of the body's size, so a small part is as smooth
 on screen as a large one, with a floor for tiny parts. The mesh is for the
-viewport only; export uses its own, finer tolerances (F-702).
+viewport only; export uses its own, finer tolerances (F-702). Where the
+kernel leaves a free-form face further off than that, `closer.py` goes on.
 
 The file's layout is in the architecture, "Caches and meshes". Triangles
 are grouped by face, so a face is a range of triangles, and an edge is
@@ -46,7 +47,6 @@ from OCP.BRepAdaptor import BRepAdaptor_Curve2d
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepGProp import BRepGProp_Face
 from OCP.BRepLib import BRepLib_ToolTriangulatedShape
-from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepTools import BRepTools
 from OCP.gp import gp, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_REVERSED
@@ -55,6 +55,7 @@ from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.cache import sweep
+from acw_geometry.closer import mesh_closely
 from acw_geometry.naming import faces_of
 
 MAGIC = b"ACWM"
@@ -219,7 +220,7 @@ def tessellate(shape: TopoDS_Shape) -> Mesh:
 def arrays(shape: TopoDS_Shape) -> tuple[list[TopoDS_Face], Arrays]:
     """The faces of `shape` in the mesh's order, and its display mesh."""
     BRepTools.Clean_s(shape)
-    BRepMesh_IncrementalMesh(shape, deflection(shape), False, ANGULAR_RAD, False)
+    mesh_closely(shape, deflection(shape), ANGULAR_RAD)
     faces = faces_of(shape)
     positions: list[float] = []
     normals: list[float] = []

@@ -10,8 +10,10 @@ import math
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from test_bounds import barrel
+from test_closer import in_a_dent, lofted
 from test_component import MOTOR, SHOCK, component, screws
 from test_export import project
 from test_holes_patterns import circle, hole, linear
@@ -144,6 +146,18 @@ def test_a_bulge_that_reaches_a_wall_is_not_passed_over() -> None:
     block = [sketch("side", rect("e", -30.0, -20.0, -14.981, 20.0)), extrude("wall", "side", 30.0)]
     (one,) = found(barrel()["features"], block, at(), clearance_mm=0.0)
     assert (one["kind"], one["gap_mm"]) == ("gap", 0.0)
+
+
+def test_two_leaning_lofts_that_share_0_3_mm_in_a_dent_of_the_mesh_overlap() -> None:
+    # The second one stands half a turn round the line up its side, so that
+    # both have their dent at the same place (ACW-262).
+    foot, out, up = in_a_dent()
+    half = 2 * np.outer(up, up) - np.eye(3)
+    for deep, kind in ((0.3, "overlap"), (-0.3, "gap")):
+        there = {"rotation": half.tolist(), "move_mm": (foot - deep * out - half @ foot).tolist()}
+        (one,) = found(lofted("two"), lofted("two"), there)
+        assert one["kind"] == kind
+        assert one["deep_mm" if deep > 0 else "gap_mm"] == pytest.approx(0.3, abs=0.03)
 
 
 def test_a_part_wholly_inside_another_is_an_overlap() -> None:

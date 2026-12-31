@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
 import pytest
+from test_closer import lofted
 from test_component import SERVO, component
 from test_cut_piece import cut, piece
 from test_holes_patterns import circle, hole
@@ -110,6 +112,17 @@ def test_a_bought_part_is_a_detail_as_a_whole() -> None:
     params = part(*plate(), component(SERVO))
     [one] = asked(params, [0.0], small_mm=100.0)["cuts"]
     assert "c" in one["details"]
+
+
+def test_a_cut_through_a_leaning_loft_is_as_large_as_the_loft_there() -> None:
+    # The lofts through five circles of 20, 24, 18, 26 and 20 mm, 25 mm apart.
+    # The kernel's own mesh has dents of 0.5 mm there (ACW-262).
+    d = [20.0, 24.0, 18.0, 26.0, 20.0]
+    places = [6.0 * i for i in range(1, 16)]
+    for one in asked(part(*lofted("five")), places, "Z")["cuts"]:
+        i, share = divmod(one["at_mm"] / 25.0, 1.0)
+        across = d[int(i)] + (d[int(i) + 1] - d[int(i)]) * share
+        assert one["area_mm2"] == pytest.approx(math.pi * across**2 / 4, rel=0.007)
 
 
 def test_a_cut_beside_the_part_finds_nothing() -> None:

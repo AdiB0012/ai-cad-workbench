@@ -76,7 +76,6 @@ from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.GeomAbs import (
     GeomAbs_Cone,
     GeomAbs_Cylinder,
@@ -89,6 +88,7 @@ from OCP.TopAbs import TopAbs_REVERSED
 from OCP.TopLoc import TopLoc_Location
 from scipy.spatial.transform import Rotation
 
+from acw_geometry.closer import mesh_closely
 from acw_geometry.collide import NAMED, Item, _items, _length
 from acw_geometry.collide import request as parts_request
 from acw_geometry.mounting import SLACK_MM
@@ -400,7 +400,7 @@ class Skin:
         self.strays = min(max(STRAY_SHARE * across, STRAY_MM[0]), STRAY_MM[1])
         # On a copy: a finer mesh left on the item would change its pictures.
         copy = BRepBuilderAPI_Copy(item.shape, True, False).Shape()
-        BRepMesh_IncrementalMesh(copy, self.strays, False, STRAY_RAD, False)
+        mesh_closely(copy, self.strays, STRAY_RAD)
         nodes, normals, triangles, of, begins = [], [], [], [], [0]
         for number, face in enumerate(faces_of(copy)):
             points, corners = _triangles(face)
