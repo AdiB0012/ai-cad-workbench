@@ -20,6 +20,8 @@ use acw_tools::layouts::{self, layouts};
 use acw_tools::registry::Tool;
 use acw_tools::tools::add_ready_part::Language;
 use acw_tools::tools::start_layout::StartLayout;
+use acw_tools::tools::submit_plan::SubmitPlanInput;
+use acw_tools::verify::Depth;
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, Executor,
     Geometry, LibraryExecutor, MemoryLog, Phase, Registry, Request, Sinks, ToolError, Warning,
@@ -1265,6 +1267,17 @@ fn a_motor_mount_brings_the_motor_of_its_slot() {
                               { "expr": "motor_l / 2" }, 0] })
     };
 
+    // What the check at the end of a build says of a motor that the plan has
+    // in its slot.
+    let plan = json!({ "steps": ["Put in the motor"], "assertions": [],
+        "components": [{ "part": "motor", "component": MOTOR }] });
+    let plan: SubmitPlanInput = serde_json::from_value(plan).unwrap();
+    let planned = |bench: &mut Bench| {
+        let checks = bench.path.verify(&plan, Depth::Full, None).checks;
+        let motor = checks.into_iter().find(|check| check.id == "layout.motor");
+        motor.unwrap().detail
+    };
+
     let mut bench = started();
     make(&mut bench, "motor_mount", motor.clone());
     assert_eq!(held(&bench, "motor"), None);
@@ -1272,6 +1285,7 @@ fn a_motor_mount_brings_the_motor_of_its_slot() {
     assert_eq!(slot(&mut bench, "motor")["proposed"], MOTOR);
     bench.done("place_part", stands(0.0));
     assert_eq!(held(&bench, "motor").as_deref(), Some(MOTOR));
+    assert_eq!(planned(&mut bench), None);
     assert_eq!(bench.broken(), Vec::<String>::new());
     let full = slot(&mut bench, "motor");
     assert_eq!(
@@ -1301,6 +1315,13 @@ fn a_motor_mount_brings_the_motor_of_its_slot() {
     assert_eq!(
         empty["beside"],
         format!("{MOTOR} in motor_mount: it stands 3 mm beside the slot")
+    );
+    let why = planned(&mut bench).unwrap();
+    assert!(
+        why.starts_with(&format!(
+            "motor_mount holds {MOTOR}, but not at motor: it stands 3 mm beside the slot."
+        )),
+        "{why}"
     );
     assert_eq!(
         (empty.get("component"), empty.get("proposed")),
