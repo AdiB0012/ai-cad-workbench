@@ -200,6 +200,67 @@ mod tests {
         assert_eq!(view(&empty, &empty.params().evaluate()), None);
     }
 
+    /// The window offers no second component while a part holds one beside the
+    /// slot, so it has to be told of that one (`SlotView` in
+    /// `ui/src/lib/core/types.ts`).
+    #[test]
+    fn a_slot_shows_what_a_part_holds_for_it() {
+        const MOTOR: &str = "hobbywing-quicrun-3652sl-g2";
+        let motor = acw_rules::component::builtin_component(MOTOR).unwrap();
+        // The motor stands on a plate of 5 mm, which is as high as the slot.
+        let shown = |face: &str, stands: Value| {
+            let plate = json!({ "schema_version": 1, "part": "plate", "bodies": [], "features": [
+                { "id": "outline", "type": "sketch", "intent": "why", "on": { "plane": "XY" },
+                  "entities": [{ "id": "c", "circle": { "d": "50 mm" } }] },
+                { "id": "disc", "type": "extrude", "intent": "why", "profile": "outline",
+                  "distance": "5 mm", "operation": "new" },
+                { "id": "it", "type": "component", "intent": "why", "component": MOTOR,
+                  "on": { "face": face } }] });
+            let mut place = json!({ "part": "plate", "on": { "skeleton": "ground" } });
+            for (field, value) in stands.as_object().unwrap() {
+                place[field] = value.clone();
+            }
+            let change: ChangeSet = serde_json::from_value(json!({
+                "skeleton": {
+                    "ground": { "kind": "plane", "plane": "XY" },
+                    "deck": { "kind": "plane", "plane": "XY", "offset": "5 mm" }
+                },
+                "layout": { "id": "stand", "name": "Stand", "rules": [], "slots": [
+                    { "id": "motor", "name": "Motor", "kinds": ["motor_brushless"],
+                      "place": { "part": "motor", "on": { "skeleton": "deck" } } }] },
+            }))
+            .unwrap();
+            let change = change
+                .set_component(MOTOR, serde_json::to_value(&motor).unwrap())
+                .set_part("plate", plate)
+                .set_placement("plate", serde_json::from_value(place).unwrap());
+            let mut state = ProjectState::new();
+            state.apply(&change).unwrap();
+            let slot = json!(view(&state, &state.params().evaluate()).unwrap().slots[0]);
+            ["component", "brought_by", "beside"].map(|field| slot[field].clone())
+        };
+        let full = [json!(MOTOR), json!("plate"), Value::Null];
+        assert_eq!(shown("disc.end", json!({})), full);
+        let beside = |why: Value| {
+            let mut beside = json!({ "component": MOTOR, "part": "plate" });
+            let fields = beside.as_object_mut().unwrap();
+            fields.extend(why.as_object().unwrap().clone());
+            [Value::Null, Value::Null, beside]
+        };
+        assert_eq!(
+            shown("disc.end", json!({ "offset": ["3 mm", "0 mm", "0 mm"] })),
+            beside(json!({ "why": "off", "off_mm": 3.0 }))
+        );
+        assert_eq!(
+            shown("disc.end", json!({ "turn": ["0 deg", "0 deg", "30 deg"] })),
+            beside(json!({ "why": "turned" }))
+        );
+        assert_eq!(
+            shown("disc.side[c]", json!({})),
+            beside(json!({ "why": "unseen" }))
+        );
+    }
+
     #[test]
     fn a_change_names_the_rules_that_go_and_come_back() {
         let (kept, gone) = (state("180 mm", None), state("180 mm", Some("Wide tyres")));

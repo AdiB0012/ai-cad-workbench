@@ -1317,13 +1317,28 @@ fn a_motor_mount_brings_the_motor_of_its_slot() {
         empty["beside"],
         format!("{MOTOR} in motor_mount: it stands 3 mm beside the slot")
     );
-    let why = planned(&mut bench).unwrap();
-    assert!(
-        why.starts_with(&format!(
-            "motor_mount holds {MOTOR}, but not at motor: it stands 3 mm beside the slot."
-        )),
-        "{why}"
+    let says = |bench: &mut Bench, why: &str, mend: &str| {
+        let said = planned(bench).unwrap();
+        let wants = format!("motor_mount holds {MOTOR}, but not at motor: {why}");
+        assert!(said.starts_with(&wants) && said.ends_with(mend), "{said}");
+    };
+    says(
+        &mut bench,
+        "it stands 3 mm beside the slot. ",
+        "Move motor_mount by that much",
     );
+    let mut round = stands(0.0);
+    round["turn_deg"] = json!([0, 0, 180]);
+    bench.done("place_part", round);
+    let mend = format!("Turn motor_mount, or {MOTOR} in it");
+    says(&mut bench, "it is turned another way", &mend);
+    // On a side of the foot nobody knows where it is, and no other place for
+    // the mount changes that.
+    let on = |face: &str| json!({ "part": "motor_mount", "id": "motor", "set": { "on": { "face": face } } });
+    bench.done("set_feature", on("foot.side[outline.north]"));
+    says(&mut bench, "it lies on a face", "or such a face");
+    bench.done("set_feature", on("wall.start"));
+    bench.done("place_part", stands(3.0));
     assert_eq!(
         (empty.get("component"), empty.get("proposed")),
         (None, None)
