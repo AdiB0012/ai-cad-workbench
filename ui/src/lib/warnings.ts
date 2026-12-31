@@ -76,6 +76,8 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
       return say('warn', t('warning.license.label'), t('warning.license.text', names));
     case 'DOES_NOT_FIT':
       return say('warn', t('warning.plate.label'), t('export.doesNotFit'));
+    case 'MOVED_INTO_THE_WAY':
+      return say('warn', t('warning.slicerMoves.label'), t('warning.slicerMoves.text', names));
     case 'LAYOUT_RULE': {
       // The core names the rule by its id, and the project has its sentence.
       const rule = layout?.rules.find((r) => r.id === reference)?.text;

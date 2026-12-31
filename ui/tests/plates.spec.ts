@@ -205,6 +205,49 @@ test('writes one file for the slicer per plate and opens it there (F-511, F-509)
   await expect(bar(page, 1)).not.toContainText('Exported');
 });
 
+test('says where the slicer moves a plate laid out by hand (F-511, F-509)', async ({ page }, info) => {
+  const { errors } = await openPrep(page);
+  await tool(page, 'Plate').click();
+  await expect(canvas(page)).toHaveAttribute('data-pieces', '5');
+  // What the app arranges lies in the middle already.
+  const moves = bar(page, 1).locator('[data-slicer-moves]').or(bar(page, 2).locator('[data-slicer-moves]'));
+  await expect(moves).toHaveCount(0);
+  await show(page, 2);
+  await expect(canvas(page)).toHaveAttribute('data-pieces', '1');
+  await expect(moves).toHaveCount(0);
+
+  /** Puts a wheel where the user types it, along Y first. */
+  const put = async (copy: number, at: [number, number]) => {
+    for (const i of [1, 0]) {
+      const box = piece(page).getByRole('textbox', { name: `Middle of Wheel #${copy} along ${'XY'[i]}, in mm` });
+      await box.fill(String(at[i]));
+      await box.press('Enter');
+      await expect.poll(async () => (await middles(page))[`wheel ${copy}`]![i]).toBe(at[i]);
+    }
+  };
+  await row(page, 2, 'wheel').getByRole('button').click();
+  await put(4, [45, 74.5]);
+  await expect(moves).toHaveText('When the slicer opens this plate, it moves everything on it to the middle, as one: 83 mm to the right and 53.5 mm to the back.');
+  await expect(moves).toHaveAttribute('data-slicer-moves', 'clear');
+
+  // As wide as the plate and at its back: moved to the middle, the left one
+  // lies on the corner the printer cannot reach.
+  await piece(page).getByRole('button', { name: 'One more' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-pieces', '2');
+  const [x, y] = (await middles(page))['wheel 5']!;
+  const box = (await canvas(page).boundingBox())!;
+  const at = await onScreen(page, [x!, y!, 40]);
+  await page.mouse.click(box.x + at[0]!, box.y + at[1]!);
+  await put(5, [211, 211]);
+  await expect(moves).toHaveAttribute('data-slicer-moves', 'blocks');
+  await expect(moves).toContainText('There this would lie where the printer cannot print: Wheel #4. Move a piece, or arrange the plates again.');
+  await page.screenshot({ path: info.outputPath('plate-moved.png') });
+  // It prints as it lies here, so it has a file, whose row says the same.
+  await bar(page, 2).getByRole('button', { name: 'Export 3MF' }).click();
+  await expect(plate(page, 2).locator('[data-slicer-moves]')).toContainText('where the printer cannot print: Wheel #4');
+  expect(errors).toEqual([]);
+});
+
 test('names what to set for the supports, and the parts the slicer gave none (F-511, F-510)', async ({ page }, info) => {
   await openPrep(page);
   await hangsOver(page, 'nose');

@@ -6,7 +6,7 @@
 import type { BuildPlateView, PartPieces, PieceId, PieceView, PlateSlicing, SlicedPart, ToolWarning } from './core';
 import type { CoreState } from './core-state.svelte';
 import { listed } from './fits';
-import { t } from './i18n/index.svelte';
+import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
 import { isBare } from './slicing';
 import type { View } from './view.svelte';
@@ -118,6 +118,34 @@ export function plateNotes(plate: BuildPlateView, core: CoreState): PlateNote[] 
     }
   }
   return [...notes.values()].sort((a, b) => Number(b.stops) - Number(a.stops));
+}
+
+/** How far something moves on a plate, in words: "2.9 mm to the left and 48.3 mm to the back". */
+export function wayOnPlate([x, y]: [number, number]): string {
+  const number = new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 });
+  const along = (by: number, back: MessageKey, on: MessageKey) => {
+    const mm = number.format(Math.abs(by));
+    return mm === '0' ? [] : [t(by < 0 ? back : on, { mm })];
+  };
+  return listed([...along(x, 'plates.toLeft', 'plates.toRight'), ...along(y, 'plates.toFront', 'plates.toBack')]);
+}
+
+/** What to do about one part that the slicer moves by `by_mm` to where the printer cannot print all of it: move it back there. */
+export const moveBackNote = ([x, y]: [number, number]): string => t('export.slicerMoves', { way: wayOnPlate([-x, -y]) });
+
+/**
+ * What the slicer does with the places on `plate` when it opens its file, or
+ * `null` when it leaves them (F-509). `blocks` tells a move that puts a piece
+ * where the printer cannot print. None for a plate that cannot print as it
+ * lies here, since it gives no file.
+ */
+export function slicerMoveNote({ in_slicer: there, pieces, printable }: BuildPlateView, core: CoreState): { text: string; blocks: boolean } | null {
+  if (!there || printable === false) return null;
+  const way = wayOnPlate(there.move_mm);
+  if (there.in_the_way.length === 0) return { text: t('plates.slicerMoves', { way }), blocks: false };
+  // A piece alone goes to the middle wherever it lies here.
+  if (pieces.length === 1) return { text: moveBackNote(there.move_mm), blocks: true };
+  return { text: t('plates.slicerBlocks', { way, pieces: listed(there.in_the_way.map((piece) => pieceName(piece, core))) }), blocks: true };
 }
 
 /** What to do about supports in the slicer's own window, and how, where there is more to say than to turn them on. */

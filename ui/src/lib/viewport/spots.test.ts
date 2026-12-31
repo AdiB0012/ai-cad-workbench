@@ -1,15 +1,20 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { boxMesh } from '../core/mock-mesh';
-import type { Vec3 } from './cover';
+import { Cover, type Vec3 } from './cover';
 import { parseMesh, type ParsedMesh } from './mesh';
 import { edgeSpots, faceSpots } from './spots';
 
-/** A plate with a hole through its middle, 60 × 40 × 6 mm from the origin, as the geometry worker wrote it. */
-function plateWithHole(): ParsedMesh {
-  const bytes = readFileSync(new URL('./fixtures/plate-with-hole.bin', import.meta.url));
+/** A mesh as the geometry worker wrote it. */
+function fixture(name: string): ParsedMesh {
+  const bytes = readFileSync(new URL(`./fixtures/${name}.bin`, import.meta.url));
   return parseMesh(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 }
+
+/** A plate with a hole through its middle, 60 × 40 × 6 mm from the origin. */
+const plateWithHole = () => fixture('plate-with-hole');
+/** A block of 60 × 40 × 20 mm from the origin with a hole of 3.4 mm through its middle, as a screw M3 goes through. */
+const blockWithNarrowHole = () => fixture('block-with-narrow-hole');
 
 const near = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 /** The mesh's face of these triangles that looks along `way` everywhere, or the round one. */
@@ -45,6 +50,34 @@ describe('faceSpots', () => {
     for (const { at } of faceSpots(mesh, top)) {
       expect(Math.hypot(at[0] - x!, at[1] - y!)).toBeGreaterThan(radius * 0.9);
     }
+  });
+
+  it('lie at the mouth of a narrow hole too, all of its wall that shows from a corner of the view', () => {
+    const mesh = blockWithNarrowHole();
+    const wall = faceBy(mesh, (normals) => normals.every((n) => Math.abs(n[2]) < 0.01) && new Set(normals.map((n) => n[0].toFixed(1))).size > 2);
+    const cover = new Cover(mesh);
+    /** The spots of the wall that show from `eye`. */
+    const seen = (eye: Vec3) =>
+      faceSpots(mesh, wall).filter(({ at, normal }) => {
+        const way = at.map((c, i) => c - eye[i]!);
+        return normal!.reduce((sum, n, i) => sum + n * way[i]!, 0) < 0 && !cover.crosses(eye, at, 0.9995);
+      });
+    for (const eye of [[230, -180, 210], [-170, 220, 210], [230, -180, -190]] as Vec3[]) {
+      const mouth = eye[2] > 0 ? 20 : 0;
+      expect(seen(eye).length, eye.join()).toBeGreaterThan(2);
+      for (const { at } of seen(eye)) expect(Math.abs(at[2] - mouth)).toBeLessThan(2.4);
+    }
+    // From the side the block hides all of it.
+    expect(seen([30, -300, 10])).toEqual([]);
+    // One that looks into the hole is still pointed at inside it, not at its rim.
+    expect(Math.abs(seen([30, 20, 300])[0]!.at[2] - 10)).toBeLessThan(5);
+  });
+
+  it('are none on a face that something covers up to its rim', () => {
+    const mesh = parseMesh(boxMesh([0, 0, 0], [60, 40, 6]));
+    const lid = new Cover(parseMesh(boxMesh([0, 0, 6], [60, 40, 10])));
+    const eye: Vec3 = [230, -180, 210];
+    expect(faceSpots(mesh, 1).filter(({ at }) => !lid.crosses(eye, at, 0.9995))).toEqual([]);
   });
 
   it('has none for a face the mesh does not have', () => {

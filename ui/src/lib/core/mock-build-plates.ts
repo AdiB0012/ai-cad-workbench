@@ -5,7 +5,7 @@
 // may need a plate less.
 import { isMade } from '../references';
 import type { MockBox } from './mock-mesh';
-import type { BuildPlatesView, BuildPlateView, OnPlate, PartView, PieceId, PlateArea, Pose, TargetView, Vec3 } from './types';
+import type { BuildPlatesView, BuildPlateView, InSlicer, OnPlate, PartView, PieceId, PlateArea, Pose, TargetView, Vec3 } from './types';
 
 /** A piece where it lies: the middle of its box, and its turn about Z. */
 export interface MockPiece extends PieceId {
@@ -41,6 +41,8 @@ const ZONE_APART_MM = 1;
 const HAIR_MM = 0.01;
 /** A part may grow by this much before two pieces count as too near. */
 const PLAY_MM = 0.5;
+/** A slicer may move a plate by this much before anyone says so. */
+const MOVED_MM = 0.1;
 const NOISE = 1e-6;
 
 type Two = [number, number];
@@ -212,12 +214,26 @@ export function mockArrange(
   return { plates: kept(plates), measure: { plates: counted(plates, laying), left } };
 }
 
+/** How far what lies on a plate is from its middle, as one: a slicer moves it there. */
+const toMiddle = (rects: Rect[], area: PlateArea): Two =>
+  [0, 1].map((i) => (area.size_mm[i]! - Math.min(...rects.map((r) => r.low[i]!)) - Math.max(...rects.map((r) => r.high[i]!))) / 2) as Two;
+const movedBy = ({ low, high }: Rect, [dx, dy]: Two): Rect => ({ low: [low[0] + dx, low[1] + dy], high: [high[0] + dx, high[1] + dy] });
+
+/** Where a slicer moves the pieces of a plate, and what then lies where the printer cannot print. */
+function inSlicer(pieces: MockPiece[], laying: Laying, area: PlateArea): InSlicer | null {
+  const all = pieces.map(({ part, copy, ...at }) => ({ id: { part, copy }, rect: lyingOn([{ part, copy, ...at }], laying)[0]?.rect }));
+  const rects = all.flatMap(({ rect }) => rect ?? []);
+  const by = toMiddle(rects, area).map((v) => Math.round(v * 100) / 100) as Two;
+  if (rects.length < all.length || by.every((v) => Math.abs(v) < MOVED_MM)) return null;
+  return { move_mm: by, in_the_way: all.filter(({ rect }) => outside(movedBy(rect!, by), area, HAIR_MM)).map(({ id }) => id) };
+}
+
 /** Moves what lies on `plate` to its middle, as one, unless a zone is in the way. */
 function middle(plate: MockBuildPlate, laying: Laying): void {
   const area = laidOf(laying, plate.pieces[0]!.part)!.plate;
   const rects = lyingOn(plate.pieces, laying).map(({ rect }) => rect);
-  const [dx, dy] = [0, 1].map((i) => (area.size_mm[i]! - Math.min(...rects.map((r) => r.low[i]!)) - Math.max(...rects.map((r) => r.high[i]!))) / 2) as Two;
-  if (rects.some(({ low, high }) => outside({ low: [low[0] + dx, low[1] + dy], high: [high[0] + dx, high[1] + dy] }, area, ZONE_APART_MM))) return;
+  const [dx, dy] = toMiddle(rects, area);
+  if (rects.some((rect) => outside(movedBy(rect, [dx, dy]), area, ZONE_APART_MM))) return;
   for (const piece of plate.pieces) {
     piece.x += dx;
     piece.y += dy;
@@ -348,6 +364,7 @@ export function mockBuildPlates(
       supports: waits ? null : shown.some(({ part }) => laying.supports(part)),
       printable: waits ? null : shown.every((p) => p.pose !== null && !p.in_the_way.some(({ what }) => what !== 'too_near')),
       prepared: prepared.has(mockPlateKey(plate, versionOf)),
+      in_slicer: inSlicer(plate.pieces, laying, area),
     };
   });
   const parts = laying.parts
