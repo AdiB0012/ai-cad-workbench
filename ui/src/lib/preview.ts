@@ -213,6 +213,11 @@ function interfaceRows({ name, change, fields }: InterfaceChange, t: Translate):
       const middle = (value: InputValue) => at(value) ?? '0, 0';
       return { label: t('preview.interfaceMiddle', { name }), before: middle(field.before), after: middle(field.after), note: null };
     }
+    // The way a hook, a tail or a guide points, which is 0 unless it says otherwise.
+    if (field.field.startsWith('toward_deg.')) {
+      const way = (value: InputValue) => fieldText('toward_deg', value ?? 0, t);
+      return { label: t('preview.interfaceWay', { name, hole: field.field.slice('toward_deg.'.length) }), before: way(field.before), after: way(field.after), note: null };
+    }
     if (!field.field.startsWith('holes.')) return fieldRow(label, field, t);
     // One hole of the pattern: where it lies, from that middle.
     const [before, after] = [at(field.before), at(field.after)];

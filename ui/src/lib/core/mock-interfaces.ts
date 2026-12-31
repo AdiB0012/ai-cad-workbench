@@ -23,7 +23,9 @@ type Input = Record<string, InputValue>;
 type Side = { interface: string; item: 'hole_points'; side: InterfaceSide };
 
 const map = (f: (i: 0 | 1 | 2) => number): Vec3 => [f(0), f(1), f(2)];
-const holesOf = (input: Input) => (input.holes ?? []) as { id: string; at_mm: InputValue[] }[];
+const holesOf = (input: Input) => (input.holes ?? []) as { id: string; at_mm: InputValue[]; toward_deg?: InputValue }[];
+/** Whether what stands at a place of the joint points a way. */
+const points = (joint: InputValue | undefined) => !['screws', 'pins'].includes(String((joint as Input | undefined)?.kind ?? 'screws'));
 
 /** The side of an interface `feature` takes, or `null`. */
 function sideOf({ inputs }: FeatureView): Side | null {
@@ -48,14 +50,16 @@ function takenBy(name: string, parts: PartView[]): InterfaceView['taken'] {
 }
 
 /** Where each hole of an interface lies in the project, or why it lies nowhere. */
-function holesAt(input: Input, layout: MockLayout, parameters: ParameterView[]): { id: string; at_mm: Vec3 }[] | string {
+function holesAt(input: Input, layout: MockLayout, parameters: ParameterView[]): InterfaceView['holes'] | string {
   const lies = middleOf(input, layout, parameters);
   if (typeof lies === 'string') return lies;
   const out = [];
-  for (const { id, at_mm } of holesOf(input)) {
+  for (const { id, at_mm, toward_deg = 0 } of holesOf(input)) {
     const [x, y] = at_mm.map((value) => resolve(value, parameters));
     if (x == null || y == null) return unread(`holes[${id}].at_mm`);
-    out.push({ id, at_mm: map((i) => lies.point[i] + lies.x[i] * x + lies.y[i] * y) });
+    const way = ((resolve(toward_deg, parameters) ?? 0) * Math.PI) / 180;
+    const toward = points(input.joint) && { toward: map((i) => lies.x[i] * Math.cos(way) + lies.y[i] * Math.sin(way)) };
+    out.push({ id, at_mm: map((i) => lies.point[i] + lies.x[i] * x + lies.y[i] * y), ...toward });
   }
   return out;
 }
@@ -98,11 +102,22 @@ export function seatedParts(parts: PartView[], layout: MockLayout, around: Aroun
   });
 }
 
-/** What the side of a joint has, as the inputs of the hole or the pin that makes it. */
-function madeBy(joint: Input, side: InterfaceSide): { kind: 'hole' | 'pin'; inputs: Input } {
-  if (joint.kind === 'screws') return { kind: 'hole', inputs: { kind: side === 'base' ? 'clearance' : joint.into!, size: joint.size! } };
-  const { diameter_mm, length_mm, fit } = joint as Record<'diameter_mm' | 'length_mm' | 'fit', InputValue>;
-  return { kind: 'pin', inputs: { end: side === 'base' ? 'hole' : 'pin', diameter_mm, length_mm, fit } };
+/** The feature that makes each joint but screws, and what its two ends are called: in the base, on the attached part. */
+const ENDS: Record<string, { kind: string; ends: [string, string]; more?: Input }> = {
+  pins: { kind: 'pin', ends: ['hole', 'pin'] },
+  snap_fit: { kind: 'snap_fit', ends: ['catch', 'hook'] },
+  dovetail: { kind: 'dovetail', ends: ['slot', 'tail'] },
+  // The core makes a second feature for what clicks in.
+  slide_catch: { kind: 'dovetail', ends: ['slot', 'tail'] },
+  v_guide: { kind: 'split_joint', ends: ['socket', 'plug'], more: { shape: 'v' } },
+};
+
+/** What the side of a joint has, as the inputs of the feature that makes it. */
+function madeBy(joint: Input, side: InterfaceSide): { kind: string; inputs: Input } {
+  const { kind: name, ...sizes } = joint;
+  const made = ENDS[String(name)];
+  if (!made) return { kind: 'hole', inputs: { kind: side === 'base' ? 'clearance' : joint.into!, size: joint.size! } };
+  return { kind: made.kind, inputs: { end: made.ends[side === 'base' ? 0 : 1], ...sizes, ...made.more } };
 }
 
 /** `set_interface@1`: an interface comes, changes or goes, and what takes a side of it follows. */
@@ -136,6 +151,12 @@ export function mockSetInterface(args: Input, layout: MockLayout, { parts, param
   const joint = input.joint as Input | undefined;
   if (joint?.kind === 'screws' && !/^M(2|2\.5|3|4|5|6)$/.test(String(joint.size))) {
     return { code: 'INVALID_INPUT', message: `no screw of size "${String(joint.size)}"; the app knows M2, M2.5, M3, M4, M5 and M6`, field: 'joint.size' };
+  }
+  const [before, after] = [(was?.input.joint as Input | undefined)?.kind, joint?.kind];
+  const first = taken.find((t) => t.side !== null);
+  if (first && before !== after) {
+    const message = `${first.feature} of ${first.part} makes what "${name}" asks for now, ${String(before)}, and each kind of joint has features of its own: delete the features that take a side of it first`;
+    return { code: 'INVALID_INPUT', message, part: first.part, field: after === undefined ? 'holes' : 'joint.kind' };
   }
   const element = layout.skeleton[String((input.on as Input | undefined)?.skeleton)];
   if (element && !element.input.plane) {
@@ -177,11 +198,12 @@ export function mockTakeSide(args: Input, layout: MockLayout): { tool: string; i
   return { tool: `add_${kind}`, input: { ...more, face, ...inputs, at: { interface: name!, item: 'hole_points', side } }, layout: next };
 }
 
-/** The preview's interfaces: each one that differs, with a hole that moves as one field (F-205). */
+/** The preview's interfaces: each one that differs, with a hole that moves as one field, and the way it points as another (F-205). */
 export function mockInterfaceChanges(before: InterfaceView[], after: InterfaceView[]): InterfaceChange[] {
   const flat = ({ input: { holes: _, ...rest }, input }: InterfaceView): Input => ({
     ...rest,
     ...Object.fromEntries(holesOf(input).map(({ id, at_mm }) => [`holes.${id}`, at_mm])),
+    ...Object.fromEntries(holesOf(input).flatMap(({ id, toward_deg }) => (toward_deg === undefined ? [] : [[`toward_deg.${id}`, toward_deg]]))),
   });
   return pairs(before, after, (i) => i.name).flatMap(([name, was, now]): InterfaceChange[] => {
     const fields = was && now ? mockFieldChanges(flat(was), flat(now)) : [];

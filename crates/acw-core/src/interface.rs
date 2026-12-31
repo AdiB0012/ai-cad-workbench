@@ -370,6 +370,22 @@ impl Made<'_> {
     }
 }
 
+/// The fields of a part's `feature` that an interface gives it, by their names
+/// in the graph: those of a feature at its places. None for any other.
+pub fn held(feature: &Value) -> &'static [&'static str] {
+    if feature["at"].get("interface").is_none() {
+        return &[];
+    }
+    match feature["type"].as_str() {
+        Some("hole") => &["kind", "size"],
+        Some("pin") => &["end", "fit", "diameter", "length"],
+        Some("snap_fit") => &["end", "use", "fit", "length", "width", "undercut"],
+        Some("dovetail") => &["end", "fit", "sloped", "length", "depth", "width"],
+        Some("split_joint") => &["shape", "end", "fit", "length", "width"],
+        _ => &[],
+    }
+}
+
 /// How long the ridge beside a sliding joint's tail is, as a feature writes
 /// it ([`CATCH_LENGTH_MM`]).
 pub const CATCH_LENGTH: &str = "8 mm";
@@ -496,7 +512,7 @@ impl Joint {
     }
 
     /// Its lengths, by their fields.
-    fn sizes(&self) -> Vec<(&'static str, &Quantity)> {
+    pub fn sizes(&self) -> Vec<(&'static str, &Quantity)> {
         match self {
             Self::Screws { .. } => Vec::new(),
             Self::Pins {
@@ -606,10 +622,15 @@ pub struct Spot {
 }
 
 impl Spot {
+    /// The way it points in the interface's plane, of length 1.
+    pub fn toward(&self) -> [f64; 2] {
+        shape::direction(self.toward_deg)
+    }
+
     /// The place `ahead` further the way it points, and `right` to the right
     /// of that, seen from the side the interface looks to.
     pub fn moved(&self, ahead: f64, right: f64) -> [f64; 2] {
-        let [x, y] = shape::direction(self.toward_deg);
+        let [x, y] = self.toward();
         let [u, v] = self.at;
         [
             to_nm(u + ahead * x + right * y),

@@ -2236,7 +2236,7 @@ export interface Frame {
   kind: 'plane' | 'axis' | 'point' | 'space';
   /** Where it is. Of a space, the middle of its floor. */
   point: Vec3;
-  /** The way a plane faces or an axis runs, of length 1. A point and a space have none. */
+  /** The way a plane faces or an axis runs, of length 1. A point of the skeleton and a space have none. */
   direction?: Vec3;
   /** How long a space is along X, Y and Z. Nothing else has a size. */
   size?: Vec3;
@@ -2269,8 +2269,11 @@ export interface InterfaceView {
   name: string;
   /** Its values as `set_interface@1` takes them, without the name. */
   input: Record<string, InputValue>;
-  /** Where each of its holes lies in the project. None while its values do not evaluate. */
-  holes: { id: string; at_mm: Vec3 }[];
+  /**
+   * Where each of its holes lies in the project, and the way a hook, a tail
+   * or a guide points there. None while its values do not evaluate.
+   */
+  holes: { id: string; at_mm: Vec3; toward?: Vec3 }[];
   /** Each feature that takes a side of it, or draws its outline, which has no side. */
   taken: { part: string; feature: string; side: InterfaceSide | null }[];
   /** Why it lies nowhere. */
@@ -2838,7 +2841,7 @@ export interface ElementChange {
 export interface InterfaceChange {
   name: string;
   change: 'added' | 'changed' | 'removed';
-  /** Each value written otherwise, and each hole as `holes.<id>`. */
+  /** Each value written otherwise, each hole as `holes.<id>` and the way it points as `toward_deg.<id>`. */
   fields: FieldChange[];
 }
 

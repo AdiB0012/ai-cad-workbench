@@ -33,8 +33,8 @@ pub enum Item {
 pub struct ApplyInterfaceInput {
     pub part: Id,
     pub interface: Id,
-    /// base: screws pass through it, or pins go into it. attached: it holds
-    /// them.
+    /// base: what joins them goes through or into it. attached: it holds
+    /// that.
     pub side: Side,
     /// holes when left out; outline is a sketch to extrude.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,8 +74,13 @@ impl Validate for ApplyInterfaceInput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SideMeasure {
-    /// What the feature is: hole, pin or sketch.
+    /// What the feature is: hole, pin, snap_fit, dovetail, split_joint or
+    /// sketch.
     pub made: String,
+    /// A second feature the joint needs: the ridge of a slide_catch, or its
+    /// groove.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<String>,
     /// The ids of the interface's holes it has.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holes: Vec<String>,
@@ -85,9 +90,13 @@ pub struct SideMeasure {
     /// The diameter built, by the fit table for a hole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub d_mm: Option<f64>,
-    /// How deep a blind hole goes, or how far a pin stands out.
+    /// How deep a blind hole, a slot or a catch goes, or how far a pin, a
+    /// tail or a hook's arm stands out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth_mm: Option<f64>,
+    /// How thick a hook's arm is, by the part's material.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thickness_mm: Option<f64>,
     /// Where the numbers came from, such as default:bambu-lab-p1s/petg.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit_source: Option<String>,
@@ -120,7 +129,7 @@ impl Tool for ApplyInterface {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Give a part its side of an interface (F-118): the holes or pins of its joint, sized by the part's fit table, or its outline as a sketch. The app works out where they lie, and both follow set_interface.",
+        summary: "Give a part its side of an interface (F-118): what its joint needs, sized by the part's fit table, or its outline as a sketch. The app works out where they lie, and both follow set_interface.",
         requirements: &["F-118", "F-503"],
         errors: &FEATURE_ERRORS,
     };

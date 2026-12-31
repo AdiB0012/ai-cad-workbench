@@ -12,7 +12,7 @@ import { selectedComponent, type Placed } from './swap';
 import { boughtKey, boughtName } from './gist';
 import { t } from './i18n/index.svelte';
 import { lifecycleLabel } from './lifecycle';
-import { interfaceFields, interfaceWord, jointWord, outlineWord, sideWord } from './interfaces';
+import { interfaceFields, interfaceWord, jointSizes, jointWord, outlineWord, sideWord } from './interfaces';
 import { anchorName, calledAt, FACE, jointFields, jointName, rangeWords } from './moving';
 import { massLine } from './mass';
 import { featureName, partName, pathName, placeName } from './names.svelte';
@@ -200,6 +200,7 @@ function shared(core: CoreState, one: InterfaceView): Inspected {
         ...tripleLines('interface.middle', fields.at, ' mm', true),
         ...(Number(fields.turn) === 0 ? [] : ([[t('layout.turn'), quantityText(fields.turn, '°')]] as Line[])),
         ...(word ? ([[t('interface.joint'), `${interfaceWord(one)}, ${word}`]] as Line[]) : []),
+        ...jointSizes(one),
         ...(outline ? ([[t('interface.outline'), outline]] as Line[]) : []),
       ],
       edit: `layout.interface.${one.name}`,

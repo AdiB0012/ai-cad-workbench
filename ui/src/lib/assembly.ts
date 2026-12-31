@@ -233,8 +233,9 @@ export function placeCall({ part, component, stands, length, place, held, face, 
  * The skeleton as the viewport draws it: each element where it is, the one
  * a form has open in the accent colour, and where a waiting change puts an
  * element, in the accent colour too (F-205). The holes of the interface
- * whose form is open are marked by their names (F-118), and so is the axis
- * of the joint `moving`, or the point a ball swings about (F-111).
+ * whose form is open are marked by their names, with an arrow where a hook
+ * or a tail points (F-118), and so is the axis of the joint `moving`, or the
+ * point a ball swings about (F-111).
  */
 export function skeletonMarks(core: CoreState, view: View, moving: JointView | null = null): SkeletonMark[] {
   const changes = core.pendingChange?.skeleton ?? [];
@@ -251,7 +252,11 @@ export function skeletonMarks(core: CoreState, view: View, moving: JointView | n
     ...changes.flatMap(({ name, after }) => (after ? [{ frame: after, label: name, accent: true }] : [])),
     ...(moving?.axle ? [{ frame: axleFrame(moving.kind, moving.axle), label: moving.joint, accent: true }] : []),
     // The holes the open form is about, so the user sees which one a row moves (F-118).
-    ...(shared?.holes ?? []).map(({ id, at_mm }) => ({ frame: { kind: 'point' as const, point: at_mm }, label: id, accent: true })),
+    ...(shared?.holes ?? []).map(({ id, at_mm, toward }) => ({
+      frame: { kind: 'point' as const, point: at_mm, ...(toward && { direction: toward }) },
+      label: id,
+      accent: true,
+    })),
   ];
 }
 

@@ -1,13 +1,13 @@
 <script lang="ts">
   // The form of one interface between parts (F-118): where it lies on the
-  // skeleton, its holes with what joins the parts there, and its outline. It
-  // sends `set_interface`, and every part that takes a side follows. The
+  // skeleton, its holes or places with what joins the parts there, and its
+  // outline. It sends `set_interface`, and every part that takes a side follows. The
   // inspector beside it lists those parts.
   import { getContext, untrack } from 'svelte';
   import type { InterfaceView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import { FITS, freeHole, interfaceCall, interfaceEdit, interfaceFields, INTO } from '../lib/interfaces';
+  import { FITS, freeHole, interfaceCall, interfaceEdit, interfaceFields, INTO, type InterfaceJoint, JOINTS, type JointSize, mayLack, points, SIZES, USES, usualFit } from '../lib/interfaces';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
   import LayoutCard from './LayoutCard.svelte';
@@ -24,9 +24,11 @@
   const input = $derived(interfaceEdit(interfaceCall(fields), shared));
   const name = $derived(fields.name.trim());
   const mm = $derived(t('layout.quantityTitle', { unit: 'mm' }));
+  /** Holes lie where they lie; a hook, a tail or a guide points a way as well. */
+  const pointing = $derived(points(fields.joint));
 </script>
 
-{#snippet size(id: string, label: string, key: 'diameter' | 'length' | 'long' | 'wide' | 'corner' | 'round', optional = false)}
+{#snippet size(id: string, label: string, key: JointSize | 'long' | 'wide' | 'corner' | 'round', optional = false)}
   <div class="field">
     <label for={id}>{label}</label>
     <input {id} type="text" spellcheck="false" autocomplete="off" title={mm} placeholder={optional ? t('form.optional') : undefined} bind:value={fields[key]} />
@@ -63,42 +65,61 @@
       <label for="interface-turn">{t('layout.turn')}</label>
       <input id="interface-turn" type="text" spellcheck="false" autocomplete="off" title={t('layout.quantityTitle', { unit: '°' })} bind:value={fields.turn} />
     </div>
-    <div class="holes" role="group" aria-label={t('interface.holes')}>
-      <span class="name">{t('interface.holes')}</span>
+    <div class="holes" role="group" aria-label={t(pointing ? 'interface.places' : 'interface.holes')}>
+      <span class="name">{t(pointing ? 'interface.places' : 'interface.holes')}</span>
       {#each fields.holes as hole, i (i)}
         <div class="hole" data-hole={hole.id}>
-          <input class="id" type="text" spellcheck="false" autocomplete="off" aria-label={t('interface.holeName', { n: i + 1 })} bind:value={hole.id} />
+          <input
+            class="id"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            aria-label={t(pointing ? 'interface.placeName' : 'interface.holeName', { n: i + 1 })}
+            bind:value={hole.id}
+          />
           {#each ['x', 'y'] as const as axis (axis)}
             <input
               type="text"
               spellcheck="false"
               autocomplete="off"
               title={/[a-z]/i.test(hole[axis]) ? hole[axis] : mm}
-              aria-label={t('interface.holeAt', { hole: hole.id, axis: axis.toUpperCase() })}
+              aria-label={t(pointing ? 'interface.placeAt' : 'interface.holeAt', { hole: hole.id, axis: axis.toUpperCase() })}
               bind:value={hole[axis]}
             />
           {/each}
+          {#if pointing}
+            <input
+              class="way"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              title={t('interface.towardTitle')}
+              aria-label={t('interface.toward', { hole: hole.id })}
+              bind:value={hole.toward}
+            />
+            <span class="unit">°</span>
+          {/if}
           <button
             type="button"
             class="ib"
-            title={t('interface.removeHole', { hole: hole.id })}
-            aria-label={t('interface.removeHole', { hole: hole.id })}
+            title={t(pointing ? 'interface.removePlace' : 'interface.removeHole', { hole: hole.id })}
+            aria-label={t(pointing ? 'interface.removePlace' : 'interface.removeHole', { hole: hole.id })}
             onclick={() => (fields.holes = fields.holes.filter((_, at) => at !== i))}
           >
             <Icon name="close" size={12} />
           </button>
         </div>
       {/each}
-      <button type="button" class="tb more" onclick={() => (fields.holes = [...fields.holes, { id: freeHole(fields.holes), x: '', y: '' }])}>
-        {t('interface.addHole')}
+      <button type="button" class="tb more" onclick={() => (fields.holes = [...fields.holes, { id: freeHole(fields.holes), x: '', y: '', toward: '0' }])}>
+        {t(pointing ? 'interface.addPlace' : 'interface.addHole')}
       </button>
+      {#if fields.joint !== 'screws' && fields.joint !== 'pins'}<p class="hint">{t(`interface.pointsHint.${fields.joint}`)}</p>{/if}
     </div>
     {#if fields.holes.length > 0}
       <div class="wide">
         <label for="interface-joint">{t('interface.joint')}</label>
-        <select id="interface-joint" bind:value={fields.joint}>
-          <option value="screws">{t('interface.kind.screws')}</option>
-          <option value="pins">{t('interface.kind.pins')}</option>
+        <select id="interface-joint" bind:value={fields.joint} onchange={(event) => (fields.fit = usualFit(event.currentTarget.value as InterfaceJoint))}>
+          {#each JOINTS as joint (joint)}<option value={joint}>{t(`interface.kind.${joint}`)}</option>{/each}
         </select>
       </div>
       {#if fields.joint === 'screws'}
@@ -113,8 +134,17 @@
           </select>
         </div>
       {:else}
-        {@render size('interface-diameter', t('field.diameter_mm'), 'diameter')}
-        {@render size('interface-length', t('field.length_mm'), 'length')}
+        {#each SIZES[fields.joint] as key (key)}
+          {@render size(`interface-${key}`, t(`field.${key}_mm`), key, mayLack(fields.joint, key))}
+        {/each}
+        {#if fields.joint === 'snap_fit'}
+          <div class="wide">
+            <label for="interface-use">{t('field.use')}</label>
+            <select id="interface-use" bind:value={fields.use}>
+              {#each USES as use (use)}<option value={use}>{t(`option.${use}`)}</option>{/each}
+            </select>
+          </div>
+        {/if}
         <div class="field">
           <label for="interface-fit">{t('field.fit')}</label>
           <select id="interface-fit" bind:value={fields.fit}>
@@ -170,6 +200,12 @@
   }
   .hole .id {
     flex: 0 0 38px;
+  }
+  .hole .way {
+    flex: 0 0 44px;
+  }
+  .unit {
+    color: var(--muted);
   }
   .ib {
     flex: none;
