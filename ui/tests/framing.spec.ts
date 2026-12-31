@@ -526,6 +526,53 @@ test('a part added inside an older one stays in sight until the user picks anoth
   expect(errors).toEqual([]);
 });
 
+test('a part added before the preview of its last size stays in sight too (F-107, F-109)', async ({ page }) => {
+  await openRacer(page);
+  await shapeOf(page, 'link', 20000, 20000);
+  const field = (name: string) => shape(page).getByLabel(name, { exact: true });
+  await field('Height').fill('20000');
+  // Nothing hides a box this large.
+  await expect.poll(() => heightOf(page)).toEqual([0, 20000]);
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
+  // The preview of what is typed last is slower than Add.
+  const release = await page.evaluateHandle(() => window.__acwMockCore!.hold('edit_calls_preview'));
+  for (const [name, value] of [['Length', '79'], ['Width', '9'], ['Height', '4']]) await field(name!).fill(value!);
+  await shape(page).getByRole('button', { name: 'Add' }).click();
+  await release.evaluate((go) => go());
+  await expect(shape(page)).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '5');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  await expect.poll(() => takes(page, corners(79, 9, 4))).toBeGreaterThan(0.4);
+});
+
+test('a form that takes a face gets that of the new part, and of the ones that stand aside elsewhere (F-205)', async ({ page }) => {
+  await openRacer(page);
+  await preview(page, 'link', boxOf('link', [79, 9, 4]));
+  await decide(page, 'Accept');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  await page.getByRole('toolbar', { name: 'Design tools' }).getByRole('button', { name: 'Hole', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Hole', exact: true })).toBeVisible();
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  await clickAt(page, [30, 0, 4]);
+  await expect(selection(page)).toContainText('Link');
+  await clickAt(page, [30, 30, 0]);
+  await expect(selection(page)).toBeVisible();
+  await expect(selection(page)).not.toContainText('Link');
+});
+
+test('a part that was selected before the change ends it too when the user picks it again (F-109)', async ({ page }) => {
+  await openRacer(page);
+  const wing = project(page).getByRole('button', { name: 'Rear wing', exact: true });
+  await wing.click();
+  await preview(page, 'link', boxOf('link', [79, 9, 4]));
+  await decide(page, 'Accept');
+  await page.keyboard.press('f');
+  await frames(page);
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  await wing.click();
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
+});
+
 test('no part turns solid around the view when the user picks another in the project tree (F-109)', async ({ page }) => {
   await openRacer(page);
   await preview(page, 'link', boxOf('link', [79, 9, 4]));

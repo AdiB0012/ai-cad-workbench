@@ -827,6 +827,8 @@
   );
   /** What it was last, and the model's revision when that began. */
   let tried: { name: string | null; revision: number | null } = { name: null, revision: null };
+  /** The model's revision that the change kept last made, while the user looks at what it is about in Design mode. */
+  let keptAt: number | null = null;
   // After Reject and Cancel the view goes back to where it was, unless the
   // user moved it meanwhile. After Accept and Add the model has a new
   // revision, and the view stays at what the change made. This comes before
@@ -839,7 +841,11 @@
       const revision = core.project?.revision ?? null;
       const ended = tried.name !== null;
       const kept = ended && tried.revision !== revision;
-      if (ended) aside.over(kept && sceneMode === 'design');
+      if (ended) {
+        const stays = kept && sceneMode === 'design';
+        aside.over(stays);
+        keptAt = stays ? revision : null;
+      }
       tried = { name, revision };
       // The meshes of what was made are still on their way: the view may have to come closer to them.
       if (kept && name === null) return;
@@ -928,6 +934,8 @@
   /** The parts the user picked last, by their names in a row. */
   const pickedOf = $derived((core.latest === 'feature' && core.selection ? [core.selection.part] : pickedParts(core)).join(' '));
   $effect.pre(() => {
+    // A pick of what is selected already counts as well.
+    void core.pickedLast;
     const parts = pickedOf.split(' ').filter((part) => part !== '');
     // What a form takes is no sign that the user looks elsewhere.
     untrack(() => {
@@ -950,14 +958,16 @@
    * Takes the bodies aside that hide a part of the ghost from where the view
    * looks now (F-205). Without a ghost they are those that hide a part the
    * model shows for the first time, in Design mode: there it lies among the
-   * others, and not where it belongs.
+   * others, and not where it belongs. So do the parts of a change that was
+   * kept just now, whose ghost may have shown another size than they got.
    */
   function stepAside(current: ViewportScene, made: string[] = []): void {
     if (sceneMode !== view.mode) return;
     const hidden = hiddenParts();
     const waits = drafted !== null;
     if (waits ? !besideOthers(sceneMode) || ghostMode !== sceneMode : sceneMode !== 'design') return;
-    const shown = waits ? inGhost : inScene.filter((s) => made.includes(s.part));
+    const kept = keptAt !== null && keptAt === (core.project?.revision ?? null) && !aside.left ? [...aside.parts] : [];
+    const shown = waits ? inGhost : inScene.filter((s) => made.includes(s.part) || kept.includes(s.part));
     const parts = [...new Set(shown.map((s) => s.part))].filter((part) => !hidden.has(part));
     if (parts.length === 0) return;
     aside.show(parts);
@@ -1412,10 +1422,10 @@
     void drawn;
     scene?.setReplaced(besideOthers(view.mode) ? [...replaced, ...standing] : replaced);
   });
-  // A change that waits cannot be picked, so while one does every click is for what is in front.
+  // While a form is open its next click may be for any part, also for one that stands aside.
   $effect(() => {
     void drawn;
-    scene?.setAside(trying === null ? standing : NONE, keysOf([...aside.parts]));
+    scene?.setAside(standing, keysOf([...aside.parts]), trying === null);
   });
 
   /** The parts where the joints put them that the user moved in the panel, on the bodies of this view (F-111). */

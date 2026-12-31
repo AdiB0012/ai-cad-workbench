@@ -396,8 +396,8 @@ export class ViewportScene {
   });
   /** The bodies a waiting change replaces: drawn see-through, like a part that waits. */
   private replaced = new Set<string>();
-  /** The bodies that stand aside for those `behind` them, which a click then reaches. */
-  private aside: { bodies: ReadonlySet<string>; behind: ReadonlySet<string> } = { bodies: NONE, behind: NONE };
+  /** The bodies that stand aside for those `behind` them, which a click then reaches, and whether it also passes the ones `around` the view. */
+  private aside: { bodies: ReadonlySet<string>; behind: ReadonlySet<string>; around: boolean } = { bodies: NONE, behind: NONE, around: false };
   /** The bodies the line of sight goes through while a click is looked up. */
   private passed: ReadonlySet<string> = NONE;
   /** The bodies of hidden parts: kept, but neither drawn nor picked, cut or fitted (F-109). */
@@ -640,14 +640,19 @@ export class ViewportScene {
     this.requestRender();
   }
 
-  /** Lets a click through the bodies `aside`, which are see-through, when one of `behind` lies there: what the user sees through them is what they mean (F-205). */
-  setAside(bodies: ReadonlySet<string>, behind: ReadonlySet<string>): void {
-    this.aside = { bodies, behind };
+  /**
+   * Lets a click through `bodies`, which are see-through, when one of
+   * `behind` lies there: what the user sees through them is what they mean
+   * (F-205). With `around` it also goes through those that reach out of the
+   * picture: the view stands among them, so no click there is for them.
+   */
+  setAside(bodies: ReadonlySet<string>, behind: ReadonlySet<string>, around: boolean): void {
+    this.aside = { bodies, behind, around };
   }
 
-  /** What `look` finds under a click, past the bodies that stand aside where that is one of those they do it for. Elsewhere it is past the ones that reach out of the picture: the view stands among them, so no click there is for them. */
+  /** What `look` finds under a click, as {@link setAside} has it. */
   private pastAside<T extends { body: string }>(look: () => T | null): T | null {
-    const { bodies, behind } = this.aside;
+    const { bodies, behind, around } = this.aside;
     if (bodies.size === 0) return look();
     const past = (passed: ReadonlySet<string>) => {
       this.passed = passed;
@@ -656,7 +661,8 @@ export class ViewportScene {
       return found;
     };
     const found = past(bodies);
-    return found && behind.has(found.body) ? found : past(new Set([...bodies].filter((key) => !this.holds(new Set([key])))));
+    if (found && behind.has(found.body)) return found;
+    return around ? past(new Set([...bodies].filter((key) => !this.holds(new Set([key]))))) : look();
   }
 
   /**

@@ -23,7 +23,7 @@ export class Aside {
   /** What it was before the change under way first showed something, or `null` as long as it has not. */
   private before: Standing | null = null;
   /** The user picked something of another part since. */
-  private left = false;
+  left = false;
 
   get bodies(): ReadonlySet<string> {
     return this.now.bodies;
