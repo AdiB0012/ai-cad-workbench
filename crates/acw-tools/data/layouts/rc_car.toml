@@ -266,16 +266,16 @@ anchor = { axis = "Z" }
 flip = true
 offset = ["0 mm", "motor_l / 2", "0 mm"]
 
-# In the spur gear on the rear axle. None is proposed: the one in the library
-# turns through a bevel gear, for a motor that lies lengthwise. The user's own
-# may be entered as a gear that has the differential inside.
+# From the spur gear on the rear axle towards the left wheel, which it carries,
+# so it stays clear of the motor. None is proposed: the one in the library turns
+# through a bevel gear, for a motor that lies lengthwise. The user's own may be
+# entered as a gear that has the differential inside.
 [[slots]]
 id = "differential"
 name = { en = "Differential", de = "Differenzial" }
 kinds = ["differential", "gear", "other"]
 on = { skeleton = "rear_axle" }
 anchor = { axis = "Z" }
-flip = true
 offset = ["0 mm", "motor_l / 2 + motor_d / 4", "0 mm"]
 
 [[slots]]
