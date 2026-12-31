@@ -188,6 +188,7 @@ test('a snap fit that two parts share asks for its sizes and its direction, and 
     /Chassis\s*Lid side\s*has the catches/,
     /Mount\s*Lid side\s*has the hooks/,
   ]);
+  await expect(page.locator('[data-inspected="interface lid_snap"]')).toContainText('Place a');
   const card = form(page, 'lid_snap');
   await card.getByLabel('Width').fill('11');
   await card.getByRole('button', { name: 'Apply' }).click();

@@ -12,7 +12,7 @@ import { selectedComponent, type Placed } from './swap';
 import { boughtKey, boughtName } from './gist';
 import { t } from './i18n/index.svelte';
 import { lifecycleLabel } from './lifecycle';
-import { interfaceFields, interfaceWord, jointSizes, jointWord, outlineWord, sideWord } from './interfaces';
+import { interfaceFields, interfaceWord, jointSizes, jointWord, outlineWord, points, sideWord } from './interfaces';
 import { anchorName, calledAt, FACE, jointFields, jointName, rangeWords } from './moving';
 import { massLine } from './mass';
 import { featureName, partName, pathName, placeName } from './names.svelte';
@@ -208,7 +208,7 @@ function shared(core: CoreState, one: InterfaceView): Inspected {
     result: {
       main: null,
       error: one.error,
-      lines: one.holes.map(({ id, at_mm }): Line => [t('interface.hole', { hole: id }), pointText(at_mm)]),
+      lines: one.holes.map(({ id, at_mm }): Line => [t(points(fields.joint) ? 'interface.place' : 'interface.hole', { hole: id }), pointText(at_mm)]),
     },
     table: rows.length > 0 ? { title: t('interface.sides'), columns: [t('layout.part'), t('inspector.feature'), t('interface.sideOf')], rows } : null,
     reason: one.intent?.text ?? null,

@@ -313,7 +313,7 @@ fn follows(feature: &Value, set: &Map<String, Value>) -> Result<(), ToolError> {
     };
     let name = feature["at"]["interface"].as_str().unwrap_or_default();
     Err(invalid(
-        &format!("set.{key}"),
+        format!("set.{key}"),
         format!(
             "{key} is the interface {name:?}'s to say, for this part and the one it meets: change \
              it there with set_interface"

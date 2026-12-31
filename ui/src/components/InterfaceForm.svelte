@@ -68,7 +68,7 @@
     <div class="holes" role="group" aria-label={t(pointing ? 'interface.places' : 'interface.holes')}>
       <span class="name">{t(pointing ? 'interface.places' : 'interface.holes')}</span>
       {#each fields.holes as hole, i (i)}
-        <div class="hole" data-hole={hole.id}>
+        <div class="hole" class:pointing data-hole={hole.id}>
           <input
             class="id"
             type="text"
@@ -88,8 +88,9 @@
             />
           {/each}
           {#if pointing}
+            <span class="way">{t('interface.way')}</span>
             <input
-              class="way"
+              class="angle"
               type="text"
               spellcheck="false"
               autocomplete="off"
@@ -201,9 +202,28 @@
   .hole .id {
     flex: 0 0 38px;
   }
-  .hole .way {
-    flex: 0 0 44px;
+  /* Its direction below it: four values in one row leave no room for any. */
+  .hole.pointing {
+    display: grid;
+    grid-template-columns: 38px 1fr 1fr 20px;
   }
+  .hole.pointing + .hole {
+    margin-top: 4px;
+  }
+  .hole .way {
+    grid-column: 1 / 3;
+    grid-row: 2;
+    text-align: right;
+  }
+  .hole .angle,
+  .hole .unit {
+    grid-row: 2;
+  }
+  .hole.pointing .ib {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .way,
   .unit {
     color: var(--muted);
   }
