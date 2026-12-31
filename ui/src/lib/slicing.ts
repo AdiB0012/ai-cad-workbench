@@ -71,6 +71,9 @@ export function supportSettings({ in_use, support_angle_deg: angle }: SlicerInUs
   return angle === null ? '' : t(`slicer.supports.${app}`, { angle });
 }
 
+/** The tooltip of what to do about supports: `how`, where there is more to say, and why the slicer's own values will not do. */
+export const supportTitle = (how: string | null = null): string => [how, t('slicer.supportsWhy')].filter((line) => line !== null).join('\n');
+
 /** The line under a part: its time, its filament with the support in it, and what that costs. */
 export function sliceLine(sliced: SlicedPart): string {
   const grams = sliced.grams.toFixed(1);

@@ -15,7 +15,7 @@
   import { leftOver, piecesOf, pickedPiece, pieceCount, pieceName, plateBareNote, plateNotes, platesBeside, plateSlicing, plateSupportNote } from '../lib/plates';
   import { partOnPlate, plateShown } from '../lib/print-prep';
   import { reasonText } from '../lib/refusal';
-  import { mayWork, plateFacts, sliceState, sliceTitle, supportSettings, whyNotSliced } from '../lib/slicing';
+  import { mayWork, plateFacts, sliceState, sliceTitle, supportSettings, supportTitle, whyNotSliced } from '../lib/slicing';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -75,7 +75,7 @@
     {:else if row?.not_sliced}
       <p class="note" title={row.not_sliced.detail}>{whyNotSliced(row.not_sliced, 'plate')}{#if mayWork(row.not_sliced)}<ActionButton id="slicing.again" variant="text" />{/if}</p>
     {/if}
-    {#if supports}<p class="note" title={supports.how}>{supports.text} {supportSettings(core.slicer)}</p>{/if}
+    {#if supports}<p class="note" title={supportTitle(supports.how)}>{supports.text} {supportSettings(core.slicer)}</p>{/if}
     {#if bare}<p class="note warn" data-bare>{bare}</p>{/if}
     {#each notes as { text, stops } (text)}<p class={['note', stops ? 'bad' : 'warn']} data-plate-note={stops ? 'stops' : 'warns'}>{text}</p>{/each}
     {#if plate.printable === false}<div class="acts"><ActionButton id="prep.plate" variant="text" tone="secondary">{t('plates.again')}</ActionButton></div>{/if}

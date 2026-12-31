@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { NotSlicedCode, SlicedPart, SlicerInUse } from './core';
 import { setLocale } from './i18n/index.svelte';
-import { difference, exactTime, filament, isBare, mayWork, money, plateFacts, printTime, slicedBy, sliceLine, sliceState, sliceTitle, supportSettings, supportText, whyNotSliced } from './slicing';
+import { difference, exactTime, filament, isBare, mayWork, money, plateFacts, printTime, slicedBy, sliceLine, sliceState, sliceTitle, supportSettings, supportText, supportTitle, whyNotSliced } from './slicing';
 
 const SLICED: SlicedPart = {
   time_s: 1188,
@@ -89,12 +89,13 @@ describe('what a part takes to print (F-510)', () => {
       connect: false,
       support_angle_deg,
     });
-    expect(supportSettings(slicer('Bambu Studio'))).toBe('Set “Threshold angle” to 44 there and switch “Remove small overhangs” off, which shows with “Advanced” on. Otherwise some overhangs get none.');
+    expect(supportSettings(slicer('Bambu Studio'))).toBe('Set “Threshold angle” to 44 there and switch “Remove small overhangs” off (shown with “Advanced” on).');
     expect(supportSettings(slicer('OrcaSlicer'))).toContain('“Ignore small overhangs”');
     expect(supportSettings(slicer('PrusaSlicer', 39))).toMatch(/“Overhang threshold” to 39 .*“Don't support bridges”/);
     // Another program, or none: the built-in printers are Bambu Lab's.
     for (const other of ['My Slicer', null]) expect(supportSettings(slicer(other))).toBe(supportSettings(slicer('Bambu Studio')));
     expect(supportSettings(slicer('Bambu Studio', null))).toBe('');
+    expect(supportTitle('Pick them.').split('\n')).toEqual(['Pick them.', supportTitle()]);
     setLocale('de');
     expect(supportSettings(slicer('Bambu Studio'))).toContain('„Schwellenwinkel“ auf 44');
   });

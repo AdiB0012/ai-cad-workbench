@@ -274,7 +274,7 @@ test('a warning can be accepted with a reason, and the part goes on to the slice
   await project.getByRole('button', { name: 'Export Motor mount' }).click();
   await page.getByRole('menu', { name: 'Export Motor mount' }).getByRole('menuitem', { name: /^For the slicer/ }).click();
   await expect(status).toHaveText('Print-ready · 1 accepted');
-  const settings = 'Turn supports on in the slicer. Set “Threshold angle” to 44 there and switch “Remove small overhangs” off, which shows with “Advanced” on.';
+  const settings = 'Turn supports on in the slicer. Set “Threshold angle” to 44 there and switch “Remove small overhangs” off (shown with “Advanced” on).';
   await expect(project.getByText(settings)).toBeVisible();
   await page.screenshot({ path: info.outputPath('accepted.png') });
   // Print prep says so too, beside the printer.
