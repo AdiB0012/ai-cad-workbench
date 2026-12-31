@@ -1269,7 +1269,8 @@ fn a_motor_mount_brings_the_motor_of_its_slot() {
 
     // What the check at the end of a build says of a motor that the plan has
     // in its slot.
-    let plan = json!({ "steps": ["Put in the motor"], "assertions": [],
+    let plan = json!({ "steps": ["Put in the motor"],
+        "assertions": [{ "id": "free", "kind": "no_collisions" }],
         "components": [{ "part": "motor", "component": MOTOR }] });
     let plan: SubmitPlanInput = serde_json::from_value(plan).unwrap();
     let planned = |bench: &mut Bench| {
