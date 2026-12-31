@@ -21,13 +21,13 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use crate::assembly::{Pose, about, unbuilt};
+use crate::assembly::{Pose, about, standing, unbuilt};
 use crate::component;
 use crate::graph::{self, CrossPartRef, Feature, HoleAt, PartGraph, PlaneRef, SCHEMA_VERSION};
 use crate::mirrored;
 use crate::params::Evaluation;
 use crate::pieces;
-use crate::skeleton::facing;
+use crate::sketch_frame::{Drawn, SketchFrame};
 use crate::state::ProjectState;
 use crate::units::Dimension;
 
@@ -176,14 +176,15 @@ pub struct Brought<'s> {
     pub component: String,
     /// How far apart its two ends are, as its feature says.
     pub length: Option<String>,
-    /// Where it stands in the project.
-    pub pose: Pose,
+    /// Where it stands in the project. `None` where only the rebuild of the
+    /// part tells: when the component lies on a face, or a face holds the
+    /// part, that is no flat end of an extrusion.
+    pub pose: Option<Pose>,
 }
 
 /// The components that the placed parts of `state` bring along, one for each
-/// place such a part has. Only those whose place needs no rebuild: they lie on
-/// a base plane of a part that no face of its own holds. In a part that was
-/// mirrored, what came before that is left out.
+/// place such a part has. In a part that was mirrored, what came before that
+/// is left out.
 pub fn brought<'s>(state: &'s ProjectState, values: &Evaluation) -> Vec<Brought<'s>> {
     let mut found = Vec::new();
     for (place, held) in state.placements() {
@@ -194,48 +195,47 @@ pub fn brought<'s>(state: &'s ProjectState, values: &Evaluation) -> Vec<Brought<
         let own = pieces::own(state, part);
         let image = own.iter().rposition(|f| f["type"] == mirrored::IMAGE);
         let own = &own[image.map_or(0, |at| at + 1)..];
-        let mut lying = own
+        let mut held_here = own
             .iter()
             .filter(|f| f["type"] == "component")
             .filter_map(|f| match serde_json::from_value(f.clone()) {
-                Ok(Feature::Component(it)) if !it.suppressed => {
-                    let pose = lies(&it, values)?;
-                    Some((it, pose))
-                }
+                Ok(Feature::Component(it)) if !it.suppressed => Some(it),
                 _ => None,
             })
             .peekable();
-        if lying.peek().is_none() {
+        if held_here.peek().is_none() {
             continue;
         }
-        let Ok((base, pose)) = unbuilt(state, values, place, "the component") else {
-            continue;
-        };
-        let stands = base.then(&pose);
-        found.extend(lying.map(|(it, lies)| Brought {
-            part,
-            place,
-            feature: it.id,
-            component: it.component,
-            length: it.length,
-            pose: stands.then(&lies),
+        let stands = standing(state, values, place);
+        let drawn = state.part(part).map(|graph| Drawn::new(graph, values));
+        found.extend(held_here.map(|it| {
+            let lies = drawn.and_then(|drawn| lies(&it, &drawn.until(&it.id), values));
+            Brought {
+                part,
+                place,
+                pose: stands.zip(lies).map(|(stands, lies)| stands.then(&lies)),
+                feature: it.id,
+                component: it.component,
+                length: it.length,
+            }
         }));
     }
     found
 }
 
-/// Where the component of the feature `it` lies in its part, when that is on a
-/// base plane, as the worker puts it there (Appendix B, 4.2).
-fn lies(it: &graph::Component, values: &Evaluation) -> Option<Pose> {
-    let PlaneRef::Base(on) = &it.on else {
-        return None;
-    };
+/// Where the component of the feature `it` lies in its part, as the worker
+/// puts it there (Appendix B, 4.2). It comes after the features `drawn`.
+fn lies(it: &graph::Component, drawn: &Drawn, values: &Evaluation) -> Option<Pose> {
     let number = |source: &Option<String>, dimension| match source {
         Some(source) => values.resolve(source, dimension).ok(),
         None => Some(0.0),
     };
-    let off = number(&on.offset, Dimension::LENGTH)?;
-    let plane = Pose::on_plane(on.plane, facing(on.plane).map(|c| c * off));
+    let plane = match &it.on {
+        PlaneRef::Base(on) => {
+            SketchFrame::base(on.plane, number(&on.offset, Dimension::LENGTH)?).pose()
+        }
+        PlaneRef::Face(on) => drawn.face(&on.face)?.pose(),
+    };
     let [x, y] = match &it.at {
         Some([x, y]) => [
             values.resolve(x, Dimension::LENGTH).ok()?,

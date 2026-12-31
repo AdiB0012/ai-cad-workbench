@@ -23,7 +23,8 @@ mod window;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
-use acw_core::pieces;
+use acw_core::assembly::Pose;
+use acw_core::{carried, pieces};
 use acw_gateway::Part;
 use acw_gateway::testing::{Script, Scripted};
 use acw_print::Catalog;
@@ -31,6 +32,7 @@ use acw_rules::component::Component;
 use acw_store::Project;
 use acw_store::session::load_state;
 use acw_tools::assembly::slot_input;
+use acw_tools::geometry::{Placed, Shown};
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status};
 use acw_tools::{CommandPath, Envelope, LibraryExecutor, Warning};
@@ -664,7 +666,6 @@ fn a_mount_in_pieces_follows_like_a_whole_one() {
     }
 }
 
-/// A swap that cannot work changes nothing and says why.
 /// ACW-247: in a car that started from a layout, the ready-made housing takes
 /// the place of the differential that stood there by itself. A swap of the one
 /// it holds takes the layout's sizes along, makes the housing again, and is
@@ -726,6 +727,228 @@ fn a_swap_in_a_car_from_a_layout_takes_its_sizes_along() {
     assert_eq!(bench.path.transactions().state(), &before);
 }
 
+/// Two points or two ways that are the same, but for rounding.
+#[track_caller]
+fn same(what: &str, is: [f64; 3], wants: [f64; 3]) {
+    let off = std::array::from_fn::<f64, 3, _>(|i| (is[i] - wants[i]).abs());
+    assert!(
+        off.iter().all(|off| *off < 1e-6),
+        "{what}: {is:?}, not {wants:?}"
+    );
+}
+
+/// Whether each made-up motor in the part `mount` is where the core says that
+/// the part brings it: its seat, and two of its threads.
+fn stands_as_the_core_says(bench: &mut Bench, motors: &[&str]) {
+    let shown = bench.path.shown(&["mount"]);
+    let mount = shown.iter().find(|(part, _)| part == "mount").unwrap();
+    let Shown::Request {
+        outcome: Some(Ok(made)),
+        ..
+    } = &mount.1
+    else {
+        panic!("{:?}", mount.1);
+    };
+    let places = bench.path.places();
+    let (_, Placed::At(stands)) = places.iter().find(|(place, _)| place == "mount").unwrap() else {
+        panic!("{places:?}");
+    };
+    let state = bench.path.transactions().state();
+    let values = state.params().evaluate();
+    let brought = carried::brought(state, &values);
+    let ids: Vec<&str> = brought.iter().map(|one| one.feature.as_str()).collect();
+    assert_eq!(ids, motors);
+    // A way in a space that stands at `pose`.
+    let way = |pose: &Pose, of: [f64; 3]| {
+        let to = pose.apply(of);
+        std::array::from_fn::<f64, 3, _>(|i| to[i] - pose.move_mm[i])
+    };
+    for one in &brought {
+        let id = &one.feature;
+        let core = one.pose.unwrap_or_else(|| panic!("{id} is nowhere"));
+        let frames = &made["standard_parts"][id]["frames"];
+        let read = |face: &str, what: &str| -> [f64; 3] {
+            serde_json::from_value(frames[format!("{id}{face}")][what].clone()).unwrap()
+        };
+        let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+        // It sits on Z = 0 of its own space and looks down there.
+        let out = way(stands, read(".seat", "direction"));
+        same(
+            &format!("the seat of {id}"),
+            out,
+            way(&core, [0.0, 0.0, -1.0]),
+        );
+        let seat = stands.apply(read(".seat", "point"));
+        let off = dot(out, seat) - dot(out, core.move_mm);
+        assert!(off.abs() < 1e-6, "the seat of {id} is {off} mm off");
+        // Its threads, on a circle of 25 mm.
+        for (thread, at) in [
+            ("[m1].wall", [12.5, 0.0, 0.0]),
+            ("[m2].wall", [0.0, 12.5, 0.0]),
+        ] {
+            let along = way(stands, read(thread, "direction"));
+            let is = stands.apply(read(thread, "point"));
+            let wants = core.apply(at);
+            // The worker may name any point of the axis.
+            let past = dot(along, wants) - dot(along, is);
+            let is = std::array::from_fn(|i| is[i] + past * along[i]);
+            same(&format!("{id}{thread}"), is, wants);
+        }
+    }
+}
+
+/// F-413: where the core puts a component that lies on a flat end of an
+/// extrusion, before anything is built, is where the worker puts it
+/// (Appendix B, 4.2 and 4.3), and the same for a part that such an end holds.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_component_on_an_end_stands_where_the_core_says() {
+    let scratch = tempfile::TempDir::new().unwrap();
+    let mut bench = project(scratch.path());
+    bench.plate("mount", 120, 80);
+    let part = |mut input: Value| {
+        input["part"] = json!("mount");
+        input["intent"] = json!("One of its ends");
+        input
+    };
+    let rect = |centre: [f64; 2], l: u32, w: u32| json!([{ "id": "r", "rect": { "centre_mm": centre, "length_mm": l, "width_mm": w } }]);
+    let round =
+        |centre: [f64; 2]| json!([{ "id": "c", "circle": { "centre_mm": centre, "d_mm": 14 } }]);
+    let tilt = json!({ "about": "X", "angle_deg": 30, "hinge_mm": -30 });
+    for (id, on, entities, with) in [
+        (
+            "wall",
+            json!({ "plane": "XZ", "offset_mm": -10 }),
+            rect([0.0, 20.0], 100, 40),
+            json!({ "distance_mm": 6, "direction": "reverse", "operation": "add" }),
+        ),
+        (
+            "rib",
+            json!({ "plane": "YZ", "offset_mm": 20 }),
+            rect([-12.0, 15.0], 30, 30),
+            json!({ "distance_mm": 3, "direction": "symmetric", "operation": "add" }),
+        ),
+        (
+            "ramp",
+            json!({ "plane": "XY", "offset_mm": 4, "tilt": tilt }),
+            rect([-30.0, -30.0], 20, 20),
+            json!({ "distance_mm": 12, "operation": "add" }),
+        ),
+        (
+            "boss",
+            json!({ "face": "wall.start" }),
+            round([-30.0, 25.0]),
+            json!({ "distance_mm": 7, "operation": "add" }),
+        ),
+        (
+            "pocket",
+            json!({ "face": "plate.end" }),
+            round([45.0, -25.0]),
+            json!({ "distance_mm": 2, "direction": "reverse", "operation": "cut" }),
+        ),
+    ] {
+        let sketch = format!("{id}_outline");
+        bench.does(
+            "add_sketch",
+            part(json!({ "id": sketch, "on": on, "entities": entities })),
+        );
+        let mut extrude = part(with);
+        extrude["id"] = json!(id);
+        extrude["profile"] = json!(sketch);
+        bench.does("add_extrude", extrude);
+    }
+    let mut motors = Vec::new();
+    for (id, face, with) in [
+        ("on_plate", "plate.end", json!({ "at_mm": [10, -5] })),
+        (
+            "under_plate",
+            "plate.start",
+            json!({ "at_mm": [10, -5], "turn_deg": 20 }),
+        ),
+        (
+            "before_wall",
+            "wall.start",
+            json!({ "at_mm": [30, 20], "turn_deg": -35 }),
+        ),
+        (
+            "behind_wall",
+            "wall.end",
+            json!({ "at_mm": [30, 20], "offset_mm": 2 }),
+        ),
+        ("left_of_rib", "rib.start", json!({ "turn_deg": 10 })),
+        (
+            "right_of_rib",
+            "rib.end",
+            json!({ "at_mm": [5, 7], "reverse": true }),
+        ),
+        (
+            "on_ramp",
+            "ramp.end",
+            json!({ "at_mm": [-30, -20], "turn_deg": 50 }),
+        ),
+        ("on_boss", "boss.end", json!({ "at_mm": [30, 25] })),
+        (
+            "in_pocket",
+            "pocket.end",
+            json!({ "at_mm": [45, -25], "turn_deg": 5 }),
+        ),
+    ] {
+        let mut input = part(with);
+        input["id"] = json!(id);
+        input["component"] = json!("motor");
+        input["on"] = json!({ "face": face });
+        bench.does("add_component", input);
+        motors.push(id);
+    }
+    for held in [
+        json!({ "on": { "skeleton": "deck" }, "offset_mm": [7, 0, 3], "turn_deg": [0, 0, 25] }),
+        json!({ "on": { "skeleton": "deck" }, "anchor": { "face": "wall.end" } }),
+        json!({ "on": { "skeleton": "deck" }, "anchor": { "face": "ramp.end" }, "flip": true,
+                "offset_mm": [0, 4, 0], "turn_deg": [0, 0, 60] }),
+    ] {
+        bench.does("place_part", part(held));
+        stands_as_the_core_says(&mut bench, &motors);
+    }
+}
+
+/// F-413: a ready-made motor mount in a car from a layout fills the place of
+/// its motor on the real worker too. Another motor for it is one step, with
+/// the sizes that the layout and the mount take from it.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_motor_of_a_mount_fills_its_slot_and_so_does_the_next_one() {
+    let scratch = tempfile::TempDir::new().unwrap();
+    let mut bench = empty(scratch.path());
+    bench.does("start_layout", json!({ "layout": "rc_car" }));
+    let gap = json!({ "expr": "axle_h - ride_height - plate_t - 4 mm - motor_d / 2" });
+    bench.ready("motor_mount", json!({ "motor": MABUCHI, "gap": gap }));
+    let offset = json!([{ "expr": "-wheelbase / 2 + drive_centre" }, { "expr": "motor_l / 2" }, 0]);
+    let stands = json!({ "part": "mount", "on": { "skeleton": "deck" }, "offset_mm": offset,
+                         "intent": "On the plate" });
+    bench.does("place_part", stands);
+    let filled = |bench: &Bench| {
+        let state = bench.path.transactions().state();
+        let broken = state.layout().misses(state);
+        assert!(broken.is_empty(), "{broken:?}");
+        state
+            .layout()
+            .holds("motor", state, &state.params().evaluate())
+    };
+    assert_eq!(filled(&bench).as_deref(), Some(MABUCHI));
+    let made = bench.swap("mount", "motor", MOTOR);
+    assert!(made.ok, "{:?}", made.error);
+    for line in ["motor_l: 50 mm to 52 mm", "mount_gap: 1.6 mm to 1.5 mm"] {
+        assert!(
+            made.followed.iter().any(|one| one == line),
+            "{line}: {:?}",
+            made.followed
+        );
+    }
+    assert_eq!(says(&made), Vec::<&Warning>::new());
+    assert_eq!(filled(&bench).as_deref(), Some(MOTOR));
+}
+
+/// A swap that cannot work changes nothing and says why.
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_swap_that_cannot_work_changes_nothing_and_says_why() {

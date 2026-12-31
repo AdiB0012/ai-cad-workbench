@@ -171,6 +171,34 @@ test('a part that brings its component along fills the place, and is what the ro
   expect(errors).toEqual([]);
 });
 
+test('a component beside its place says why, and no second one is offered before the user asks', async ({ page }) => {
+  const { errors } = await startCar(page);
+  const row = slot(page, 'motor');
+  await edit(page, 'create_part', { part: 'motor_mount' });
+  await edit(page, 'add_component', { part: 'motor_mount', id: 'motor', component: 'hobbywing-quicrun-3652sl-g2', on: { plane: 'XZ' }, intent: 'The mount holds it' });
+  await edit(page, 'place_part', { part: 'motor_mount', on: { skeleton: 'motor_axis' }, offset_mm: [3, 0, 0], intent: 'On the plate' });
+  await expect(row).toHaveAttribute('data-filled', 'false');
+  await expect(row).toContainText('in Motor mount');
+  await expect(row).toContainText('It stands 3.00 mm away from this place.');
+  await expect(row.getByRole('button', { name: /Put in/ })).toHaveCount(0);
+  await expect(row.getByRole('combobox')).toHaveCount(0);
+  // The line leads to the part that holds it.
+  await row.getByRole('button', { name: /Motor mount/ }).click();
+  expect((await sent(page, 'selection_set')).at(-1)).toMatchObject({ target: { part: { part: 'motor_mount' } } });
+  // Who wants another one all the same can have it, and can think again.
+  const other = row.getByRole('button', { name: /Choose another/ });
+  await other.click();
+  await expect(other).toHaveAttribute('aria-pressed', 'true');
+  await expect(row.getByRole('button', { name: /Put in/ })).toBeEnabled();
+  await other.click();
+  await expect(row.getByRole('combobox')).toHaveCount(0);
+  // Moved to its place, the motor of the mount fills it.
+  await edit(page, 'place_part', { part: 'motor_mount', on: { skeleton: 'motor_axis' }, intent: 'In its place' });
+  await expect(row).toHaveAttribute('data-filled', 'true');
+  await expect(other).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('a shock comes to its place as long as the layout says', async ({ page }) => {
   const { errors } = await startCar(page, /1:8/);
   await expect(page.locator('[data-slot]')).toHaveCount(16);

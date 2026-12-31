@@ -3,7 +3,7 @@ import type { ComponentView, LayoutOffer, OfferedLayouts, RuleView } from './cor
 import { createMockCore } from './core/mock';
 import { CoreState } from './core-state.svelte';
 import { setLocale } from './i18n/index.svelte';
-import { candidates, fillCall, missText, numberAt, pictureOf, ruleAsked, rulesCheck } from './starting-layout';
+import { besideText, candidates, fillCall, missText, numberAt, pictureOf, ruleAsked, rulesCheck } from './starting-layout';
 
 afterEach(() => setLocale('en'));
 
@@ -124,6 +124,13 @@ describe('a project that starts from a layout', () => {
     expect(state.parameters).toEqual([]);
   });
 
+  it('says why a component beside its place is not in it', () => {
+    expect(besideText({ why: 'off', off_mm: 3.004 })).toBe('It stands 3.00 mm away from this place.');
+    expect(besideText({ why: 'off', off_mm: 0.00002 })).toContain('0.01 mm');
+    expect(besideText({ why: 'turned' })).toContain('turned');
+    expect(besideText({ why: 'unseen' })).toContain('on a face');
+  });
+
   it('takes the proposed component in one step', async () => {
     const { state } = await started();
     const slot = state.layout!.slots.find((one) => one.id === 'battery')!;
@@ -146,7 +153,10 @@ describe('a project that starts from a layout', () => {
     // Only where the part stands does it bring anything.
     expect(slot()).toMatchObject({ component: null, brought_by: null });
     expect((await state.edit('place_part', { part: 'tray', on: { skeleton: 'battery_bay' } }, 'Place it'))?.error).toBeNull();
-    expect(slot()).toMatchObject({ component, brought_by: 'tray' });
+    expect(slot()).toMatchObject({ component, brought_by: 'tray', beside: null });
+    // Beside it, the place says what holds it and what keeps it out.
+    expect((await state.edit('place_part', { part: 'tray', on: { skeleton: 'battery_bay' }, offset_mm: [3, 0, 4] }, 'Move it'))?.error).toBeNull();
+    expect(slot()).toMatchObject({ component: null, brought_by: null, beside: { component, part: 'tray', why: 'off', off_mm: 5 } });
   });
 
   it('says which rule a change of the user breaks, and lets go of one only with a click and a reason', async () => {

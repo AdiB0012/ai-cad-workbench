@@ -44,6 +44,7 @@ use crate::error::{Error, Fault};
 use crate::graph::{BaseAxis, BasePlane, Quantity};
 use crate::params::Evaluation;
 use crate::skeleton::{Frame, FrameKind, Point3, along, axes, point_fields};
+use crate::sketch_frame::Drawn;
 use crate::state::ProjectState;
 use crate::units::Dimension;
 use crate::why::Why;
@@ -475,16 +476,47 @@ pub(crate) fn unbuilt(
             held.part
         ));
     }
-    let mount = held
-        .mount(id, state, values)
-        .map_err(|err| err.to_string())?;
     let anchor = held
         .anchored(id, state, None)
         .map_err(|err| err.to_string())?;
+    held_by(held, id, state, values, &anchor).map_err(|err| err.to_string())
+}
+
+/// As [`unbuilt`], for a part that is held by `anchor` at its place `held`.
+fn held_by(
+    held: &Placement,
+    id: &str,
+    state: &ProjectState,
+    values: &Evaluation,
+    anchor: &Frame,
+) -> Result<(Pose, Pose), Error> {
+    let mount = held.mount(id, state, values)?;
     if mount.image.is_some() {
-        return Ok((Pose::AS_MODELED, mount.pose(&anchor)));
+        return Ok((Pose::AS_MODELED, mount.pose(anchor)));
     }
-    Ok((mount.base, mount.on_its_base(&anchor)))
+    Ok((mount.base, mount.on_its_base(anchor)))
+}
+
+/// Where the part at the place `id` stands in the project, as far as that can
+/// be told without its rebuild: also where a flat end of an extrusion holds
+/// it ([`Drawn::face`]).
+pub(crate) fn standing(state: &ProjectState, values: &Evaluation, id: &str) -> Option<Pose> {
+    let held = state.placement(id)?;
+    let anchor = match held.face_in(state) {
+        None => held.anchored(id, state, None).ok()?,
+        Some(face) => {
+            let part = state.part(&held.held(state).part)?;
+            let lies = Drawn::new(part, values).face(face)?;
+            Frame {
+                kind: FrameKind::Plane,
+                point: lies.origin,
+                direction: Some(lies.normal),
+                size: None,
+            }
+        }
+    };
+    let (base, pose) = held_by(held, id, state, values, &anchor).ok()?;
+    Some(base.then(&pose))
 }
 
 /// Why nothing is mirrored across an element.
@@ -803,23 +835,35 @@ impl Mount {
 
     /// Whether a part held here stands as it does at `other`, on the same
     /// element and by the same anchor, but for what that element leaves free
-    /// ([`Mount::free`]). If it does, the answer is how far along the axis it
+    /// ([`Mount::apart`]). If it does, the answer is how far along the axis it
     /// stands from there, in mm.
     pub fn stands_as(&self, other: &Self) -> Option<f64> {
         let (here, there) = (self.turned(), other.turned());
         let moved = std::array::from_fn(|i| self.offset_mm[i] - other.offset_mm[i]);
-        let past = other.free(&product(&here, &transposed(&there)), moved)?;
-        (self.flip == other.flip).then_some(past)
+        let apart = other.apart(&product(&here, &transposed(&there)), moved);
+        (self.flip == other.flip && apart.fits()).then_some(apart.past)
     }
 
     /// The same for a thing that stands at `pose` and is no part held here,
     /// such as what another part brings along. Held here by `anchor`, it
     /// would stand as it does, but for what the element leaves free.
     pub fn stands_at(&self, anchor: &Frame, pose: &Pose) -> Option<f64> {
+        let there = self.from(anchor, pose);
+        there.fits().then_some(there.past)
+    }
+
+    /// How far beside this place such a thing stands, in mm, but for what the
+    /// element leaves free, and whether it is turned as here.
+    pub fn beside(&self, anchor: &Frame, pose: &Pose) -> (f64, bool) {
+        let there = self.from(anchor, pose);
+        (dot(there.beside, there.beside).sqrt(), there.alike)
+    }
+
+    fn from(&self, anchor: &Frame, pose: &Pose) -> Apart {
         let there = self.pose(anchor);
         let moved = std::array::from_fn(|i| pose.move_mm[i] - there.move_mm[i]);
         let between = product(&pose.rotation, &transposed(&there.rotation));
-        self.free(&between, moved)
+        self.apart(&between, moved)
     }
 
     /// The turns about the project's axes alone.
@@ -830,12 +874,11 @@ impl Mount {
         })
     }
 
-    /// Whether the element leaves it free to stand `moved` from here and
-    /// turned by `between`: on an axis, how far along and how far round. In a
+    /// What stands `moved` from here and turned by `between`, but for what the
+    /// element leaves free: on an axis, how far along and how far round. In a
     /// space it may stand higher, never lower, and the other way round, with
-    /// its front where its back was. If so, how far along the axis that is, in
-    /// mm.
-    fn free(&self, between: &Matrix, mut moved: [f64; 3]) -> Option<f64> {
+    /// its front where its back was.
+    fn apart(&self, between: &Matrix, mut moved: [f64; 3]) -> Apart {
         let keeps = |way: [f64; 3]| near(times(between, way), way, ALIGNED);
         let mut past = 0.0;
         let alike = match (self.on.kind, self.on.direction) {
@@ -852,7 +895,27 @@ impl Mount {
             }
             _ => [BaseAxis::X, BaseAxis::Y].into_iter().map(along).all(keeps),
         };
-        (alike && near(moved, [0.0; 3], ALIGNED)).then_some(past.abs())
+        Apart {
+            past: past.abs(),
+            beside: moved,
+            alike,
+        }
+    }
+}
+
+/// How something stands beside a place on an element.
+struct Apart {
+    /// How far along the element's axis, which leaves that free, in mm.
+    past: f64,
+    /// The rest of the way there.
+    beside: [f64; 3],
+    /// Whether it is turned as the place has it, but for what is free.
+    alike: bool,
+}
+
+impl Apart {
+    fn fits(&self) -> bool {
+        self.alike && near(self.beside, [0.0; 3], ALIGNED)
     }
 }
 
