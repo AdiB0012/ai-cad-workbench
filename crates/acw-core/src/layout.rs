@@ -1175,12 +1175,36 @@ mod tests {
         // One that was moved says how far, so nobody takes it for in place.
         let off = |off_mm| Some(Beside::Off { off_mm });
         for (slot, change, moved) in [
-            ("battery", json!({ "offset": ["9 mm", "0 mm", "0 mm"] }), off(9.0)),
-            ("battery", json!({ "offset": ["0 mm", "0 mm", "-2 mm"] }), off(2.0)),
-            ("battery", json!({ "turn": ["0 deg", "0 deg", "90 deg"] }), Some(Beside::Turned)),
-            ("motor", json!({ "offset": ["0 mm", "gap", "1 mm"] }), off(1.0)),
-            ("motor", json!({ "offset": ["0 mm", "3.1 * gap", "0 mm"] }), None),
-            ("motor", json!({ "anchor": { "axis": "X" } }), Some(Beside::Turned)),
+            (
+                "battery",
+                json!({ "offset": ["9 mm", "0 mm", "0 mm"] }),
+                off(9.0),
+            ),
+            (
+                "battery",
+                json!({ "offset": ["0 mm", "0 mm", "-2 mm"] }),
+                off(2.0),
+            ),
+            (
+                "battery",
+                json!({ "turn": ["0 deg", "0 deg", "90 deg"] }),
+                Some(Beside::Turned),
+            ),
+            (
+                "motor",
+                json!({ "offset": ["0 mm", "gap", "1 mm"] }),
+                off(1.0),
+            ),
+            (
+                "motor",
+                json!({ "offset": ["0 mm", "3.1 * gap", "0 mm"] }),
+                None,
+            ),
+            (
+                "motor",
+                json!({ "anchor": { "axis": "X" } }),
+                Some(Beside::Turned),
+            ),
         ] {
             assert_eq!(stands(slot, change.clone()).1, moved, "{change}");
         }

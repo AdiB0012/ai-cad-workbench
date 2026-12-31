@@ -4668,6 +4668,8 @@
   "warning.unmeasured.text": "Einige Maße sind am echten Teil noch nicht nachgemessen.",
   "warning.loft.label": "Gewölbter Loft",
   "warning.loft.text": "{feature} wölbt sich zwischen zwei Skizzen. Eine weitere Skizze dazwischen hilft.",
+  "warning.idle.label": "Schnitt ohne Wirkung",
+  "warning.idle.text": "{feature} nimmt nichts weg: Der Schnitt reicht nicht in das Bauteil. Die Richtung umkehren oder ihn verschieben.",
   "warning.tail.label": "Dünne Hinterkante",
   "warning.tail.text": "Die Hinterkante des Flügels in {feature} ist dünner als eine Wand, die sich drucken lässt. Lassen Sie ihre Dicke leer, oder geben Sie dem Flügel mehr Profiltiefe oder ein dickeres Profil.",
   "warning.lies.label": "Druckausrichtung",

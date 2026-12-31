@@ -723,7 +723,8 @@
           {#if core.selectedRefs.length > 0}
             <div class="chip selection" title={t('chat.withSelectionTitle')}>
               <span class="label">{t('chat.withSelection')}: {core.selectedRefs.map((selected) => selectionLabel(selected)).join(', ')}</span>
-              <ActionButton id="selection.clear"><Icon name="close" size={12} /></ActionButton>
+              <!-- The view has the action, and there is none without WebGL 2. -->
+              {#if actions.has('selection.clear')}<ActionButton id="selection.clear"><Icon name="close" size={12} /></ActionButton>{/if}
             </div>
           {/if}
           {#each chat.draft as image (image.id)}

@@ -8,7 +8,7 @@ import { categoryOf, nameOf } from './component-list';
 import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
 import { readable } from './names.svelte';
-import { fold, paletteEntries, type PaletteEntry } from './palette';
+import { fold, paletteEntries, spellings, type PaletteEntry } from './palette';
 import { openPart } from './project-tree';
 import type { View } from './view.svelte';
 
@@ -39,7 +39,7 @@ type Model = Pick<CoreState, 'parts' | 'parameters' | 'components'>;
 export const MOST_FOUND = 50;
 
 /** Names as people type them: "front wing" finds `front_wing`. */
-const spoken = (text: string) => fold(text).replace(/_/g, ' ');
+const spoken = (text: string, folded = fold) => folded(text).replace(/_/g, ' ');
 
 /** What a found part or feature is, with its id where its name does not read so. */
 const about = (what: string, name: string, id: string) => (readable(id) === name ? what : `${what} · ${id}`);
@@ -103,8 +103,9 @@ export function searchEntries(actions: Actions, model: Model, query: string, t: 
     const names = [spoken(entry.title), ...(entry.alias === undefined ? [] : [spoken(entry.alias)])];
     if (names.includes(start)) return 0;
     if (names.some((name) => name.startsWith(start))) return 1;
-    if (names.some((name) => words.every((w) => name.includes(w)))) return 2;
-    const all = `${names.join(' ')} ${spoken(entry.note)}`;
+    const holding = [entry.title, entry.alias ?? ''].map((name) => spoken(name, spellings));
+    if (holding.some((name) => words.every((w) => name.includes(w)))) return 2;
+    const all = `${holding.join(' ')} ${spoken(entry.note, spellings)}`;
     return words.every((w) => all.includes(w)) ? 3 : null;
   };
   const found = named(model, t)

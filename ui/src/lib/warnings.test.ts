@@ -13,6 +13,7 @@ const CODES = [
   'COMPONENT_UNMEASURED',
   'COMPONENT_OUTDATED',
   'LOFT_SWINGS',
+  'CUTS_NOTHING',
   'TRAILING_EDGE_THIN',
   'GEAR_UNDERCUT',
   'GEAR_CONTACT_LOW',
@@ -104,6 +105,7 @@ describe('the notes of an edit (F-900, ACW-216)', () => {
     expect(warningNote(warning('FIT_UNCALIBRATED'), NOTHING)).toMatchObject({ tone: 'note', label: 'Default fits' });
     expect(warningNote(warning('CORRECTION_WAITS'), NOTHING)).toMatchObject({ tone: 'note', label: 'Correction not in use' });
     expect(warningNote(warning('LOFT_SWINGS'), NOTHING)).toMatchObject({ tone: 'warn', label: 'Bulging loft' });
+    expect(warningNote(warning('CUTS_NOTHING'), NOTHING)).toMatchObject({ tone: 'warn', label: 'Cut without effect' });
     // A later version's own words, with the names.
     expect(warningNote(warning('LATER_CODE'), NOTHING)).toMatchObject({ tone: 'warn', text: 'Fit M3 hole uses the default table.' });
   });

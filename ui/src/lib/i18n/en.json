@@ -4668,6 +4668,8 @@
   "warning.unmeasured.text": "Some of its sizes are not measured on the real part yet.",
   "warning.loft.label": "Bulging loft",
   "warning.loft.text": "{feature} bulges between two of its sketches. Another sketch between them helps.",
+  "warning.idle.label": "Cut without effect",
+  "warning.idle.text": "{feature} takes nothing away: it does not reach into the part. Turn its direction round, or move it.",
   "warning.tail.label": "Thin tail",
   "warning.tail.text": "The tail of the wing in {feature} is thinner than a wall that prints. Leave its thickness empty, or give the wing a longer chord or a thicker profile.",
   "warning.lies.label": "Print orientation",

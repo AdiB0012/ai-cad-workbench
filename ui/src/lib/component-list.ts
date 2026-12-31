@@ -4,7 +4,7 @@ import { CATEGORIES } from './component-form';
 import { componentTitle } from './component-text';
 import type { ComponentCategory, ComponentView } from './core';
 import { t } from './i18n/index.svelte';
-import { fold } from './palette';
+import { fold, spellings } from './palette';
 
 /** What the window calls the component `c`: its maker and model, or its id while its row cannot be read. */
 export const nameOf = (c: ComponentView): string => (c.spec ? componentTitle(c.spec) : c.id);
@@ -20,7 +20,7 @@ export const categoryOf = (c: ComponentView): ComponentCategory => c.spec?.categ
 export function byCategory(list: readonly ComponentView[], query: string): { category: ComponentCategory; members: ComponentView[] }[] {
   const words = fold(query).split(/\s+/).filter(Boolean);
   const found = list.filter((c) => {
-    const text = fold(`${nameOf(c)} ${c.id} ${t(`components.category.${categoryOf(c)}`)}`);
+    const text = spellings(`${nameOf(c)} ${c.id} ${t(`components.category.${categoryOf(c)}`)}`);
     return words.every((word) => text.includes(word));
   });
   return CATEGORIES.map((category) => ({ category, members: found.filter((c) => categoryOf(c) === category) })).filter(

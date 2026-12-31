@@ -635,6 +635,55 @@ fn what_no_longer_fits_is_said_with_its_length() {
     assert_eq!(said[0].0, "SWAP_KEEPS_FREE");
 }
 
+/// ACW-270: an opening a little narrower than what goes in it is said too,
+/// though the overlap is too small to be a collision. One it slides into is
+/// not.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn an_opening_a_little_too_narrow_is_said() {
+    let scratch = tempfile::TempDir::new().unwrap();
+    let mut bench = project(&scratch.path().join("swaps"));
+    let empty = bench.path.transactions().state().clone();
+    // The motor of 28 mm goes, and the one of 36 mm comes.
+    for (inner, wants) in [(35.9, Some(0.1)), (36.2, None)] {
+        bench.plate("mount", 60, 60);
+        bench.on_it("mount", "small-motor", "plate.end");
+        let circle =
+            |id: &str, d: f64| json!({ "id": id, "circle": { "centre_mm": [0, 0], "d_mm": d } });
+        bench.does(
+            "add_sketch",
+            json!({ "part": "mount", "id": "round", "intent": "Round the motor",
+                    "on": { "face": "plate.end" },
+                    "entities": [circle("outer", 46.0), circle("inner", inner)] }),
+        );
+        bench.does(
+            "add_extrude",
+            json!({ "part": "mount", "id": "collar", "intent": "Holds the motor",
+                    "profile": "round", "distance_mm": 12, "operation": "add" }),
+        );
+        let said = misfits(&mut bench, "mount", "motor");
+        let tight: Vec<_> = said
+            .iter()
+            .filter(|(code, ..)| code == "SWAP_TIGHT")
+            .collect();
+        assert_eq!(
+            tight.len(),
+            usize::from(wants.is_some()),
+            "{inner}: {said:?}"
+        );
+        if let (Some(wants), Some((_, mm, _))) = (wants, tight.first()) {
+            assert!((mm.unwrap() - wants).abs() < 0.02, "{said:?}");
+        }
+        assert!(
+            !said.iter().any(|(code, ..)| code == "SWAP_HITS"),
+            "{said:?}"
+        );
+        while *bench.path.transactions().state() != empty {
+            undo(&mut bench.path);
+        }
+    }
+}
+
 /// ACW-264: a component that takes the sizes somebody has measured since does
 /// so in every part that holds it, and each says what no longer fits.
 #[test]

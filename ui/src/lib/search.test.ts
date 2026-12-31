@@ -117,6 +117,13 @@ describe('search', () => {
     expect(listed('whee')[0]).toBe('a.wheelie');
   });
 
+  it('finds a part by either spelling of a German word', () => {
+    const model = { ...MODEL, parts: [part('housing', [], 'Differenzialgehäuse')] };
+    for (const typed of ['different', 'differential', 'differenz']) {
+      expect(searchEntries(actions(), model, typed, t, 'de').entries.map((e) => e.id), typed).toEqual(['find.part.housing']);
+    }
+  });
+
   it('puts a part before the commands that start with its name, as German ones do', () => {
     const all = actions();
     all.register({ id: 'export.step.wheel', label: () => 'action.redo', params: () => ({ part: 'wheel' }), run: () => {} });

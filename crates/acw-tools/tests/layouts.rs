@@ -1427,7 +1427,9 @@ fn a_component_that_was_moved_out_of_its_slot_says_so() {
         let moved = |bench: &Bench| {
             let values = bench.state().params().evaluate();
             let moved = bench.state().layout().moved(bench.state(), &values);
-            let told = moved.iter().map(|(id, why)| (id.to_string(), why.to_string()));
+            let told = moved
+                .iter()
+                .map(|(id, why)| (id.to_string(), why.to_string()));
             told.collect::<Vec<_>>()
         };
         assert_eq!(moved(&bench), [], "{id}");

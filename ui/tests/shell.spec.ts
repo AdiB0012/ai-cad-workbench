@@ -132,9 +132,15 @@ test('without WebGL 2 the viewport says why', async ({ page }) => {
       return kind === 'webgl2' ? null : (original as (...a: unknown[]) => unknown).call(this, kind, ...rest);
     } as typeof original;
   });
-  await open(page);
+  const { errors } = await open(page);
   await expect(page.getByRole('alert')).toHaveText(/needs WebGL 2/);
   await expect(page.getByRole('button', { name: 'Fit view' })).toHaveCount(0);
+
+  // What is picked in the tree still goes with a message to the assistant.
+  await page.evaluate(() => window.__acwMockCore?.invoke('project_open', { folder: '/projects/gearbox' }));
+  await page.evaluate(() => window.__acwMockCore?.invoke('selection_set', { target: { part: { part: 'motor_mount' } }, add: false }));
+  await expect(page.getByRole('complementary', { name: 'Assistant', exact: true })).toContainText('Motor mount');
+  expect(errors).toEqual([]);
 });
 
 test('the side panels resize by drag, by keys and back from the palette', async ({ page }) => {

@@ -12,11 +12,21 @@ export interface PaletteEntry {
 
 /**
  * Lower case without accents, so "ansicht" finds "Ansicht", "a" finds "ä"
- * and "schliessen" finds "schließen". German writes some words both ways, so
- * "differential" finds "Differenzial" too.
+ * and "schliessen" finds "schließen".
  */
 export function fold(text: string): string {
-  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ß/g, 'ss').replace(/ti(?=al)/g, 'zi');
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ß/g, 'ss');
+}
+
+/**
+ * What a word of a query is looked for in: the folded text, and after it the
+ * other spelling of a word German writes both ways. So "Differenzial" is found
+ * from "different" on as well as from "differenz".
+ */
+export function spellings(text: string): string {
+  const folded = fold(text);
+  const other = folded.replace(/[tz]ial/g, (end) => (end === 'tial' ? 'zial' : 'tial'));
+  return other === folded ? folded : `${folded} ${other}`;
 }
 
 /**
@@ -40,7 +50,7 @@ export function paletteEntries(
       const enabled = action.enabled?.() ?? true;
       return { id: action.id, title, shortcut: action.shortcut, enabled, folded: fold(title) };
     })
-    .filter((entry) => words.every((w) => entry.folded.includes(w) || fold(entry.id).includes(w)));
+    .filter((entry) => words.every((w) => spellings(entry.title).includes(w) || fold(entry.id).includes(w)));
   entries.sort(
     (a, b) =>
       Number(b.enabled) - Number(a.enabled) ||

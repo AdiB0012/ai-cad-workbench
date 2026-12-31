@@ -56,6 +56,8 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
     }
     case 'LOFT_SWINGS':
       return say('warn', t('warning.loft.label'), t('warning.loft.text', names));
+    case 'CUTS_NOTHING':
+      return say('warn', t('warning.idle.label'), t('warning.idle.text', names));
     case 'TRAILING_EDGE_THIN':
       return say('warn', t('warning.tail.label'), t('warning.tail.text', names));
     case 'GEAR_UNDERCUT':

@@ -800,10 +800,7 @@ mod tests {
             rect(3.0, 3.0, 48.5, 32.0),
             rect(51.5, 3.0, 97.0, 32.0),
         ];
-        let two = vec![
-            rect(0.0, 0.0, 60.0, 3.0),
-            rect(0.0, 20.0, 60.0, 23.0),
-        ];
+        let two = vec![rect(0.0, 0.0, 60.0, 3.0), rect(0.0, 20.0, 60.0, 23.0)];
         let block = vec![rect(0.0, 0.0, 40.0, 40.0)];
         for (loops, thick, long) in [
             (vec![tub], 3.0, 164.0),
