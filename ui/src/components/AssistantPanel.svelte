@@ -308,9 +308,21 @@
     stood = list.scrollTop;
   }
 
-  /** The browser glides up from the end in small steps, and a reply that grows meanwhile would take the list back. So the wheel or the key itself says that the user goes up. */
-  function goesUp(): void {
-    if (list && list.scrollTop > 0) following = false;
+  /**
+   * The browser glides up from the end in small steps, and a reply that grows meanwhile would take the list back. So the
+   * wheel or the key itself says that the user goes up. One that a box inside the list takes, such as a long input, does not.
+   */
+  function goesUp(from: EventTarget | null): void {
+    if (!list || list.scrollTop <= 0) return;
+    for (let at = from instanceof Element ? from : null; at && at !== list; at = at.parentElement) {
+      if (at.scrollTop > 0) return;
+    }
+    following = false;
+  }
+
+  /** A swipe to the side on a touchpad goes a little up as well. */
+  function onwheel(event: WheelEvent): void {
+    if (event.deltaY < 0 && !event.ctrlKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) goesUp(event.target);
   }
 
   // A card that goes, or a note above the message box, makes the list shorter
@@ -365,7 +377,7 @@
   };
   function onkey(event: KeyboardEvent): void {
     acted();
-    if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) && list?.contains(event.target as Node) && !isTextField(event.target)) goesUp();
+    if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) && list?.contains(event.target as Node) && !isTextField(event.target)) goesUp(event.target);
   }
 
   // The list follows the turn under way, unless the user scrolled up: each
@@ -484,7 +496,7 @@
 
 <div class="chat" bind:this={panel} onpointerdowncapture={acted} onkeydowncapture={onkey}>
   <ProgramStrip />
-  <ol class="messages" bind:this={list} {onscroll} onwheel={(event) => event.deltaY < 0 && !event.ctrlKey && goesUp()} aria-label={t('chat.conversation')}>
+  <ol class="messages" bind:this={list} {onscroll} {onwheel} aria-label={t('chat.conversation')}>
     {#each rows as row (row.key)}
       {#if row.run}
         <li><RunCard run={row.run} plan={chat.plans.find((p) => p.reply === row.run.plan) ?? null} onstart={toReply} /></li>

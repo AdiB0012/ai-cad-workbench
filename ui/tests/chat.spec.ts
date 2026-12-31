@@ -169,6 +169,24 @@ test('one turn of the wheel leaves the end of a growing reply, also while the br
   await box(page).fill('Tell me more.');
   await box(page).press('Enter');
   await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
+  // Neither a swipe to the side nor a wheel that a box inside the list takes for itself goes up in it.
+  const goesOn = async () => {
+    const before = await list.evaluate((el) => el.scrollTop);
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(before + 100);
+  };
+  await list.evaluate((el) => el.dispatchEvent(new WheelEvent('wheel', { deltaX: -80, deltaY: -5, bubbles: true })));
+  await goesOn();
+  const inner = await list.evaluate((el) => {
+    const box = el.lastElementChild!.appendChild(document.createElement('div'));
+    const long = box.appendChild(document.createElement('div'));
+    Object.assign(box.style, { height: '20px', overflow: 'auto' });
+    long.style.height = '200px';
+    box.scrollTop = 50;
+    long.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    return box.scrollTop;
+  });
+  expect(inner).toBe(50);
+  await goesOn();
   // The first small step of a glide, still within what counts as the end.
   await list.evaluate((el) => {
     el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));

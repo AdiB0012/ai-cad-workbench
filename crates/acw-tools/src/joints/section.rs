@@ -154,11 +154,6 @@ impl Section {
         hits
     }
 
-    /// The length of all borders.
-    pub fn border_length(&self) -> f64 {
-        self.edges().map(|(a, b)| len(sub(b, a))).sum()
-    }
-
     /// For each border 1 where it goes round material, and -1 where it goes
     /// round a hole in it.
     fn signs(&self) -> Vec<f64> {
@@ -185,21 +180,27 @@ impl Section {
             .collect()
     }
 
-    /// The area of the material: each border's own area, less where it lies
-    /// inside another.
-    pub fn area(&self) -> f64 {
+    /// Each border: half its length, the area in it, and whether it goes
+    /// round material (1) or round a hole in it (-1).
+    fn rings(&self) -> Vec<(f64, f64, f64)> {
         self.loops
             .iter()
             .zip(self.signs())
             .map(|(line, sign)| {
-                let twice: f64 = line
-                    .iter()
-                    .zip(line.iter().cycle().skip(1))
-                    .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
-                    .sum();
-                (twice / 2.0).abs() * sign
+                let sides = line.iter().zip(line.iter().cycle().skip(1));
+                let (border, twice) = sides.fold((0.0, 0.0), |(border, twice), (a, b)| {
+                    (border + len(sub(*b, *a)), twice + a[0] * b[1] - b[0] * a[1])
+                });
+                (border / 2.0, (twice / 2.0).abs(), sign)
             })
-            .sum()
+            .collect()
+    }
+
+    /// The area of the material: each border's own area, less where it lies
+    /// inside another.
+    pub fn area(&self) -> f64 {
+        let rings = self.rings();
+        rings.iter().map(|(_, area, sign)| area * sign).sum()
     }
 
     /// How thick the walls are, where the material is walls of one
@@ -211,16 +212,33 @@ impl Section {
     /// for each hole in it: a closed tube has no ends. So the thickness `t`
     /// solves `area = t x (half - t x (pieces - holes))`. Round and slanted
     /// corners come out close to it.
+    ///
+    /// A hole that goes less far along the material than the walls are thick
+    /// parts no walls, such as a bore for a screw through a solid beam: it
+    /// takes its area and no more. Material with less border than a square of
+    /// its size, such as a round bar, counts as that square.
     fn walls(&self) -> (f64, f64) {
-        let half = self.border_length() / 2.0;
-        if half <= 0.0 {
-            return (0.0, 0.0);
-        }
-        let ends: f64 = self.signs().iter().sum();
         let area = self.area();
-        let root = (half * half - 4.0 * ends * area).max(0.0).sqrt();
-        let thick = 2.0 * area / (half + root);
-        (thick, half - ends * thick)
+        let mut rings = self.rings();
+        loop {
+            let half: f64 = rings.iter().map(|(half, ..)| half).sum();
+            if half <= 0.0 || area <= 0.0 {
+                return (0.0, 0.0);
+            }
+            let ends: f64 = rings.iter().map(|(.., sign)| sign).sum();
+            let square = half * half - 4.0 * ends * area;
+            let (thick, long) = if square > 0.0 {
+                let thick = 2.0 * area / (half + square.sqrt());
+                (thick, half - ends * thick)
+            } else {
+                ((area / ends).sqrt(), (area * ends).sqrt())
+            };
+            let all = rings.len();
+            rings.retain(|(half, _, sign)| *sign > 0.0 || *half > thick);
+            if rings.len() == all {
+                return (thick, long);
+            }
+        }
     }
 
     /// The corners of the smallest convex outline round the borders, in
@@ -812,6 +830,38 @@ mod tests {
             let (is, runs) = (cut.thickness(None), cut.seam(None));
             assert!((is - thick).abs() < 1e-6, "{is} for {thick}");
             assert!((runs - long).abs() < 1e-6, "{runs} for {long}");
+        }
+    }
+
+    /// A bore through solid material parts no walls, and a room does, also a
+    /// narrow one. A round bar is as thick as it is long.
+    #[test]
+    fn a_solid_beam_with_bores_stays_as_thick_as_it_is() {
+        let round = |x: f64, y: f64, d: f64| -> Vec<P> {
+            (0..90)
+                .map(|i| {
+                    let (sin, cos) = f64::from(4 * i).to_radians().sin_cos();
+                    [x + d / 2.0 * cos, y + d / 2.0 * sin]
+                })
+                .collect()
+        };
+        let bores = |count: u32| (0..count).map(|i| round(10.0 + 16.0 * f64::from(i), 10.0, 3.0));
+        let beam = |inside: Vec<Vec<P>>| {
+            let mut loops = vec![rect(0.0, 0.0, 100.0, 20.0)];
+            loops.extend(inside);
+            loops
+        };
+        for (loops, thick, long) in [
+            (beam(vec![]), 20.0, 100.0),
+            (beam(bores(6).collect()), 19.5, 100.5),
+            // Two boards of 9 mm, joined at both ends.
+            (beam(vec![rect(9.0, 9.0, 91.0, 11.0)]), 9.0, 204.0),
+            (vec![round(0.0, 0.0, 40.0)], 35.4, 35.4),
+            (vec![rect(0.0, 0.0, 40.0, 40.0)], 40.0, 40.0),
+        ] {
+            let is = Section { loops }.walls();
+            assert!((is.0 - thick).abs() < 0.1, "{is:?}, not {thick}");
+            assert!((is.1 - long).abs() < 0.2, "{is:?}, not {long}");
         }
     }
 
