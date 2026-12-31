@@ -34,6 +34,8 @@ export interface ClashDrawing {
   kind: 'overlap' | 'close';
   /** The bodies of its two things, by key. */
   things: [ReadonlySet<string>, ReadonlySet<string>];
+  /** The first thing is drawn solid: it is small and shares no room with the other, which stands in its way. */
+  solid?: boolean;
   /** What the two share, or `null` for a gap and while its mesh is not there. */
   shape: { mesh: ParsedMesh; pose: Pose } | null;
   /** The shortest way across a gap, or the way of a tool to what stops it. */

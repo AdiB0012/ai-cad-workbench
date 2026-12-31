@@ -50,8 +50,9 @@ test('a screw out of reach shows with the way of its key, until the parts go tog
   await show.click();
   await expect(show).toHaveAttribute('aria-pressed', 'true');
   await expect(card(page)).toContainText('No key reaches this screw. Screws s1 in Motor mount: blocked by Engine cover');
-  // The screws and the cover stand out, and the other bodies are faint.
+  // The screws are solid, the cover over them is see-through, and the other bodies are faint.
   await expect(canvas(page)).toHaveAttribute('data-clash', '2,13,0,0');
+  await expect(canvas(page)).toHaveAttribute('data-clash-solid', '1');
   // The ring is where the key stops, at the top of what shows. Also in a low window the line over the view leaves it free.
   await show.click();
   await page.setViewportSize({ width: 1280, height: 640 });

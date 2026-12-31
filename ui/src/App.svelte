@@ -384,8 +384,9 @@
   });
 
   // The pieces of a part stand nowhere by themselves, so a change that cuts
-  // one, or puts it together again, shows in Design mode (F-803, F-205).
-  const showsSplit = $derived(coreState.pendingChange !== null && changesSplit(coreState.pendingChange));
+  // one, or puts it together again, shows in Design mode (F-803, F-205),
+  // unless it places several parts too: those lie inside each other there.
+  const showsSplit = $derived(coreState.pendingChange !== null && !showsPlaced && changesSplit(coreState.pendingChange));
   $effect.pre(() => {
     if (showsSplit) untrack(() => (view.mode = 'design'));
   });

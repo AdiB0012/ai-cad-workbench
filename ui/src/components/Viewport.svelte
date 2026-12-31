@@ -1943,7 +1943,8 @@
     data-blueprints={sheeted}
     data-apart={apartNow}
     data-moved={away ?? undefined}
-    data-clash={clashing ? Object.values(clashing).join() : undefined}
+    data-clash={clashing ? [clashing.things, clashing.faint, clashing.faces, clashing.triangles].join() : undefined}
+    data-clash-solid={clashing?.solid}
     data-plate={drawnPlate ? drawnPlate.area.size_mm.join('x') : undefined}
     data-zones={drawnPlate?.area.zones.length}
     data-analyze={analyzing ?? undefined}

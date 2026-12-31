@@ -61,7 +61,7 @@ describe('a finding in the view', () => {
 
   it('shows the way of the key to what stops it', () => {
     const drawing = orderDrawing(screw, STANDS);
-    expect(drawing).toMatchObject({ kind: 'close', things: [new Set(['s']), new Set(['t'])], gap: [[28, 0, 13], [28, 0, 27]], at: [28, 0, 27], shape: null });
+    expect(drawing).toMatchObject({ kind: 'close', things: [new Set(['s']), new Set(['t'])], solid: true, gap: [[28, 0, 13], [28, 0, 27]], at: [28, 0, 27], shape: null });
   });
 
   it('shows a part with all that is in it, without a ring', () => {
