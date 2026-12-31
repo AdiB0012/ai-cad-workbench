@@ -106,7 +106,7 @@ def deflection(shape: TopoDS_Shape) -> float:
     return max(LINEAR_FLOOR_MM, LINEAR_SHARE * diagonal)
 
 
-def _edges_between(faces: list[TopoDS_Face]) -> list[tuple[TopoDS_Edge, int, int]]:
+def edges_between(faces: list[TopoDS_Face]) -> list[tuple[TopoDS_Edge, int, int]]:
     """Each edge once, in the order the faces meet it, with the first two
     faces it lies between. An edge of one face only lies between that face
     and itself. Degenerate edges, such as a cone's tip, are left out."""
@@ -258,7 +258,7 @@ def arrays(shape: TopoDS_Shape) -> tuple[list[TopoDS_Face], Arrays]:
     edge_smooth: list[int] = []
     edge_start = [0]
     points: list[float] = []
-    for edge, first, second in _edges_between(faces):
+    for edge, first, second in edges_between(faces):
         location = TopLoc_Location()
         triangulation = BRep_Tool.Triangulation_s(faces[first], location)
         polygon = (BRep_Tool.PolygonOnTriangulation_s(edge, triangulation, location)
