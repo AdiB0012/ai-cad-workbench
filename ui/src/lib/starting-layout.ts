@@ -2,7 +2,7 @@
 // to start from"): its slots for bought components and its rules, as the
 // project panel words them, and the picture of a layout that the dialog for
 // a new project offers. The core decides whether a rule holds.
-import type { ComponentView, EditCall, LayoutOffer, LayoutShape, LayoutView, RuleMiss, RuleView, SlotView } from './core';
+import type { BesideView, ComponentView, EditCall, LayoutOffer, LayoutShape, LayoutView, RuleMiss, RuleView, SlotView } from './core';
 import { componentTitle } from './component-text';
 import { mm } from './collisions';
 import { t } from './i18n/index.svelte';
@@ -26,6 +26,12 @@ export function candidates(slot: Pick<SlotView, 'kinds' | 'proposed'>, library: 
 /** The call that puts `component` in `slot`. */
 export function fillCall(slot: Pick<SlotView, 'input'>, component: string): EditCall {
   return { tool: 'place_part', input: { ...slot.input, component } };
+}
+
+/** Why a component that a part holds is not in the slot it could fill, in a sentence. */
+export function besideText({ why, off_mm }: Pick<BesideView, 'why' | 'off_mm'>): string {
+  // Less than shows is not nothing.
+  return why === 'off' ? t('layouts.beside.off', { off: mm(Math.max(off_mm ?? 0, 0.01)) }) : t(`layouts.beside.${why}`);
 }
 
 /** Whether the rules hold, in the row of the assembly's checks (F-411). One that the project let go of holds nothing. */

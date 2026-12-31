@@ -3,9 +3,11 @@
   // docs/architecture.md, "Layouts to start from"): a line for each bought
   // component it has a place for, with what is in it and which part brings it
   // along, or a choice of what the library has, and its rules, each with what
-  // it misses. The user can let go of a rule and says why, and can take it up
-  // again. A project may come from elsewhere, so its texts show as text
-  // (NF-12). A project that started empty has no such section.
+  // it misses. Where a part holds a component that stands beside its place,
+  // the line says why, and offers no second one before the user asks for it.
+  // The user can let go of a rule and says why, and can take it up again. A
+  // project may come from elsewhere, so its texts show as text (NF-12). A
+  // project that started empty has no such section.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { EditResult, RuleView, SlotView } from '../lib/core';
@@ -15,7 +17,7 @@
   import { lockedBy } from '../lib/menu/design-bar';
   import { partName } from '../lib/names.svelte';
   import { jumpTo } from '../lib/reveal';
-  import { candidates, fillCall, missText, WHY_CHARS } from '../lib/starting-layout';
+  import { besideText, candidates, fillCall, missText, WHY_CHARS } from '../lib/starting-layout';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -30,6 +32,8 @@
 
   /** What the user picked for a slot, by the slot. Before that, what the layout proposes stands there. */
   let picks = $state<Record<string, string>>({});
+  /** The slots for which the user asked for another component than the one a part holds beside it. */
+  let others = $state<string[]>([]);
   /** The open form that lets go of a rule. */
   let leaving = $state<{ rule: string; why: string } | null>(null);
   let sending = $state(false);
@@ -49,6 +53,9 @@
   const ruleNow = (id: string) => layout?.rules.find((rule) => rule.id === id);
   const hasRow = (row: Row) => (row.startsWith('slot.') ? slotNow(row.slice(5)) : ruleNow(row.slice(5))) !== undefined;
 
+  /** Whether the row of `slot` offers a component: not beside one that a part holds, unless the user asks. */
+  const offers = (slot: SlotView) => slot.component === null && (slot.beside === null || others.includes(slot.id));
+
   /** What the list of `slot` stands on, as long as the library has it. */
   function picked(slot: SlotView): string {
     const all = candidates(slot, library);
@@ -62,13 +69,14 @@
   $effect.pre(() => {
     if (core.project?.folder === folder) return;
     folder = core.project?.folder;
-    [picks, leaving, answer] = [{}, null, null];
+    [picks, others, leaving, answer] = [{}, [], null, null];
   });
 
   // A project that closes, or an undo, takes the open form and the answer along.
   $effect.pre(() => {
     if (leaving !== null && ruleNow(leaving.rule)?.left !== null) leaving = null;
     if (answer !== null && !hasRow(answer.at)) answer = null;
+    if (others.some((id) => !slotNow(id)?.beside)) others = others.filter((id) => slotNow(id)?.beside);
   });
 
   // The row of the checks asks for the rules: the first broken one, or the first.
@@ -88,6 +96,11 @@
     // No answer at all is a failure, which the window shows.
     if (result && (!result.ok || result.warnings.length > 0)) answer = { at, result };
     return result?.ok === true;
+  }
+
+  /** Shows what else could go into a slot, or puts that away again. */
+  function toggleOthers(id: string): void {
+    others = others.includes(id) ? others.filter((other) => other !== id) : [...others, id];
   }
 
   async function fill(id: string): Promise<void> {
@@ -147,17 +160,27 @@
         label: () => 'layouts.fill',
         title: () => 'layouts.fillTitle',
         params: () => ({ slot: slotNow(id)?.name ?? id }),
-        enabled: () => locked === null && slotNow(id)?.component === null && picked(slotNow(id)!) !== '',
-        why: () => locked ?? (slotNow(id)?.component === null ? 'layouts.pickFirst' : 'layouts.filled'),
+        enabled: () => locked === null && slotNow(id) !== undefined && offers(slotNow(id)!) && picked(slotNow(id)!) !== '',
+        why: () => locked ?? (slotNow(id)?.component !== null ? 'layouts.filled' : offers(slotNow(id)!) ? 'layouts.pickFirst' : 'layouts.isBeside'),
         run: () => void fill(id),
       }),
       actions.register({
         id: `slot.show.${id}`,
         label: () => 'layouts.show',
         params: () => ({ slot: slotNow(id)?.name ?? id }),
-        enabled: () => (slotNow(id)?.component ?? null) !== null,
+        enabled: () => (slotNow(id)?.component ?? slotNow(id)?.beside ?? null) !== null,
         why: () => 'layouts.waits',
-        run: () => void core.selectTarget({ part: { part: slotNow(id)?.brought_by ?? String(slotNow(id)?.input.part) } }, false),
+        run: () => void core.selectTarget({ part: { part: slotNow(id)?.brought_by ?? slotNow(id)?.beside?.part ?? String(slotNow(id)?.input.part) } }, false),
+      }),
+      actions.register({
+        id: `slot.other.${id}`,
+        label: () => 'layouts.other',
+        title: () => 'layouts.otherTitle',
+        params: () => ({ slot: slotNow(id)?.name ?? id }),
+        enabled: () => (slotNow(id)?.beside ?? null) !== null,
+        why: () => 'layouts.noneBeside',
+        pressed: () => others.includes(id),
+        run: () => toggleOthers(id),
       }),
     ]);
     return () => removes.forEach((remove) => remove());
@@ -192,8 +215,8 @@
 </script>
 
 {#snippet slotRow(slot: SlotView)}
-  {@const all = candidates(slot, library)}
-  <li data-slot={slot.id} data-filled={slot.component !== null}>
+  {@const all = offers(slot) ? candidates(slot, library) : []}
+  <li data-slot={slot.id} data-filled={slot.component !== null} data-beside={slot.beside?.why}>
     {#if slot.component !== null}
       <button type="button" class="line filled" data-action={`slot.show.${slot.id}`} title={t('layouts.showTitle')} onclick={() => actions.run(`slot.show.${slot.id}`)}>
         <span class="mark ok"><Icon name="check" size={12} /></span>
@@ -203,12 +226,26 @@
         </span>
       </button>
     {:else}
-      <div class="line">
-        <span class="mark"><Icon name="component" size={12} /></span>
-        <span class="what">
-          <span>{slot.name}</span>
-          {#if all.length === 0}<span class="note">{t('layouts.noneInLibrary')}</span>{/if}
-        </span>
+      {#if slot.beside !== null}
+        <button type="button" class="line filled" data-action={`slot.show.${slot.id}`} title={t('layouts.showTitle')} onclick={() => actions.run(`slot.show.${slot.id}`)}>
+          <span class="mark"><span class="dot"></span></span>
+          <span class="what">
+            <span>{slot.name}</span>
+            <span class="note">{t('layouts.broughtBy', { component: nameOf(slot.beside.component), part: partName(slot.beside.part) })}</span>
+            <span class="missed">{besideText(slot.beside)}</span>
+          </span>
+        </button>
+      {/if}
+      <div class="line" class:under={slot.beside !== null}>
+        {#if slot.beside !== null}
+          <ActionButton id={`slot.other.${slot.id}`} variant="text" tone="secondary">{t('layouts.otherShort')}<span class="to">: {slot.name}</span></ActionButton>
+        {:else}
+          <span class="mark"><Icon name="component" size={12} /></span>
+          <span class="what">
+            <span>{slot.name}</span>
+            {#if all.length === 0}<span class="note">{t('layouts.noneInLibrary')}</span>{/if}
+          </span>
+        {/if}
         {#if all.length > 0}
           <ActionButton id={`slot.fill.${slot.id}`} variant="text" tone="secondary">{t('layouts.fillShort')}<span class="to">: {slot.name}</span></ActionButton>
         {/if}
@@ -318,6 +355,9 @@
     align-items: flex-start;
     gap: 6px;
     width: 100%;
+  }
+  .under {
+    padding: 4px 0 0 20px;
   }
   .filled {
     padding: 0;

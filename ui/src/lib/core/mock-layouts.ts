@@ -6,7 +6,7 @@
 import type { MockLayout } from './mock-assembly';
 import recorded from './mock-layouts.json';
 import { namesIn, resolve } from './mock-model';
-import type { Failure, InputValue, LayoutOffer, LayoutView, OfferedLayouts, ParameterView, PartView, ProjectPlan, Published, RuleChange, RuleMiss, SlotView, TextLanguage } from './types';
+import type { BesideView, Failure, InputValue, LayoutOffer, LayoutView, OfferedLayouts, ParameterView, PartView, ProjectPlan, Published, RuleChange, RuleMiss, SlotView, TextLanguage } from './types';
 
 /** One thing a rule checks, as layout.json keeps it. */
 type Check =
@@ -23,7 +23,7 @@ const SLACK_MM = 1e-6;
 /** The layout a project started from, as layout.json keeps it. */
 export interface MockStart {
   name: string;
-  slots: Omit<SlotView, 'component' | 'brought_by'>[];
+  slots: Omit<SlotView, 'component' | 'brought_by' | 'beside'>[];
   rules: { id: string; text: string; checks: Check[]; left?: string }[];
   sources: Published[];
 }
@@ -133,13 +133,25 @@ export function mockLayoutView(start: MockStart | null, within: Within): LayoutV
   const placed = Object.keys(within.layout?.places ?? {});
   const parts = within.parts.filter((part) => placed.includes(part.id));
   const component = (feature: PartView['features'][number] | undefined) => (feature?.inputs.component as string | undefined) ?? null;
-  const holds = ({ input }: Pick<SlotView, 'input'>): Pick<SlotView, 'component' | 'brought_by'> => {
+  const holds = ({ input }: Pick<SlotView, 'input'>): Pick<SlotView, 'component' | 'brought_by' | 'beside'> => {
     const id = String(input.part);
     const alone = component(parts.find((part) => part.id === id)?.features.find((f) => f.kind === 'component'));
     // Where a component lies in a part is the core's to tell: here one that is called as the slot is in it.
     const brings = (part: PartView) => part.features.find((f) => f.kind === 'component' && f.id === id);
     const part = alone === null ? parts.find((p) => p.id !== id && brings(p)) : undefined;
-    return part ? { component: component(brings(part)), brought_by: part.id } : { component: alone, brought_by: null };
+    if (!part) return { component: alone, brought_by: null, beside: null };
+    const [held, why] = [component(brings(part)), besideOf(part, id)];
+    return why && held !== null ? { component: null, brought_by: null, beside: { component: held, part: part.id, ...why } } : { component: held, brought_by: part.id, beside: null };
+  };
+  /** Why the component `id` of `part` stands beside its slot, told by what the part was given alone: a face it lies on, an offset, a turn. */
+  const besideOf = (part: PartView, id: string): Pick<BesideView, 'why' | 'off_mm'> | null => {
+    const place = within.layout?.places[part.id]?.input;
+    const on = part.features.find((f) => f.id === id)?.inputs.on as { face?: string } | undefined;
+    if (on?.face !== undefined) return { why: 'unseen' };
+    if (place?.turn_deg !== undefined) return { why: 'turned' };
+    const offset = (place?.offset_mm as InputValue[] | undefined) ?? [];
+    const off_mm = Math.hypot(...offset.map((along) => resolve(along as Parameters<typeof resolve>[0], within.parameters) ?? 0));
+    return off_mm > 0 ? { why: 'off', off_mm } : null;
   };
   return {
     name: start.name,
