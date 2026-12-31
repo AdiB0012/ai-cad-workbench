@@ -32,7 +32,7 @@ why = { en = "The two ball bearings of the input shaft", de = "Die beiden Kugell
 [[fields]]
 id = "case_l"
 given = "{differential.case}"
-ask.length = { min = "{in_bearing.outer} + 2 mm", max = 80.0, default = "{differential.length} - 17 mm", step = 0.1 }
+ask.length = { min = "{in_bearing.outer} + 2 mm", max = "min(80 mm, {differential.overall})", default = "{differential.length} - 17 mm", step = 0.1 }
 why = { en = "How long the differential is between its two bearings", de = "Wie lang das Differenzial zwischen seinen beiden Lagern ist" }
 
 [[fields]]
@@ -516,6 +516,19 @@ id = "differential"
 intent = { en = "The differential it holds", de = "Das Differenzial, das es hält" }
 component = "{differential}"
 on = { plane = "XZ", offset_mm = "=-{case_l} / 2" }
+
+# Nobody has measured its outputs: it is as long as they are, and its case is
+# as long as the housing is made for.
+[[steps]]
+tool = "add_component"
+when = "unknown {differential.case}"
+[steps.input]
+part = "{part}"
+id = "differential"
+intent = { en = "The differential it holds", de = "Das Differenzial, das es hält" }
+component = "{differential}"
+on = { plane = "XZ", offset_mm = "=-{case_l} / 2" }
+length_mm = "={case_l}"
 
 [[steps]]
 tool = "set_orientation"

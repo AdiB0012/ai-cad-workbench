@@ -6,6 +6,9 @@
 //! assistant's alike (AC-23). It is one change, so one undo takes all of it
 //! back (F-107), and nothing changes when the rebuild refuses it.
 //!
+//! The same component with other sizes is a swap too: one that the user has
+//! measured in the library, put into its own place to take these (F-402).
+//!
 //! **What follows** ([`follow`]), in the part that holds the component and in
 //! the parts beside one that stands by itself:
 //!
@@ -130,6 +133,11 @@ pub(crate) fn follow(
         return Ok(outcome);
     };
     let alone = after.clone();
+    let others = if old.id == new.id {
+        holding(&after, &new.id, (part, &feature))
+    } else {
+        Vec::new()
+    };
     let swapped = SwapAt {
         part: part.to_string(),
         feature: feature.clone(),
@@ -157,9 +165,14 @@ pub(crate) fn follow(
         swap.warnings = slots.notes;
         outcome.affected.extend(slots.gone);
     }
-    swap.length()?;
-    swap.made_again()?;
-    swap.holes()?;
+    swap.follows()?;
+    // The project holds the sizes of a component once, so with new ones what
+    // was made for it follows in every other part too.
+    for (part, feature) in &others {
+        swap.part = part;
+        swap.feature.clone_from(feature);
+        swap.follows()?;
+    }
     let Swap {
         after,
         change,
@@ -176,8 +189,9 @@ pub(crate) fn follow(
     Ok(outcome)
 }
 
-/// The component of `part` that is another one in `after`: its feature, and
-/// the two specs, as far apart at their ends as their places say.
+/// The component of `part` that is another one in `after`, or the same one
+/// with the sizes somebody has measured since: its feature, and the two
+/// specs, as far apart at their ends as their places say.
 fn swapped(
     before: &ProjectState,
     after: &ProjectState,
@@ -188,13 +202,32 @@ fn swapped(
         let id = was["id"].as_str().filter(|_| was["type"] == "component")?;
         let is = feature(after, part, id)?;
         let [old, new] = [was, is].map(|feature| feature["component"].as_str());
-        if old? == new? {
-            return None;
-        }
+        let itself = old? == new?;
         let old = component::pinned(before, old?).ok()??;
         let new = component::pinned(after, new?).ok()??;
+        if itself && component::built_alike(&old, &new) {
+            return None;
+        }
         Some((id.to_string(), old, new))
     })
+}
+
+/// The features that hold the component `id`, but for the one `at`, each with
+/// its part. A mirror image and a piece have theirs from their original.
+fn holding(state: &ProjectState, id: &str, at: (&str, &str)) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for part in state.part_ids() {
+        for one in pieces::own(state, part) {
+            if let Some(feature) = one["id"].as_str()
+                && one["type"] == "component"
+                && one["component"] == id
+                && (part, feature) != at
+            {
+                found.push((part.to_string(), feature.to_string()));
+            }
+        }
+    }
+    found
 }
 
 fn features<'s>(state: &'s ProjectState, part: &str) -> Option<&'s Vec<Value>> {
@@ -246,6 +279,14 @@ impl Swap<'_> {
 
     fn at(&self, code: &str, part: &str, id: &str) -> Warning {
         Warning::new(code).in_part(part).at_feature(id)
+    }
+
+    /// What was made for the old one in this part follows, and in the parts
+    /// beside one that stands by itself.
+    fn follows(&mut self) -> Result<(), ToolError> {
+        self.length()?;
+        self.made_again()?;
+        self.holes()
     }
 
     /// The new one's ends stand as far apart as the old one's did, where it
@@ -333,7 +374,7 @@ impl Swap<'_> {
         match again(&of, self.ctx, self.executor) {
             None => Ok(()),
             Some(Ok(again)) => {
-                self.owns = again.owns;
+                self.owns.extend(again.owns);
                 self.warnings.extend(again.warnings);
                 self.apply(again.change)
             }

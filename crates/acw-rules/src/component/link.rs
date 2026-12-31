@@ -14,6 +14,11 @@
 //! **What can be pushed together has a length of its own at each place**
 //! ([`Component::at_length`]). Everything else is as the maker made it.
 //!
+//! **A differential whose outputs nobody has measured** is as long as it is
+//! over them ([`Component::hides_its_case`]). A part that is made for it says
+//! how long its case is there, by the same length: the case then stands on Z =
+//! 0, as that of a measured one does, and the outputs are not drawn.
+//!
 //! **What a drawing of it shows.** A maker publishes the widths and the
 //! lengths, and hardly ever where the housing begins or the spring sits. So a
 //! housing is drawn as long as it can be: with the shock pushed together, it
@@ -23,7 +28,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::solid::{Bar, Hole, Piece};
-use super::{Category, Component, Envelope, Feature, MountingHole, Shape, positive, size};
+use super::{
+    Category, Component, Envelope, Feature, MountingHole, Shaft, ShaftSide, Shape, positive, size,
+};
 
 /// A bar wider than this share of its eye's width meets the eye in a neck of
 /// this share. One as wide as the eye would touch its flat sides in a line.
@@ -185,9 +192,48 @@ impl Component {
         self.span.as_ref().map(Span::range_mm)
     }
 
+    /// Whether it is a differential whose outputs nobody has measured. Its
+    /// length goes over them too, so how long the case is between them is
+    /// known only where a part was made for it.
+    pub fn hides_its_case(&self) -> bool {
+        self.category == Category::Differential && self.unknown.contains(&Feature::Shaft)
+    }
+
+    /// Whether it is the same the other way round, in the same room: one whose
+    /// shaft comes out on both sides, as every differential's does.
+    pub fn is_alike_both_ways(&self) -> bool {
+        let through = |shaft: &Shaft| shaft.side == ShaftSide::Both;
+        self.hides_its_case() || self.shaft.as_ref().is_some_and(through)
+    }
+
+    /// How far along its axis the end of this one is from the end of `set`,
+    /// the same one [`at_length`](Self::at_length): a case lies in the middle
+    /// between its two outputs. Zero for what does not hide its case.
+    pub fn ends_before_mm(&self, set: &Self) -> f64 {
+        if self.hides_its_case() {
+            (self.envelope.length_mm - set.envelope.length_mm) / 2.0
+        } else {
+            0.0
+        }
+    }
+
     /// The component with its ends `length_mm` apart, as it stands in one
-    /// place: its body and its eyes are where they are then.
+    /// place: its body and its eyes are where they are then. Of a
+    /// differential that hides its case, `length_mm` is how long that is.
     pub fn at_length(&self, length_mm: f64) -> Result<Self, String> {
+        if self.hides_its_case() {
+            let whole = self.envelope.length_mm;
+            if !(length_mm > 0.0 && length_mm <= whole + SAME_MM) {
+                return Err(format!(
+                    "{} is {whole} mm long over both outputs, so its case cannot be \
+                     {length_mm} mm",
+                    self.id
+                ));
+            }
+            let mut set = self.clone();
+            set.envelope.length_mm = length_mm;
+            return Ok(set);
+        }
         let Some([shortest, longest]) = self.lengths_mm() else {
             return Err(if self.unknown.contains(&Feature::Span) {
                 format!(

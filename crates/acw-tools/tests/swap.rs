@@ -62,6 +62,7 @@ fn motor(id: &str, wide: f64, boss: f64, mount: Value) -> Component {
 
 struct Bench {
     path: CommandPath,
+    library: Arc<RwLock<Catalog>>,
 }
 
 impl Bench {
@@ -75,10 +76,11 @@ impl Bench {
         let mut bench = Self {
             path: CommandPath::new(
                 Registry::new(),
-                Box::new(LibraryExecutor::new(catalog)),
+                Box::new(LibraryExecutor::new(catalog.clone())),
                 Box::new(Unchecked),
                 Transactions::new(ProjectState::new(), 1),
             ),
+            library: catalog,
         };
         let pla = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
         bench.does("set_target", pla);
@@ -111,6 +113,20 @@ impl Bench {
         let envelope = self.hand(tool, input);
         assert!(envelope.ok, "{tool}: {:?}", envelope.error);
         envelope
+    }
+
+    /// The library's component `id` with what the user has measured.
+    fn measured(&self, id: &str, with: Value) {
+        let mut catalog = self.library.write().unwrap();
+        let mut library = catalog.components().to_vec();
+        let one = library.iter_mut().find(|one| one.id == id).unwrap();
+        let mut spec = serde_json::to_value(&*one).unwrap();
+        for (key, value) in with.as_object().unwrap() {
+            spec[key] = value.clone();
+        }
+        *one = Component::pinned(id, &spec).unwrap();
+        *catalog =
+            std::mem::replace(&mut *catalog, Catalog::builtin().unwrap()).with_components(library);
     }
 
     fn undo(&mut self) {
@@ -869,4 +885,86 @@ fn the_sizes_of_the_layout_wait_for_the_last_of_four_shocks() {
     assert_eq!(broken(&bench), Vec::<String>::new());
     bench.undo();
     assert_eq!(bench.state(), &waiting);
+}
+
+/// ACW-264: a housing for a differential whose outputs nobody has measured
+/// holds it, with a case as long as the housing is made for. Once the user has
+/// measured theirs, the project takes the sizes in one step: every housing of
+/// one is made again, and the layout goes along.
+#[test]
+fn a_housing_follows_its_differential_once_it_is_measured() {
+    const DIFFERENTIAL: &str = "hsp-02024-differential";
+    let mut bench = Bench::new(Vec::new());
+    bench.does("start_layout", json!({ "layout": "suspension_car" }));
+    // One on the rear axle, and one more of the same for the front.
+    for part in ["rear_box", "front_box"] {
+        let made = json!({ "ready_part": "differential_housing", "part": part,
+                           "values": { "pinion_d": 13.5 } });
+        bench.does("add_ready_part", made);
+        assert_eq!(
+            bench.feature(part, "differential")["length"],
+            format!("{part}_case_l")
+        );
+    }
+    let stands = json!({ "part": "rear_box", "on": { "skeleton": "rear_axle" } });
+    bench.does("place_part", stands);
+    assert_eq!(broken(&bench), Vec::<String>::new());
+    let before = bench.state().clone();
+
+    bench.measured(
+        DIFFERENTIAL,
+        json!({
+            "envelope": { "shape": "cylinder", "diameter_mm": 38.0, "length_mm": 28.0,
+                          "measured": true },
+            "shaft": { "diameter_mm": 10.0, "length_mm": 9.0, "side": "both", "measured": true },
+            "bearings": { "size": "6800ZZ", "measured": true },
+            "unknown": [], "sources": {}
+        }),
+    );
+    let took = bench.swap("rear_box", "differential", DIFFERENTIAL);
+    assert!(took.ok, "{:?}", took.error);
+    for line in [
+        "rear_box_case_l: 30 mm to 28 mm",
+        "front_box_case_l: 30 mm to 28 mm",
+        "differential_case: 47 mm to 28 mm",
+        "differential_l: 47 mm to 46 mm",
+    ] {
+        let said = took.followed.iter().filter(|one| *one == line).count();
+        assert_eq!(said, 1, "{line}: {:?}", took.followed);
+    }
+    for part in ["rear_box", "front_box"] {
+        assert_eq!(bench.feature(part, "differential").get("length"), None);
+        assert_eq!(bench.feature(part, "left_bearing")["size"], "6800");
+        // What else the user told the form stays.
+        assert_eq!(bench.source(&format!("{part}_pinion_d")), "13.5 mm");
+    }
+    assert_eq!(broken(&bench), Vec::<String>::new());
+    let state = bench.state();
+    let held = state
+        .layout()
+        .brings("differential", state, &state.params().evaluate());
+    let (held, past) = held.unwrap();
+    assert_eq!((held.part, past), ("rear_box", 0.0));
+    bench.undo();
+    assert_eq!(*bench.state(), before);
+}
+
+/// The case of a differential nobody has measured is a matter of the part made
+/// for it. By itself it stands as long as it is over both outputs.
+#[test]
+fn a_differential_by_itself_has_no_length_to_set() {
+    let mut bench = Bench::new(Vec::new());
+    bench.does("start_layout", json!({ "layout": "suspension_car" }));
+    let mut input = slot_input(bench.state().layout().slot("differential").unwrap());
+    input.insert("component".into(), json!("hsp-02024-differential"));
+    input.insert("intent".into(), json!("It turns the wheels"));
+    input.insert("length_mm".into(), json!(30));
+    let err = bench.hand("place_part", json!(input)).error.unwrap();
+    assert_eq!(err.field.as_deref(), Some("length_mm"));
+    assert!(err.message.contains("over both outputs"), "{}", err.message);
+    // A housing for a case longer than all of it is refused where it was typed.
+    let made = json!({ "ready_part": "differential_housing", "part": "gearbox",
+                       "values": { "case_l": 48 } });
+    let err = bench.hand("add_ready_part", made).error.unwrap();
+    assert_eq!(err.field.as_deref(), Some("values.case_l"));
 }
