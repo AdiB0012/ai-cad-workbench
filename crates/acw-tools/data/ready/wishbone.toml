@@ -15,14 +15,20 @@ about = "A suspension arm that swings about a steel pin. Its tip holds the uprig
 design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
 
 [[fields]]
-id = "joint"
-ask.component = { of = ["ball_joint"], sizes = { longest = [8.0, 30.0], width = [5.0, 16.0], eye = [2.0, 10.0] }, default = "bambu-lab-m3-rod-end" }
-why = { en = "The ball joint at the tip, and at the end of the push rod", de = "Das Kugelgelenk an der Spitze und am Ende der Schubstange" }
-
-[[fields]]
 id = "tip"
 ask.choice = { any = ["ball", "pin"], default = "ball" }
 why = { en = "What holds the upright: a ball joint, or a pin along the car", de = "Was den Radträger hält: ein Kugelgelenk oder ein Stift längs zum Auto" }
+
+[[fields]]
+id = "push_rod"
+ask.choice = { any = ["none", "front", "rear"], default = "none" }
+why = { en = "On which side of the arm's middle a push rod runs, if one does", de = "Auf welcher Seite der Mitte des Lenkers eine Schubstange läuft, wenn es eine gibt" }
+
+[[fields]]
+id = "joint"
+ask.component = { of = ["ball_joint"], sizes = { longest = [8.0, 30.0], width = [5.0, 16.0], eye = [2.0, 10.0] }, default = "bambu-lab-m3-rod-end" }
+spare = "{tip} = pin and {push_rod} = none"
+why = { en = "The ball joint at the tip, and at the end of the push rod", de = "Das Kugelgelenk an der Spitze und am Ende der Schubstange" }
 
 [[fields]]
 id = "stud"
@@ -56,11 +62,6 @@ id = "hub"
 when = "{tip} = pin"
 ask.length = { min = 12.0, max = "{base} - 14 mm", default = 20.0, step = 0.5 }
 why = { en = "How wide the upright is between the two ears", de = "Wie breit der Radträger zwischen den beiden Ohren ist" }
-
-[[fields]]
-id = "push_rod"
-ask.choice = { any = ["none", "front", "rear"], default = "none" }
-why = { en = "On which side of the arm's middle a push rod runs, if one does", de = "Auf welcher Seite der Mitte des Lenkers eine Schubstange läuft, wenn es eine gibt" }
 
 [[fields]]
 id = "rod_y"

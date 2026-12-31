@@ -24,6 +24,7 @@
     movedFrom,
     pairsOf,
     PICKED,
+    screwAt,
     shownFields,
     startValues,
     stillOffered,
@@ -88,7 +89,11 @@
   const points = $derived(componentPoints(part, core.components.components, core));
   /** The library's components that can be read (F-400). */
   const library = $derived(core.components.components.flatMap(({ id, spec, unmeasured }) => (spec ? [{ id, spec, unmeasured }] : [])));
-  const filled = $derived<Values>({ ...startValues(form, part, name), ...stillOffered(form, part, typed, points) });
+  const filled = $derived.by((): Values => {
+    const all = { ...startValues(form, part, name), ...stillOffered(form, part, typed, points) };
+    // The mounting holes of a component say which screw goes there. What the user typed stays.
+    return form.tool.name === 'add_hole' && typed.size === undefined ? { ...all, size: screwAt(all, points, core.components.components) } : all;
+  });
   /** How long the picked component can stand, when its place decides (F-404). */
   const range = $derived(rangeOf(library.find((c) => c.id === filled.component)?.spec));
   const fixedLength = $derived(form.tool.name === 'add_component' && range === null);

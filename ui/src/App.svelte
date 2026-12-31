@@ -50,7 +50,7 @@
   import { CoreState } from './lib/core-state.svelte';
   import { registerFirstRunActions } from './lib/first-run';
   import { locale, setLocale, systemLocale, t, type MessageKey } from './lib/i18n/index.svelte';
-  import { isTextField, offersReload, runShortcut } from './lib/keyboard';
+  import { isTextField, marksThePage, offersReload, runShortcut } from './lib/keyboard';
   import { registerLayoutActions, registerLayoutRows } from './lib/layout-actions';
   import { registerDesignActions } from './lib/menu/design-bar';
   import { EditMenu } from './lib/menu/edit-menu.svelte';
@@ -474,7 +474,8 @@
     if (event.defaultPrevented || event.isComposing || event.repeat) {
       return;
     }
-    if (runShortcut(event, { inTextField: isTextField(event.target) }, actions, view, coreState.picking)) {
+    const inTextField = isTextField(event.target);
+    if (runShortcut(event, { inTextField }, actions, view, coreState.picking) || marksThePage(event, inTextField)) {
       event.preventDefault();
     }
   }

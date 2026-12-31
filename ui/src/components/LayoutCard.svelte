@@ -145,14 +145,15 @@
   {@render children()}
   {#if taken && !sending}<p class="hint" role="alert">{t('layout.taken', { name: taken })}</p>{/if}
   {#if shown?.ok && answered}{@render answered(shown)}{/if}
-  {#if shown}<EditResultLine result={shown} layout />{/if}
-  {#if failed && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
   <div class="choices">
     <Working busy={sending} />
     {#if remove}<span class="remove"><ActionButton id={`layout.remove.${uid}`} variant="text" /></span>{/if}
     <ActionButton id={`layout.cancel.${uid}`} variant="text" tone="secondary" />
     <ActionButton id={`layout.apply.${uid}`} variant="text" tone="primary" />
   </div>
+  <!-- The answer comes a moment after the last key, just as the pointer is on its way to Apply. So it stands below the buttons, which stay where they are. -->
+  {#if shown}<EditResultLine result={shown} layout />{/if}
+  {#if failed && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
 </div>
 
 <style>

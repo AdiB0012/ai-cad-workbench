@@ -97,9 +97,13 @@ test('a longer wheelbase lists the wheels first, then moves them in one undo ste
   await row(page, 'wheelbase').click();
   const card = form(page, 'wheelbase');
   await expect(card.getByLabel('Value', { exact: true })).toBeFocused();
-  await expect(card.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  const apply = card.getByRole('button', { name: 'Apply' });
+  await expect(apply).toBeDisabled();
+  const at = await apply.boundingBox();
   await card.getByLabel('Value', { exact: true }).fill('500 mm');
   await expect(card.getByRole('status')).toHaveText('Moves Wheel (wheel_fl, wheel_fr, wheel_rl, wheel_rr)');
+  // The answer comes while the pointer is on its way to the button, which stays where it is.
+  expect(await apply.boundingBox()).toEqual(at);
   // Nothing moved yet, and nothing is in the history.
   expect(await sent(page)).toEqual([]);
   expect(await extent(page, 'x')).toEqual([-260, 340]);

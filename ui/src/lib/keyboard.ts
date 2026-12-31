@@ -26,6 +26,14 @@ export function isTextField(target: EventTarget | null): boolean {
 }
 
 /**
+ * Whether the press is the webview's own "select all" outside a field, which
+ * marks every text of the window. The app has no such thing to select.
+ */
+export function marksThePage(press: KeyPress, inTextField: boolean): boolean {
+  return !inTextField && (press.ctrlKey || press.metaKey) && !press.altKey && press.key.toLowerCase() === 'a';
+}
+
+/**
  * Whether the webview's own right-click menu on `target` is the one of the
  * page, which offers Back, Reload and Print. A text field, selected text and
  * a picture have menus of their own, such as to copy and paste.

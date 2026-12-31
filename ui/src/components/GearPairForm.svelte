@@ -181,9 +181,11 @@
 {/if}
 <!-- What the core says of the pair stays in sight with the buttons, however far the fields scroll. -->
 <div class="choices">
-  {#if shown?.result}<EditResultLine result={shown.result} />{/if}
-  {#if shown && !shown.result && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
-  {#if locked}<p class="hint wide" role="status">{t(locked)}</p>{/if}
+  <div class="answer">
+    {#if shown?.result}<EditResultLine result={shown.result} />{/if}
+    {#if shown && !shown.result && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
+    {#if locked}<p class="hint wide" role="status">{t(locked)}</p>{/if}
+  </div>
   <div class="buttons">
     <Working busy={menu.sending} />
     <ActionButton id="gears.cancel" variant="text" tone="secondary" />
@@ -276,6 +278,10 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  /* Room for a line, so the first answer moves nothing. */
+  .answer {
+    min-height: 19px;
   }
   .buttons {
     display: flex;
