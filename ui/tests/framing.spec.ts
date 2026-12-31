@@ -233,6 +233,54 @@ test('the shape form frames the first shape and follows it while its sizes grow'
   expect(await camera(page)).toEqual(turned);
 });
 
+/** Opens the shape form for the new part `name`, with a base of `length` x `width` mm. */
+async function shapeOf(page: Page, name: string, length: number, width: number) {
+  await project(page).getByRole('button', { name: 'New part' }).click();
+  await page.keyboard.type(name);
+  await page.keyboard.press('Enter');
+  await project(page).getByRole('button', { name: 'Add a shape…' }).click();
+  await shape(page).getByLabel('Length', { exact: true }).fill(String(length));
+  await shape(page).getByLabel('Width', { exact: true }).fill(String(width));
+}
+
+const heightOf = (page: Page) => page.evaluate(() => window.__acwScene?.extent('z'));
+
+test('a size that is half typed takes the view away and brings it back, before Add and with it (F-107)', async ({ page }) => {
+  const { errors } = await openRacer(page);
+  const start = await camera(page);
+  await shapeOf(page, 'mast', 20, 20);
+  const height = shape(page).getByLabel('Height', { exact: true });
+  const mast = corners(20, 20, 55);
+  // On the way to "5 mm" stands "5 m". The mocked core knows mm alone.
+  await height.fill('5000');
+  await expect.poll(() => heightOf(page)).toEqual([0, 5000]);
+  await expect.poll(() => takes(page, corners(20, 20, 5000))).toBeLessThan(1);
+  await height.fill('5');
+  await expect.poll(() => heightOf(page)).toEqual([0, 40]);
+  await expect.poll(() => takes(page, corners(20, 20, 5))).toBeGreaterThan(0.4);
+
+  // Add comes before the preview of what was typed last.
+  await height.fill('5000');
+  await expect.poll(() => takes(page, corners(20, 20, 5000))).toBeLessThan(1);
+  await height.fill('55');
+  await shape(page).getByRole('button', { name: 'Add' }).click();
+  await expect(shape(page)).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '5');
+  await expect.poll(() => takes(page, mast)).toBeGreaterThan(0.4);
+  expect(await takes(page, mast)).toBeLessThan(1);
+
+  // Cancel leaves nothing of it, so the view goes back to where it was.
+  const added = await camera(page);
+  expect(added).not.toEqual(start);
+  await shapeOf(page, 'pole', 10, 10);
+  await height.fill('5000');
+  await expect.poll(() => takes(page, corners(10, 10, 5000))).toBeLessThan(1);
+  await shape(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
+  await expect.poll(() => camera(page)).toEqual(added);
+  expect(errors).toEqual([]);
+});
+
 test('the shape form asked for again for another part frames that one', async ({ page }) => {
   await newProject(page);
   for (const name of ['tower', 'mast']) {
@@ -381,7 +429,7 @@ const withMotor = (page: Page) =>
     return x.flatMap((a) => y.flatMap((b) => z.map((c) => [a, b, c] as [number, number, number])));
   });
 
-test('a new part inside older ones shows through them until it is decided, and then all is as before (F-205)', async ({ page }) => {
+test('a new part inside older ones shows through them, and stays in sight once it is accepted (F-205)', async ({ page }) => {
   const { errors } = await openRacer(page);
   await orbit(page, 60, 20);
   const before = await viewPicture(canvas(page));
@@ -410,12 +458,101 @@ test('a new part inside older ones shows through them until it is decided, and t
   await preview(page, 'link', boxOf('link', [79, 9, 4]));
   await expect(canvas(page)).toHaveAttribute('data-aside', '4');
   await decide(page, 'Accept');
-  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
   await expect(canvas(page)).toHaveAttribute('data-bodies', '5');
-  // A later change of the link lies inside the others just the same.
-  await preview(page, 'link', [{ tool: 'set_feature', input: { part: 'link', id: 'body', set: { distance_mm: 5 } } }]);
   await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  // A later change of the link lies inside the others just the same, and so does what a Reject leaves.
+  const higher: Call[] = [{ tool: 'set_feature', input: { part: 'link', id: 'body', set: { distance_mm: 5 } } }];
+  for (const how of ['Reject', 'Accept'] as const) {
+    await preview(page, 'link', higher);
+    await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+    await decide(page, how);
+    await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  }
+  // A change of another part is about that one.
+  await preview(page, 'mast', boxOf('mast', [20, 20, 300]));
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
+  await decide(page, 'Accept');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
+  // The link hides again once it is not what the user looks at, and a later change of it shows.
+  await preview(page, 'link', [{ tool: 'set_feature', input: { part: 'link', id: 'body', set: { distance_mm: 6 } } }]);
+  await expect(canvas(page)).toHaveAttribute('data-aside', '5');
   expect(errors).toEqual([]);
+});
+
+const selection = (page: Page) => page.getByRole('region', { name: 'Selection' });
+
+/** Clicks where the point `at` of the model shows. */
+async function clickAt(page: Page, at: Point) {
+  const [[x, y]] = (await shownAt(page, [at])) as [[number, number]];
+  await canvas(page).click({ position: { x, y } });
+}
+
+test('a part added inside an older one stays in sight until the user picks another (F-109)', async ({ page }) => {
+  const { errors } = await openRacer(page);
+  await project(page).getByRole('button', { name: 'New part' }).click();
+  await page.keyboard.type('link');
+  await page.keyboard.press('Enter');
+  await project(page).getByRole('button', { name: 'Add a shape…' }).click();
+  for (const [name, value] of [['Length', '79'], ['Width', '9'], ['Height', '4']]) await shape(page).getByLabel(name!, { exact: true }).fill(value!);
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  await shape(page).getByRole('button', { name: 'Add' }).click();
+  await expect(shape(page)).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '5');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  expect(await takes(page, corners(79, 9, 4))).toBeGreaterThan(0.4);
+
+  // The view stands among the parts that hide it, so a click beside it is for none of them.
+  await clickAt(page, [30, 30, 0]);
+  await expect(selection(page)).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  // A turn of the view and a click beside the model are no sign that the user is done with it.
+  await orbit(page, 60, 20);
+  await page.keyboard.press('f');
+  await canvas(page).click({ position: { x: 60, y: (await canvas(page).boundingBox())!.height - 60 } });
+  await expect(selection(page)).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  // A click on it is for it, through the parts that stand aside. Beside it, one is for them.
+  await clickAt(page, [30, 0, 4]);
+  await expect(selection(page)).toContainText('Link');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  await clickAt(page, [0, 100, 20]);
+  await expect(selection(page)).toContainText('Rear wing');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
+  // Now the parts around the link are solid, for a click too.
+  await clickAt(page, [30, 0, 4]);
+  await expect(selection(page)).toBeVisible();
+  await expect(selection(page)).not.toContainText('Link');
+  expect(errors).toEqual([]);
+});
+
+test('no part turns solid around the view when the user picks another in the project tree (F-109)', async ({ page }) => {
+  await openRacer(page);
+  await preview(page, 'link', boxOf('link', [79, 9, 4]));
+  await decide(page, 'Accept');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  // The picture is about the link, and the chassis reaches out of it on both sides.
+  expect(await takes(page, corners(360, 110, 6))).toBeGreaterThan(1);
+  await project(page).getByRole('button', { name: 'Rear wing', exact: true }).click();
+  await frames(page);
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  await page.keyboard.press('f');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
+});
+
+test('a part made without a preview shows inside older ones too, in Design mode alone (F-109)', async ({ page }) => {
+  await openRacer(page);
+  const make = (part: string, size: Point) =>
+    page.evaluate((calls) => window.__acwMockCore!.invoke('edit_calls', { calls, label: 'Make a part', based_on: 0 }), boxOf(part, size));
+  await make('link', [79, 9, 4]);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '5');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  // Another mode shows the parts where they belong, and after it all is solid.
+  await page.keyboard.press('Control+2');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
+  await page.keyboard.press('Control+1');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '5');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
 });
 
 test('a preview shows inside a part that is selected too (F-205, F-110)', async ({ page }) => {

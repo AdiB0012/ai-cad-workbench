@@ -1,12 +1,23 @@
 // When the view frames parts by itself (F-109, docs/architecture.md,
 // "Viewport"): the first time each part shows a shape, saved or as a
-// preview, and when a change pushes out of the picture what it held. The
-// camera is the user's otherwise, so what they do with it ends that. It
-// says which parts to frame and moves no camera, so it can be tested
-// without WebGL.
+// preview, and when a change pushes out of the picture what it held. A size
+// that is half typed can be a thousand times too large, so the view follows
+// what shrinks as well, as long as the app put it where it is. The camera is
+// the user's otherwise, so what they do with it ends that. It says which
+// parts to frame and moves no camera, so it can be tested without WebGL.
 
 /** Whether the picture holds a box around all of `parts` that shows. */
 export type Whole = (parts: string[]) => boolean;
+
+/** What the picture shows of some parts. */
+export interface Picture {
+  whole: Whole;
+  /** How large a box around all of `parts` that shows is in the picture: 1 as it is framed, less the smaller it is. */
+  share: (parts: string[]) => number;
+}
+
+/** What the app framed is framed again once it is this small, beside how large it was framed. */
+const LEAST_SHARE = 0.5;
 
 /**
  * Whether the picture cuts one of `parts`. A box around several has corners
@@ -25,6 +36,12 @@ export class Framing {
   private readonly saved = new Set<string>();
   /** The parts framed last. */
   private framed: string[] = [];
+  /** The new parts the ghost showed last, until the model shows them in its place or something else starts. */
+  private made: string[] = [];
+  /** The saved parts the view stepped back for, for a change that is still under way or was made just now. */
+  private stepped: string[] = [];
+  /** The parts the model showed for the first time just now, which no ghost had shown and no project brought as it opened. */
+  fresh: string[] = [];
   /** Parts of the project still wait for their first rebuild. */
   private opening = false;
   /** The user moved the view since the start of what is under way, such as a build. */
@@ -38,6 +55,7 @@ export class Framing {
     this.ghost = new Set();
     this.seen.clear();
     this.saved.clear();
+    this.made = [];
     this.fitted();
     this.opening = true;
   }
@@ -48,7 +66,8 @@ export class Framing {
    * about that part, and neither does a deleted part of the same name.
    */
   begin(): void {
-    this.moved = false;
+    this.edited();
+    this.made = [];
     for (const part of this.saved) {
       if (!this.model.has(part)) {
         this.saved.delete(part);
@@ -64,12 +83,14 @@ export class Framing {
    */
   edited(): void {
     this.moved = false;
+    this.stepped = [];
   }
 
   /** The user turned, moved or zoomed the view, or picked one: it stays there. */
   move(): void {
     this.moved = true;
     this.placed = true;
+    this.stepped = [];
   }
 
   /** The view was fitted to all it shows, which gives it back to the app. */
@@ -77,6 +98,7 @@ export class Framing {
     this.moved = false;
     this.placed = false;
     this.framed = [];
+    this.stepped = [];
   }
 
   /** The user put the view where it is: they moved it since the app last framed something. */
@@ -93,8 +115,24 @@ export class Framing {
     for (const part of this.seen) {
       if (!this.saved.has(part)) this.seen.delete(part);
     }
+    this.made = [];
     this.fitted();
     if (users) this.move();
+  }
+
+  /**
+   * Whether the view, which stepped back for a change, can go where it was
+   * before: the parts it stepped back for fit there again, such as once "5 m"
+   * has become "5 mm". `whole` asks about the picture from there.
+   */
+  returns(whole: Whole): boolean {
+    return this.stepped.length > 0 && !cuts(this.stepped, whole);
+  }
+
+  /** The view went back there. `users` says that the user had put it there. The change goes on, so the view may step back again. */
+  returned(users: boolean): void {
+    this.fitted();
+    this.placed = users;
   }
 
   /**
@@ -102,31 +140,35 @@ export class Framing {
    * whether some still wait for a rebuild, and `held` which ones the picture
    * held whole until now. `placed` as in {@link inPlace}.
    */
-  showModel(parts: Iterable<string>, building: boolean, whole: Whole, held: string[] = [], placed: string[] = []): string[] {
+  showModel(parts: Iterable<string>, building: boolean, picture: Picture, held: string[] = [], placed: string[] = []): string[] {
     this.model = new Set(parts);
     for (const part of this.model) this.saved.add(part);
+    this.fresh = [];
     if (this.opening) {
       // A project opens part by part: the view frames all it has so far.
       this.opening = building;
-      return this.next([...this.model, ...this.drafted()], !this.placed, whole);
+      return this.next([...this.model, ...this.drafted()], !this.placed, picture);
     }
-    this.inPlace(placed.filter((part) => this.model.has(part)), whole);
+    this.inPlace(placed.filter((part) => this.model.has(part)), picture.whole);
     // A part that comes back, as with an undo, has shown before. A shape made
     // by hand shows at once: there was no wait to move the view in.
     const first = [...this.model].filter((part) => !this.seen.has(part));
-    const next = this.next([...first, ...this.drafted()], first.length > 0 || !this.moved, whole);
-    return next.length > 0 ? next : this.outgrown(held, whole);
+    this.fresh = first;
+    const next = this.next([...first, ...this.drafted(), ...this.settled()], first.length > 0 || !this.moved, picture);
+    return next.length > 0 ? next : this.outgrown(held, picture);
   }
 
   /**
    * The parts to frame now that the ghost shows `parts`; `held` are those the
    * picture held whole until now. `placed` as in {@link inPlace}.
    */
-  showGhost(parts: Iterable<string>, whole: Whole, held: string[] = [], placed: string[] = []): string[] {
+  showGhost(parts: Iterable<string>, picture: Picture, held: string[] = [], placed: string[] = []): string[] {
     this.ghost = new Set(parts);
-    this.inPlace(placed.filter((part) => this.ghost.has(part)), whole);
-    const next = this.next(this.drafted(), !this.moved, whole);
-    return next.length > 0 ? next : this.outgrown(held, whole);
+    this.inPlace(placed.filter((part) => this.ghost.has(part)), picture.whole);
+    const drafted = this.drafted();
+    if (drafted.length > 0) this.made = drafted;
+    const next = this.next([...drafted, ...this.settled()], !this.moved, picture);
+    return next.length > 0 ? next : this.outgrown(held, picture);
   }
 
   /**
@@ -135,12 +177,13 @@ export class Framing {
    * `held` until now, when it cuts a part that a waiting change alters. A
    * saved part is framed again only while its project opens.
    */
-  resized(whole: Whole, held: string[] = []): string[] {
+  resized(picture: Picture, held: string[] = []): string[] {
+    const { whole } = picture;
     const drafted = this.drafted();
     const parts = this.framed.filter((part) => this.opening || drafted.includes(part));
     if (!this.placed && parts.length > 0 && !whole(parts)) return parts;
     const altered = held.filter((part) => this.ghost.has(part) && this.model.has(part));
-    return cuts(altered, whole) ? this.outgrown(held, whole) : [];
+    return cuts(altered, whole) ? this.outgrown(held, picture) : [];
   }
 
   /**
@@ -148,13 +191,33 @@ export class Framing {
    * it or moved it away, as a motor does that is put on a plate. So the view
    * steps back and loses nothing. A view the user moved since the start of
    * what is under way stays, and so does one that did not hold the part
-   * before, such as one close to a hole.
+   * before, such as one close to a hole. When the change makes the parts it
+   * stepped back for much smaller again, it comes closer again.
    */
-  private outgrown(held: string[], whole: Whole): string[] {
-    if (this.moved || !cuts(held, whole)) return [];
+  private outgrown(held: string[], picture: Picture): string[] {
+    if (this.moved) return [];
+    const parts = cuts(held, picture.whole) ? held : this.shrunk(this.stepped, picture) ? this.stepped : [];
+    if (parts.length === 0) return [];
     this.fitted();
-    this.framed = held;
-    return held;
+    this.framed = this.stepped = parts;
+    return parts;
+  }
+
+  /** Whether the app framed `parts` last, and they have become small in the picture since. */
+  private shrunk(parts: string[], { share }: Picture): boolean {
+    return !this.placed && parts.length > 0 && parts.every((part) => this.framed.includes(part)) && share(parts) < LEAST_SHARE;
+  }
+
+  /**
+   * The new parts of a change, once: when the model shows them and their
+   * ghost is gone. What the user added is what they typed last, and the ghost
+   * may still have shown what they typed on the way.
+   */
+  private settled(): string[] {
+    const { made } = this;
+    if (made.some((part) => this.ghost.has(part) || !this.model.has(part))) return [];
+    this.made = [];
+    return made;
   }
 
   /** Parts that came to a place which the user looks at: where the picture holds one, the view stays. */
@@ -170,14 +233,15 @@ export class Framing {
   /**
    * Of `parts`, those to frame while `free` says that the view is not the
    * user's: all of them when one was never seen. After that only when they
-   * do not fit the picture, as while the user types a size or when a
-   * rejected part comes again. So the view does not jump with every value.
+   * do not fit the picture or have become small in it, as while the user
+   * types a size or when a rejected part comes again. So the view does not
+   * jump with every value.
    */
-  private next(parts: string[], free: boolean, whole: Whole): string[] {
+  private next(parts: string[], free: boolean, picture: Picture): string[] {
     if (parts.length === 0) return [];
     const unseen = parts.some((part) => !this.seen.has(part));
     for (const part of parts) this.seen.add(part);
-    if (!free || (!unseen && whole(parts))) return [];
+    if (!free || (!unseen && picture.whole(parts) && !this.shrunk(parts, picture))) return [];
     this.fitted();
     this.framed = parts;
     return parts;

@@ -1,7 +1,9 @@
 // Where on a face or an edge a label may point (docs/architecture.md,
-// "Labels"): a few spots spread over it, the one nearest its middle first.
-// The view points at the first one it shows, so a label stays with a face
-// that something covers in part. Numbers are in the mesh's own frame.
+// "Labels"): a few spots spread over it, the one nearest its middle first,
+// and after them a few along the rim of a face. The view points at the first
+// one it shows, so a label stays with a face that something covers in part,
+// and with the wall of a narrow hole, of which only the mouth is in sight.
+// Numbers are in the mesh's own frame.
 import type { Vec3 } from './cover';
 import type { ParsedMesh } from './mesh';
 
@@ -12,8 +14,11 @@ export interface Spot {
   normal: Vec3 | null;
 }
 
-/** How many spots a face or an edge gets. */
+/** How many spots a face or an edge gets, and as many more along the rim of a face. */
 const SPOTS = 24;
+
+/** How far inside a face the spots along its rim lie, in mm: a face that is covered up to its rim shows none. */
+const RIM_MM = 0.5;
 
 /** How many places of a face they are picked from: a face of few triangles is divided until it has as many. */
 const CANDIDATES = 48;
@@ -26,7 +31,11 @@ const gap = (a: Vec3, b: Vec3): number => Math.hypot(...sub(a, b));
 
 type Triangle = [Vec3, Vec3, Vec3];
 
-/** The spots of face `face` of `mesh`. */
+/**
+ * The spots of face `face` of `mesh`. The kernel's triangles reach from rim
+ * to rim, on a flat face and along the wall of a hole, so their corners lie
+ * on its rim, and their middles may all be deep in the hole.
+ */
 export function faceSpots(mesh: ParsedMesh, face: number): Spot[] {
   const [first, end] = [mesh.faceStart[face], mesh.faceStart[face + 1]];
   if (first === undefined || end === undefined || end <= first) return [];
@@ -51,11 +60,12 @@ export function faceSpots(mesh: ParsedMesh, face: number): Spot[] {
   if (area === 0) return [];
   centre = [centre[0] / area, centre[1] / area, centre[2] / area];
   const holder = triangles.find((triangle) => holds(triangle, centre));
+  const rim = triangles.flatMap(insideCorners);
   while (triangles.length < CANDIDATES) triangles = triangles.flatMap(quarters);
   const spots = triangles.map((triangle): Spot => ({ at: middle(...triangle), normal: unit(normalOf(triangle)) }));
   // The very middle of a flat face lies on it, unless there is a hole.
   if (holder) spots.unshift({ at: centre, normal: unit(normalOf(holder)) });
-  return spread(spots, centre);
+  return [...spread(spots, centre), ...spread(rim, centre)];
 }
 
 /** The spots of the edges of `mesh` between a face of `a` and one of `b`. */
@@ -101,6 +111,16 @@ function normalOf([a, b, c]: Triangle): Vec3 {
 function unit(v: Vec3): Vec3 {
   const length = Math.hypot(...v);
   return [v[0] / length, v[1] / length, v[2] / length];
+}
+
+/** A spot near each corner of a triangle, {@link RIM_MM} towards its middle, or at the middle of a smaller one. */
+function insideCorners(triangle: Triangle): Spot[] {
+  const [to, normal] = [middle(...triangle), unit(normalOf(triangle))];
+  return triangle.map((corner) => {
+    const [x, y, z] = sub(to, corner);
+    const share = Math.min(1, RIM_MM / Math.hypot(x, y, z));
+    return { at: [corner[0] + share * x, corner[1] + share * y, corner[2] + share * z], normal };
+  });
 }
 
 /** The four triangles between a triangle's corners and the middles of its sides. */
