@@ -1733,6 +1733,8 @@ export interface MockCore extends Core {
   refuseForms(refusal: ReadyRefusal | null): void;
   /** Makes the slicer's 3MF of every part come with `DOES_NOT_FIT` and `reason`, or fit again with `null` (F-802). */
   misfit(reason: string | null): void;
+  /** Makes the slicer move every part it opens alone by this much, to where the printer cannot print all of it (F-509). */
+  slicerMoves(by_mm: [number, number] | null): void;
   /** Breaks the search for the fixes of a finding off after what it finds, for `reason`, or lets it end again with `null` (F-505). */
   breakSearch(reason: string | null): void;
   /** What the next optimizations leave alone of a part as it lies, and why one breaks off once it tried `ways` of them, one if not said; it ends by itself with `null` (F-505). */
@@ -3532,6 +3534,7 @@ export function createMockCore(
   let drawn: BuildPictures | Failure | null = null;
   /** Why the slicer's 3MF does not fit the plate, as the core says it; `null` when it fits (F-802). */
   let misfitReason: string | null = null;
+  let slicerMoves: [number, number] | null = null;
   /** Why the search for the fixes of a finding breaks off; `null` when it ends by itself. */
   let brokenOff: string | null = null;
   /** The best way to print a part, while the user looks at it (F-505, F-506). As a fix's, its preview is the staged model. */
@@ -6026,9 +6029,11 @@ export function createMockCore(
         settings: MOCK_SLICER_SETTINGS,
         // F-900: the user accepted to print the part with supports.
         ...(state.checks.find((c) => c.part === part)?.accepted.some((a) => a.supports) ? { supports: true } : {}),
+        ...(slicerMoves ? { slicer_move_mm: slicerMoves } : {}),
       };
       const warnings: { code: string; part: string; message: string }[] = [];
       if (misfitReason) warnings.push({ code: 'DOES_NOT_FIT', part, message: misfitReason });
+      if (slicerMoves) warnings.push({ code: 'MOVED_INTO_THE_WAY', part, message: `the slicer moves what it opens to the middle of the plate, and part "${part}" then lies where the printer cannot print` });
       if (opened && 'why' in opened) {
         const message = `the file is written, but no slicer opened it: ${opened.why}`;
         warnings.push({ code: 'SLICER_NOT_OPENED', part, message });
@@ -6199,9 +6204,13 @@ export function createMockCore(
       made_for: [printer.name, `${nozzle_mm} mm nozzle`, material.name, bed.name].join(' · '),
       settings: MOCK_SLICER_SETTINGS,
       ...(plate.supports ? { supports: true } : {}),
+      ...(plate.in_slicer ? { slicer_move_mm: plate.in_slicer.move_mm } : {}),
     };
-    const warnings: { code: string; message: string }[] = [];
+    const warnings: { code: string; part?: string; message: string }[] = [];
     if (plate.pieces.some((p) => p.in_the_way.length > 0)) warnings.push({ code: 'PIECES_TOO_NEAR', message: 'two pieces lie nearer to each other than a slicer puts them' });
+    for (const { part, copy } of plate.in_slicer?.in_the_way ?? []) {
+      warnings.push({ code: 'MOVED_INTO_THE_WAY', part, message: `the slicer moves what it opens to the middle of the plate, and part "${part}", piece ${copy}, then lies where the printer cannot print` });
+    }
     if (opened && 'why' in opened) warnings.push({ code: 'SLICER_NOT_OPENED', message: `the file is written, but no slicer opened it: ${opened.why}` });
     lifecycleFacts.plates.add(key);
     const parts = [...new Set(plate.pieces.map((p) => p.part))].map((part) => ({ part, features: [] }));
@@ -6537,6 +6546,9 @@ export function createMockCore(
     optimizeAs(left, reason = null, ways = 1) {
       leftAlone = left;
       optimizeBroken = reason === null ? null : { reason, ways };
+    },
+    slicerMoves(by) {
+      slicerMoves = by;
     },
     misfit(reason) {
       misfitReason = reason;

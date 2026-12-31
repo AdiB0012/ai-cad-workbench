@@ -1116,7 +1116,14 @@ impl Gate {
             settings,
             supports,
             support_angle_deg: export_slicer_3mf::support_angle_deg(supports),
+            slicer_move_mm: placed.slicer_move_mm,
         });
+        // A part goes beside the middle only where the middle is not clear.
+        if placed.slicer_move_mm.is_some() {
+            outcome
+                .warnings
+                .push(export_slicer_3mf::moved_into_the_way(part, part));
+        }
         if let Some(problem) = placed.problem {
             outcome
                 .warnings

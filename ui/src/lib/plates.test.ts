@@ -5,7 +5,7 @@ import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
 import { setLocale } from './i18n/index.svelte';
 import { hasFailed, movePiece, noteCameOut, registerPlateActions, registerPlateRows, showPlate, whyNotArrange } from './plate-actions';
-import { allOnPlates, freePlate, leftOver, openPieces, partsOn, pickedPiece, pickedPlate, pieceCount, pieceName, piecesOf, plateBareNote, platesBeside, plateNotes, plateSupportNote, supportNote } from './plates';
+import { allOnPlates, freePlate, leftOver, openPieces, partsOn, pickedPiece, pickedPlate, pieceCount, pieceName, piecesOf, plateBareNote, platesBeside, plateNotes, plateSupportNote, slicerMoveNote, supportNote, wayOnPlate } from './plates';
 import { groupsBesidePlates, piecesNote, plateRowStatus, plateShown } from './print-prep';
 import { View } from './view.svelte';
 
@@ -211,6 +211,32 @@ describe('what is wrong on a plate, in words', () => {
     expect(plateSupportNote(plate([mount, piece('wheel', 1, { supports: null })], { supports: null }))).toBeNull();
     setLocale('de');
     expect(note(mount, piece('wheel', 1))?.text).toMatch(/^Stützen im Slicer einschalten, aber nur für .+\.$/);
+  });
+
+  it('says where the slicer moves a plate, and what then lies in its way (F-509)', async () => {
+    const { state } = await open();
+    const wheels = [piece('wheel', 1), piece('wheel', 2)];
+    const note = (in_slicer: BuildPlateView['in_slicer'], printable: boolean | null = true) => slicerMoveNote(plate(wheels, { in_slicer, printable }), state);
+    expect(note(null)).toBeNull();
+    expect(note({ move_mm: [-2.94, 48.3], in_the_way: [] })).toEqual({
+      text: 'When the slicer opens this plate, it moves everything on it to the middle, as one: 2.9 mm to the left and 48.3 mm to the back.',
+      blocks: false,
+    });
+    const blocked = note({ move_mm: [0, -11], in_the_way: [{ part: 'wheel', copy: 2 }] });
+    expect(blocked?.blocks).toBe(true);
+    expect(blocked?.text).toContain('to the middle, as one: 11 mm to the front. There this would lie where the printer cannot print: Wheel #2. Move a piece,');
+    // One alone goes to the middle wherever it lies here, so it is moved back there.
+    const alone = plate([wheels[0]!], { in_slicer: { move_mm: [-6, 0], in_the_way: [{ part: 'wheel', copy: 1 }] }, printable: true });
+    expect(slicerMoveNote(alone, state)).toEqual({
+      text: 'The slicer moves it to the middle of the plate, where the printer cannot print all of it. Before you slice, move it 6 mm to the right there.',
+      blocks: true,
+    });
+    // It gives no file while it cannot print as it lies here.
+    expect(note({ move_mm: [0, -11], in_the_way: [] }, false)).toBeNull();
+    // A side it does not move along is left out.
+    expect([wayOnPlate([12, 0]), wayOnPlate([0.04, -11])]).toEqual(['12 mm to the right', '11 mm to the front']);
+    setLocale('de');
+    expect(wayOnPlate([-2.94, 48.3])).toBe('2,9 mm nach links und 48,3 mm nach hinten');
   });
 
   it('names the parts that need supports and got none from the slicer (F-510)', async () => {

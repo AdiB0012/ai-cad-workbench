@@ -76,6 +76,11 @@ pub struct ExportedPlate {
     /// off too, or some places stay without supports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_angle_deg: Option<u32>,
+    /// How far the slicer moves all pieces as one when it opens the file, to
+    /// the right along X and to the back along Y: it puts them in the middle
+    /// of the plate. Left out when they lie there already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slicer_move_mm: Option<[f64; 2]>,
 }
 
 pub struct ExportPlate;

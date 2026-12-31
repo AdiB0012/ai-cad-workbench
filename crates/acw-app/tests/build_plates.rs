@@ -259,6 +259,8 @@ fn twelve_parts_of_a_car_lie_on_plates_as_the_file_has_them() {
     for plate in all {
         let material = plate["target"]["material"]["name"].as_str().unwrap();
         let pieces = shown(plate);
+        // F-509: a slicer opens it as the window shows it.
+        assert_eq!(plate["in_slicer"], Value::Null, "{plate}");
         println!(
             "F-511 plate {} of {material}: {pieces:.0?}",
             plate["number"]

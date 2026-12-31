@@ -71,6 +71,11 @@ pub struct OpenedInSlicer {
     /// off too, or some places stay without supports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_angle_deg: Option<u32>,
+    /// How far the slicer moves the part when it opens the file, to the right
+    /// along X and to the back along Y: it puts it in the middle of the
+    /// plate. Left out when it lies there already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slicer_move_mm: Option<[f64; 2]>,
 }
 
 /// Opens the file `exported` names in `slicer`, and says so in the answer.

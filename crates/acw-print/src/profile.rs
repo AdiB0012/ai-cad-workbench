@@ -161,6 +161,13 @@ pub struct Usable {
     /// reach starts further right.
     #[serde(default, skip_serializing_if = "is_origin")]
     pub corner_mm: [f64; 2],
+    /// The middle of the whole bed, counted from the printable area's
+    /// front-left corner. A slicer puts there what it opens
+    /// ([`Usable::slicer_move`]). Left out where it is the middle of the
+    /// printable area, as with every printer whose extruders all reach the
+    /// same strip on both sides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bed_middle_mm: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cite: Vec<String>,
     /// Corners and strips of the plate the tool head must not print on.
@@ -173,6 +180,13 @@ fn is_origin(corner_mm: &[f64; 2]) -> bool {
 }
 
 impl Usable {
+    /// The point of the plate a slicer moves what it opens to, counted from
+    /// the printable area's front-left corner.
+    pub fn middle_mm(&self) -> [f64; 2] {
+        self.bed_middle_mm
+            .unwrap_or([self.x_mm / 2.0, self.y_mm / 2.0])
+    }
+
     /// A point of the plate, counted from the printable area's front-left
     /// corner, in the coordinates of the slicer that gets the file.
     pub fn in_slicer(&self, [x, y]: [f64; 2]) -> [f64; 2] {
@@ -409,6 +423,9 @@ impl PrinterProfile {
         }
         if u.corner_mm.iter().any(|v| !v.is_finite()) {
             return Err(invalid("usable.corner_mm takes two numbers".into()));
+        }
+        if u.bed_middle_mm.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(invalid("usable.bed_middle_mm takes two numbers".into()));
         }
         if 2.0 * u.edge_margin_mm >= u.x_mm.min(u.y_mm) {
             return Err(invalid(format!(
@@ -940,6 +957,21 @@ mod tests {
         assert_eq!(again, p);
         p.usable.corner_mm = [f64::NAN, 0.0];
         assert!(message(&p).contains("usable.corner_mm"));
+    }
+
+    #[test]
+    fn the_middle_is_that_of_the_area_unless_the_profile_names_the_beds() {
+        let mut p = p1s();
+        assert_eq!(p.usable.middle_mm(), [128.0, 128.0]);
+        assert!(!serde_json::to_string(&p).unwrap().contains("bed_middle_mm"));
+        p.usable.bed_middle_mm = Some([107.5, 128.0]);
+        assert!(p.validate().is_ok());
+        assert_eq!(p.usable.middle_mm(), [107.5, 128.0]);
+        let again: PrinterProfile =
+            serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
+        assert_eq!(again, p);
+        p.usable.bed_middle_mm = Some([f64::INFINITY, 0.0]);
+        assert!(message(&p).contains("usable.bed_middle_mm"));
     }
 
     #[test]

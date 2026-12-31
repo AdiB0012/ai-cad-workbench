@@ -18228,6 +18228,15 @@
             "type": "integer",
             "minimum": 0,
             "description": "With supports: the threshold angle to set there. What leaves small overhangs or bridges out, or allows supports on the plate alone, goes off too, or some places stay without supports."
+          },
+          "slicer_move_mm": {
+            "description": "How far the slicer moves the part when it opens the file, to the right along X and to the back along Y: it puts it in the middle of the plate. Left out when it lies there already.",
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
           }
         }
       },
@@ -18368,6 +18377,15 @@
             "type": "integer",
             "minimum": 0,
             "description": "With supports: the threshold angle to set there. What leaves small overhangs or bridges out, or allows supports on the plate alone, goes off too, or some places stay without supports."
+          },
+          "slicer_move_mm": {
+            "description": "How far the slicer moves the part when it opens the file, to the right along X and to the back along Y: it puts it in the middle of the plate. Left out when it lies there already.",
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
           }
         }
       },
@@ -19258,6 +19276,15 @@
             "description": "With supports: the threshold angle to set there. What leaves small overhangs or bridges out, or allows supports on the plate alone, goes off too, or some places stay without supports.",
             "minimum": 0,
             "type": "integer"
+          },
+          "slicer_move_mm": {
+            "description": "How far the slicer moves all pieces as one when it opens the file, to the right along X and to the back along Y: it puts them in the middle of the plate. Left out when they lie there already.",
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
           },
           "target": {
             "description": "The name of the target the plate is made for (F-800).",

@@ -267,6 +267,7 @@ pub(super) fn printer(
             // The slicers keep no margin: a part may touch the bed's edge.
             edge_margin_mm: 0.0,
             corner_mm: [tidy(usable.x_min), tidy(usable.y_min)],
+            bed_middle_mm: middle_of(&bed, &usable),
             cite: Vec::new(),
             exclusion_zones: zones,
         },
@@ -306,6 +307,19 @@ fn fit_printer(model: Option<&str>) -> String {
         .into_iter()
         .find(|p| Some(p.name.as_str()) == model)
         .map_or_else(|| DEFAULT_FIT_PRINTER.to_string(), |p| p.id)
+}
+
+/// The middle of the bed, counted from the corner of the area all extruders
+/// reach, or `None` where it is that area's own middle.
+fn middle_of(bed: &Rect, usable: &Rect) -> Option<[f64; 2]> {
+    let middle = |r: &Rect| [(r.x_min + r.x_max) / 2.0, (r.y_min + r.y_max) / 2.0];
+    let (of_bed, own) = (middle(bed), middle(usable));
+    let [x, y] = [
+        tidy(of_bed[0] - usable.x_min),
+        tidy(of_bed[1] - usable.y_min),
+    ];
+    let same = [0, 1].iter().all(|&i| tidy(of_bed[i] - own[i]) == 0.0);
+    (!same).then_some([x, y])
 }
 
 /// The part of the bed and of the height every extruder reaches.
@@ -745,6 +759,23 @@ mod tests {
         // part inside it counts.
         assert_eq!(zones(&s), [[0.0, 0.0, 15.0, 10.0]]);
         assert_eq!(p.nozzles.len(), 1, "the same nozzle twice is one");
+        // Each extruder leaves out as much on its side, so the bed's middle
+        // is the area's too.
+        assert_eq!(u.bed_middle_mm, None);
+        assert_eq!(u.middle_mm(), [150.0, 160.0]);
+
+        // The Bambu Lab X2D: its second extruder alone leaves a strip out.
+        let mut s = with(&[("printable_area", "0x0,256x0,256x256,0x256")]);
+        let reach = ["0x0,256x0,256x256,0x256", "20.5x0,256x0,256x256,20.5x256"];
+        s.set(
+            "extruder_printable_area",
+            Raw::Text(reach.map(String::from).to_vec()),
+        )
+        .unwrap();
+        let u = profile(&s).usable;
+        assert_eq!((u.x_mm, u.corner_mm), (235.5, [20.5, 0.0]));
+        assert_eq!(u.bed_middle_mm, Some([107.5, 128.0]));
+        assert_eq!(u.in_slicer(u.middle_mm()), [128.0, 128.0]);
 
         // Zero is no height of its own, and an empty area no limit.
         let open = with(&[
