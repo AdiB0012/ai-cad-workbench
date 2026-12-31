@@ -48,6 +48,8 @@ from OCP.BRepFill import BRepFill_CompatibleWires
 from OCP.BRepTools import BRepTools_WireExplorer
 from OCP.collections import Sequence_TopoDS_Shape
 from OCP.GCPnts import GCPnts_AbscissaPoint
+from OCP.Geom import Geom_BSplineCurve, Geom_Curve, Geom_TrimmedCurve
+from OCP.GeomConvert import GeomConvert
 from OCP.gp import gp_Pnt, gp_Quaternion, gp_Vec
 from OCP.TopAbs import TopAbs_FORWARD, TopAbs_OUT, TopAbs_REVERSED
 from OCP.TopExp import TopExp
@@ -382,13 +384,25 @@ def _cut(ring: _Ring, places: Sequence[float]) -> list[tuple[TopoDS_Edge, TopoDS
 
 def _started(edge: TopoDS_Edge, share: float) -> TopoDS_Edge:
     """A closed edge that starts at a share of its length."""
-    if share == 0:
+    if not AT_END < share < 1 - AT_END:
+        # Rounding can put a start a last digit before itself.
         return edge
     curve = BRepAdaptor_Curve(edge)
     first, last = _ends(edge, curve)
     at = _parameter(edge, share)
     vertex = corner(curve.Value(at))
-    return _piece(edge, (at, vertex), (at + last - first, vertex))
+    spline = BRep_Tool.Curve_s(edge, 0.0, 0.0)
+    if isinstance(spline, Geom_BSplineCurve):
+        # Past its own seam a spline makes a face the kernel measures wrong,
+        # so it becomes a spline from the new start on.
+        low = min(at, at + last - first)
+        spline = GeomConvert.CurveToBSplineCurve_s(
+            Geom_TrimmedCurve(spline, low, low + abs(last - first)))
+        low, high = spline.FirstParameter(), spline.LastParameter()
+        start, end = (low, high) if last > first else (high, low)
+    else:
+        start, end = at, at + last - first
+    return _along(edge, spline, (start, vertex), (end, vertex))
 
 
 def _pieces(edge: TopoDS_Edge, shares: Sequence[float]) -> list[TopoDS_Edge]:
@@ -409,9 +423,15 @@ def _piece(edge: TopoDS_Edge, start: tuple[float, TopoDS_Vertex],
            end: tuple[float, TopoDS_Vertex]) -> TopoDS_Edge:
     """The piece of the edge's curve from one parameter to another, each with
     its corner. It runs the way the edge does."""
+    return _along(edge, BRep_Tool.Curve_s(edge, 0.0, 0.0), start, end)
+
+
+def _along(edge: TopoDS_Edge, curve: Geom_Curve, start: tuple[float, TopoDS_Vertex],
+           end: tuple[float, TopoDS_Vertex]) -> TopoDS_Edge:
+    """`_piece`, on another curve than the edge's own."""
     low, high = (start, end) if start[0] < end[0] else (end, start)
     build, piece = BRep_Builder(), TopoDS_Edge()
-    build.MakeEdge(piece, BRep_Tool.Curve_s(edge, 0.0, 0.0), TOLERANCE_MM)
+    build.MakeEdge(piece, curve, TOLERANCE_MM)
     build.Add(piece, low[1].Oriented(TopAbs_FORWARD))
     build.Add(piece, high[1].Oriented(TopAbs_REVERSED))
     build.Range(piece, low[0], high[0])

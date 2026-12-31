@@ -16,6 +16,7 @@ from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepGProp import BRepGProp
 from OCP.GProp import GProp_GProps
 from test_curves import ring
+from test_facets import mesh_volume
 from test_hollow import rounded
 from test_loft import built, through
 from test_profiles import arc, circle, line, loft
@@ -225,9 +226,15 @@ EVEN = {
     "a rounded rectangle": rounded(40, 20, 4),
     "a hexagon": polygon(6, 12),
 }
-# A curve through eight points of a circle, with no corner either.
-OVAL = [ring("c", [[14 * math.cos(math.pi * k / 4), 9 * math.sin(math.pi * k / 4)]
-                   for k in range(8)])]
+
+
+def oval(a: float, b: float, x: float = 0.0) -> Entities:
+    """A closed curve drawn by eight points, with no corner either."""
+    return [ring("c", [[x + a * math.cos(math.pi * k / 4), b * math.sin(math.pi * k / 4)]
+                       for k in range(8)])]
+
+
+OVAL = oval(14, 9)
 
 
 @pytest.mark.parametrize("first", [True, False])
@@ -249,6 +256,27 @@ def test_a_loft_from_a_round_profile_is_as_even_as_its_profiles(
     centre_of_mass, turn = props.CentreOfMass(), props.MatrixOfInertia()
     assert (centre_of_mass.X(), centre_of_mass.Y()) == pytest.approx((0, 0), abs=1e-3)
     assert turn.Value(1, 2) == pytest.approx(0, abs=1e-4 * turn.Value(3, 3))
+
+
+@pytest.mark.parametrize("ruled", [False, True])
+@pytest.mark.parametrize("sections", [
+    [oval(12, 6), oval(14, 9)], [oval(12, 6), oval(8, 10)], [ROUND, oval(12, 6)],
+    [oval(12, 6), ROUND], [flat(30, 12), oval(12, 6)], [oval(12, 6), ROUND, oval(8, 10)],
+])
+def test_the_volume_of_a_loft_with_a_closed_curve_is_that_of_its_mesh(
+        sections: list[Entities], ruled: bool) -> None:
+    # A curve that started anew ran past its own seam. Its faces looked right,
+    # and the kernel measured up to a fifth too little.
+    features = through(sections, ruled=ruled)
+    assert volume(features) == pytest.approx(mesh_volume(built(features).shape), rel=4e-3)
+
+
+@pytest.mark.parametrize("ruled", [False, True])
+def test_a_curve_goes_to_the_same_one_aside(ruled: bool) -> None:
+    # Rounding puts the start of the second a last digit before itself.
+    upright, leaning = (volume(through([oval(12, 6), oval(12, 6, x)], ruled=ruled))
+                        for x in (0, 3))
+    assert leaning == pytest.approx(upright)
 
 
 @pytest.mark.parametrize("ruled", [False, True])
