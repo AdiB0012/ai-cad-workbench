@@ -44,11 +44,11 @@ pub struct AddDovetailInput {
     pub intent: Intent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<Id>,
-    /// The planar face the tail stands on, or the slot is cut into.
+    /// The flat face it stands on, or is cut into.
     pub on: FaceRef,
-    /// Where the run starts, in the face's frame.
+    /// Where it starts, in the face's frame.
     pub from_mm: Point,
-    /// Where the run ends, in the face's frame.
+    /// Where it ends.
     pub to_mm: Point,
     pub end: DovetailEnd,
     /// The tail's height.
@@ -56,8 +56,8 @@ pub struct AddDovetailInput {
     /// The width at the face; 4 times the depth when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width_mm: Option<PositiveLength>,
-    /// The end that leans at 45 degrees, `start` at `from_mm`, so that a
-    /// slot that stops inside its part prints without support.
+    /// The end that leans at 45 degrees, so that a slot that stops inside
+    /// its part prints without support.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sloped: Option<RunEnd>,
     pub fit: FitClass,

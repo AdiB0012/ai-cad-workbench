@@ -130,7 +130,7 @@ test('a new interface is defined, a part takes a side with a right-click, and th
   await page.getByRole('menuitem', { name: 'Side of an interface…' }).click();
   const take = page.getByRole('dialog');
   await take.getByLabel('Interface').selectOption('cover_pins');
-  await take.getByLabel('Side').selectOption({ label: 'Base: screws pass through, pins go in' });
+  await take.getByLabel('Side').selectOption({ label: 'Base: screws pass through, all else goes in' });
   await take.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(take).toHaveCount(0);
   expect((await sent(page)).at(-1)).toMatchObject({
@@ -145,6 +145,58 @@ test('a new interface is defined, a part takes a side with a right-click, and th
   await expect(form(page, 'Mount').getByLabel('Stands on')).toHaveValue('interface.motor_mount');
   await form(page, 'Mount').getByLabel('Stands on').selectOption({ label: 'cover_pins' });
   await expect(form(page, 'Mount').getByRole('status')).not.toHaveText(/Refused/);
+});
+
+test('a snap fit that two parts share asks for its sizes and its direction, and a wider hook reaches both parts', async ({ page }) => {
+  const { errors } = await openShared(page);
+  await page.keyboard.press('Control+2');
+  await page.getByRole('toolbar', { name: 'Assemble tools' }).getByRole('button', { name: 'Interface', exact: true }).click();
+  const fresh = form(page, 'New interface');
+  await fresh.getByLabel('Name', { exact: true }).fill('lid_snap');
+  await expect(fresh.getByRole('group', { name: 'Holes, from the middle' })).toBeVisible();
+  await expect(fresh.getByLabel('Direction of place a')).toHaveCount(0);
+  await fresh.getByLabel('Joined by').selectOption({ label: 'snap fits' });
+  // A hook points a way, and it comes apart again.
+  await expect(fresh.getByText('The direction points into the wall.')).toBeVisible();
+  await expect(fresh.getByLabel('Fit', { exact: true })).toHaveValue('sliding');
+  await expect(fresh.getByLabel('Use')).toHaveValue('repeated');
+  await fresh.getByLabel('Place a X').fill('80');
+  await fresh.getByLabel('Direction of place a').fill('90');
+  await fresh.getByLabel('Length').fill('15');
+  await fresh.getByLabel('Width').fill('8');
+  await expect(fresh.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  await fresh.getByLabel('Undercut').fill('1.2');
+  await fresh.getByRole('button', { name: 'Apply' }).click();
+  await expect(interfaces(page).getByRole('listitem')).toHaveText([/lid_snap\s*1 × snap fit/, /motor_mount/]);
+  const joint = { kind: 'snap_fit', length_mm: 15, width_mm: 8, undercut_mm: 1.2, use: 'repeated', fit: 'sliding' };
+  const input = { name: 'lid_snap', on: { skeleton: 'deck' }, holes: [{ id: 'a', at_mm: [80, 0], toward_deg: 90 }], joint };
+  expect((await sent(page)).at(-1)).toMatchObject({ tool: 'set_interface', input });
+
+  // Each part takes its side, and then the hook gets wider.
+  await page.evaluate(async () => {
+    const side = (part: string, end: string, face: string) => ({ part, interface: 'lid_snap', side: end, id: 'lid_side', on: { face }, intent: 'Holds the lid' });
+    const core = window.__acwMockCore!;
+    const calls = [side('chassis', 'base', 'body.end'), side('mount', 'attached', 'body.start')];
+    for (const input of calls) {
+      const { project } = (await core.invoke('project_snapshot')).slices;
+      await core.invoke('edit_call', { tool: 'apply_interface', input, label: 'Take a side', based_on: project!.revision });
+    }
+  });
+  await interfaces(page).getByRole('button', { name: /^lid_snap/ }).click();
+  await expect(page.locator('[data-inspected="interface lid_snap"]').getByRole('table').getByRole('row')).toHaveText([
+    /Part\s*Feature\s*Side/,
+    /Chassis\s*Lid side\s*has the catches/,
+    /Mount\s*Lid side\s*has the hooks/,
+  ]);
+  await expect(page.locator('[data-inspected="interface lid_snap"]')).toContainText('Place a');
+  const card = form(page, 'lid_snap');
+  await card.getByLabel('Width').fill('11');
+  await card.getByRole('button', { name: 'Apply' }).click();
+  const widths = async () => (await slices(page)).parts.map((part) => part.features.at(-1)!.inputs.width_mm);
+  await expect.poll(widths).toEqual([11, 11]);
+  await undo(page).click();
+  await expect.poll(widths).toEqual([8, 8]);
+  expect(errors).toEqual([]);
 });
 
 test('without an interface the menu offers no side, and the section says what one is', async ({ page }) => {

@@ -167,7 +167,7 @@ impl Kind {
             // The key is half as thick, five lines at least.
             Self::BowTie => (least(4.0, 2.0 * lip), any),
             Self::Dovetail => (3.0, any),
-            Self::SlideCatch => (10.0, any),
+            Self::SlideCatch => (SHORTEST_SLIDE_MM, any),
             // The V takes half the cut, and its groove's mouth is wider by
             // the gap at 45 degrees on each side.
             Self::VGuide => (least(8.0, 4.0 * (wall + gap_mm * SQRT_2)), any),
@@ -368,6 +368,38 @@ pub fn catch_in_mm(wall_mm: f64, gap_mm: f64) -> f64 {
     let half = catch_height(gap_mm) + tip_mm(wall_mm) / 2.0 + gap_mm * SQRT_2;
     up_to(half + wall_mm + MORE_MM, 0.1).max(3.0)
 }
+
+/// The ridge of a sliding joint's catch at an interface between two parts
+/// (F-118), which knows no plate: how far its near end lies beside the
+/// tail's widest place, and how far its middle lies from the end of the run
+/// the tail goes in by. Both sides take these, whatever each is printed
+/// with, so they meet: a slot of the loosest fit and a groove keep a wall of
+/// two lines of a 0.8 mm nozzle between them, and as much is left before the
+/// groove.
+pub const CATCH_BESIDE_MM: f64 = 3.0;
+/// See [`CATCH_BESIDE_MM`].
+pub const CATCH_FROM_START_MM: f64 = 4.0;
+
+/// Where the middle of that ridge lies from the middle of a tail that runs
+/// `length_mm` and is `wide_mm` wide at its widest: along the way the tail
+/// slides, and to the right of it.
+pub fn catch_at_mm(length_mm: f64, wide_mm: f64) -> [f64; 2] {
+    [
+        step(CATCH_FROM_START_MM - length_mm / 2.0),
+        step(wide_mm / 2.0 + CATCH_BESIDE_MM + CATCH_LENGTH_MM / 2.0),
+    ]
+}
+
+/// How far the middles of two such joints beside each other lie apart at
+/// least, their tails `wide_mm` wide at the widest: a ridge keeps the same
+/// [`CATCH_BESIDE_MM`] from the tail on its other side as from its own.
+pub fn catch_apart_mm(wide_mm: f64) -> f64 {
+    step(wide_mm + 2.0 * CATCH_BESIDE_MM + CATCH_LENGTH_MM)
+}
+
+/// The shortest run of a sliding joint with a catch at an interface: the
+/// thinnest plate such a joint is made for.
+pub const SHORTEST_SLIDE_MM: f64 = 10.0;
 
 /// How much of the plate stays beyond a sliding joint's stop: six lines of a
 /// 0.4 mm nozzle, or a wall after the slot's slope has moved out by the gap

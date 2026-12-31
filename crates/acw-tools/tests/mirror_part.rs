@@ -844,6 +844,50 @@ fn holes_that_two_parts_share_are_pinned_down() {
     }
 }
 
+/// Hooks at an interface are mirrored with their part. When the image goes its
+/// own way they would lose the way each one points, so it does not go
+/// (ACW-234).
+#[test]
+fn hooks_that_two_parts_share_keep_the_image_with_its_original() {
+    let mut car = car();
+    car.done(
+        "place_part",
+        json!({ "part": "pod_left", "on": { "skeleton": "floor" }, "offset_mm": [30, 60, 0] }),
+    );
+    car.done(
+        "set_interface",
+        json!({ "name": "lid", "on": { "skeleton": "floor" }, "at_mm": [30, 60],
+            "holes": [{ "id": "a", "at_mm": [-12, 0], "toward_deg": 180 },
+                      { "id": "b", "at_mm": [12, 0] }],
+            "joint": { "kind": "snap_fit", "length_mm": 12, "width_mm": 5, "undercut_mm": 1,
+                       "use": "repeated", "fit": "sliding" }, "intent": "Two hooks" }),
+    );
+    car.done(
+        "apply_interface",
+        json!({ "part": "pod_left", "interface": "lid", "side": "attached", "id": "hooks",
+            "intent": "They hold it down", "on": { "face": "slab.start" } }),
+    );
+    let image = json!({ "part": "pod_right", "of": "pod_left" });
+    let made = car.done("mirror_part", image);
+    assert_eq!(made.affected, ["pod_right"]);
+    let hooks = |part: &str| {
+        let request = car.request(part);
+        let features = request["features"].as_array().unwrap().iter();
+        features
+            .clone()
+            .find(|f| f["id"] == "hooks")
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(hooks("pod_right")["points"], hooks("pod_left")["points"]);
+    let refused = car.refused("mirror_part", json!({ "part": "pod_right" }));
+    assert_eq!(refused.feature.as_deref(), Some("hooks"));
+    assert!(
+        refused.message.contains("make one for this side"),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn the_summary_says_whose_image_a_part_is() {
     let mut car = mirrored();

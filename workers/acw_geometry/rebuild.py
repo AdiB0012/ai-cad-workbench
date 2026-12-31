@@ -1710,6 +1710,34 @@ def _points(replay: Replay, f: dict[str, Any], frame: Frame,
     return points
 
 
+def _ahead(frame: Frame, toward: Any, fid: str) -> gp_Vec:
+    """The way `toward` degrees from the frame's x axis, one millimetre long."""
+    if not isinstance(toward, (int, float)) or isinstance(toward, bool) \
+            or not math.isfinite(toward):
+        raise RebuildError("INVALID_INPUT", fid, "toward_deg must be an angle in degrees")
+    turn = math.radians(toward)
+    x, y = gp_Vec(gp_Dir(*frame.x)), gp_Vec(gp_Dir(*frame.y))
+    return x.Multiplied(math.cos(turn)).Added(y.Multiplied(math.sin(turn)))
+
+
+def _pointed(replay: Replay, f: dict[str, Any], frame: Frame, reference: str,
+             what: str) -> list[tuple[str, gp_Pnt, gp_Vec]]:
+    """The places of the interface that `what` goes at, with their ids and the
+    way each points, which the interface's own axes give (F-118). The face has
+    to lie in the interface's plane: that is where the two parts meet."""
+    seat = seat_frame(f, frame, reference)
+    behind = seat_behind(f, frame)
+    if abs(behind) > PLACE_MM:
+        raise RebuildError(
+            "INVALID_INPUT", f["id"],
+            f"this face lies {abs(behind):.6g} mm from the interface, and {what} there needs the "
+            "face that lies in the interface's plane, where the two parts meet; choose that "
+            "face, or move the part or the interface", reference=reference)
+    ways = [_ahead(seat, p.get("toward_deg"), f["id"]) for p in f["points"]]
+    return [(pid, point, way) for (pid, point), way
+            in zip(_points(replay, f, frame, reference), ways, strict=True)]
+
+
 # The kinds of hole (F-503). The core sends each one's finished numbers,
 # from the rules engine and the part's fit table (AD-04).
 HOLE_KINDS = ("plain", "clearance", "heat_insert", "tapped", "captive_nut", "bearing_seat")
@@ -2987,6 +3015,20 @@ def _sloped(fid: str, what: str, solid: TopoDS_Shape, names: Names, end: str, sl
     return kept, names
 
 
+def _runs(replay: Replay, f: dict[str, Any], frame: Frame, body: Body, extend: float,
+          ) -> list[tuple[str, gp_Pnt, gp_Pnt, tuple[float, float]]]:
+    """Where a dovetail runs: the name each run's faces start with, its two
+    ends, and how far it goes on past them."""
+    fid, reference = f["id"], f["on"]["face"]
+    if "seat" not in f:
+        return [(fid, frame.point(f["from_mm"]), frame.point(f["to_mm"]), (extend, extend))]
+    half = _length(f, "length_mm") / 2
+    before = _through_depth(body) if f.get("open", False) else extend
+    return [(f"{fid}[{pid}]", point.Translated(way.Multiplied(-half)),
+             point.Translated(way.Multiplied(half)), (before, extend))
+            for pid, point, way in _pointed(replay, f, frame, reference, "a dovetail")]
+
+
 def do_dovetail(replay: Replay, f: dict[str, Any]) -> None:
     """One end of a dovetail on a planar face, from `from_mm` to `to_mm`
     in the face's frame (F-503).
@@ -3000,6 +3042,11 @@ def do_dovetail(replay: Replay, f: dict[str, Any]) -> None:
     from `from_mm` to `to_mm` with the face's normal up; `f.top` of a tail
     and `f.floor` of a slot; and `f.start` and `f.end` at its ends, which a
     slot has only where it stops inside the part.
+
+    At an interface (F-118) there is one run, `length_mm` long, through each
+    of its `points`, the way that place points, and its faces are
+    `f[<id>].side[left]` and so on. With `open` it goes on from its start
+    until it is out of the part, so that the tail can slide in.
     """
     fid = f["id"]
     end = f.get("end")
@@ -3017,62 +3064,55 @@ def do_dovetail(replay: Replay, f: dict[str, Any]) -> None:
     extend = f.get("extend_mm", 0.0)
     if not isinstance(extend, (int, float)) or isinstance(extend, bool) or extend < 0:
         raise RebuildError("INVALID_INPUT", fid, "extend_mm must be a length of zero or more")
-    start, stop = frame.point(f["from_mm"]), frame.point(f["to_mm"])
-    run = gp_Vec(start, stop)
-    if run.Magnitude() <= PLACE_MM:
-        raise RebuildError("INVALID_INPUT", fid,
-                           "a dovetail runs from one point to another, and from and to are the "
-                           "same point")
-    middle = start.Translated(run.Multiplied(0.5))
-    if not _inside(faces, middle):
-        raise RebuildError(
-            "INVALID_INPUT", fid,
-            f"the middle of the dovetail, at {_at(middle)}, lies off the face it "
-            f"{'stands on' if end == 'tail' else 'is cut into'}", reference=on["face"])
     tail = end == "tail"
-    along = gp_Vec(gp_Dir(run))
     normal = gp_Dir(*frame.normal)
-    left = gp_Vec(normal).Crossed(along)
     rise = gp_Vec(normal).Multiplied(1.0 if tail else -1.0)
     up = rise.Multiplied(depth)
     leans = f.get("sloped")
     slope = _slope(f, leans)
-    past = [slope.extend if slope is not None and leans == end_ else float(extend)
-            for end_ in RUN_ENDS]
-    origin = start.Translated(along.Multiplied(-past[0]))
-    corners = [
-        (origin.Translated(left.Multiplied(-neck)), None),
-        (origin.Translated(left.Multiplied(neck)), "side[left]"),
-        (origin.Translated(left.Multiplied(wide).Added(up)), "top" if tail else "floor"),
-        (origin.Translated(left.Multiplied(-wide).Added(up)), "side[right]"),
-    ]
-    wire = BRepBuilderAPI_MakeWire()
-    edges = []
-    for i, (corner, _) in enumerate(corners):
-        wire.Add(BRepBuilderAPI_MakeEdge(corner, corners[(i + 1) % 4][0]).Edge())
-        edges.append(wire.Edge())
-    face = BRepBuilderAPI_MakeFace(wire.Wire(), True)
-    if not face.IsDone():
-        raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {end}")
-    prism = BRepPrimAPI_MakePrism(face.Face(), along.Multiplied(run.Magnitude() + sum(past)))
-    prism.Build()
-    if not prism.IsDone():
-        raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {end}")
     names = Names()
-    names.add(f"{fid}.start", [prism.FirstShape()])
-    names.add(f"{fid}.end", [prism.LastShape()])
-    for edge, (_, role) in zip(edges, corners, strict=True):
-        made = listed(prism.Generated(edge))
-        if role is not None and made:
-            names.add(f"{fid}.{role}", made)
-    solid = prism.Shape()
-    if slope is not None:
-        flat, away = (start, along.Reversed()) if leans == "start" else (stop, along)
-        solid, names = _sloped(fid, end, solid, names, f"{fid}.{leans}", slope, flat, away,
-                               left, rise)
-    anchor = Anchor(fid, middle, normal, None if tail else f"{fid}.floor", kind="dovetail")
-    combine(replay, fid, body_name, "add" if tail else "cut", solid, names, anchors=[anchor])
-    _floors_kept(replay.body(body_name, fid), [anchor], fid)
+    tools: list[TopoDS_Shape] = []
+    anchors: list[Anchor] = []
+    for label, start, stop, beyond in _runs(replay, f, frame, body, float(extend)):
+        run = gp_Vec(start, stop)
+        if run.Magnitude() <= PLACE_MM:
+            raise RebuildError("INVALID_INPUT", fid,
+                               "a dovetail runs from one point to another, and from and to are "
+                               "the same point")
+        middle = start.Translated(run.Multiplied(0.5))
+        if not _inside(faces, middle):
+            raise RebuildError(
+                "INVALID_INPUT", fid,
+                f"the middle of the dovetail, at {_at(middle)}, lies off the face it "
+                f"{'stands on' if tail else 'is cut into'}", reference=on["face"])
+        along = gp_Vec(gp_Dir(run))
+        left = gp_Vec(normal).Crossed(along)
+        past = [slope.extend if slope is not None and leans == end_ else beyond_
+                for end_, beyond_ in zip(RUN_ENDS, beyond, strict=True)]
+        origin = start.Translated(along.Multiplied(-past[0]))
+        corners = [
+            (origin.Translated(left.Multiplied(-neck)), None),
+            (origin.Translated(left.Multiplied(neck)), "side[left]"),
+            (origin.Translated(left.Multiplied(wide).Added(up)), "top" if tail else "floor"),
+            (origin.Translated(left.Multiplied(-wide).Added(up)), "side[right]"),
+        ]
+        solid, made = _prism(fid, str(end), [(corner, None, role) for corner, role in corners],
+                             along.Multiplied(run.Magnitude() + sum(past)))
+        swept = Names()
+        for role, role_faces in made.items():
+            swept.add(f"{label}.{role}", role_faces)
+        if slope is not None:
+            flat, away = (start, along.Reversed()) if leans == "start" else (stop, along)
+            solid, swept = _sloped(fid, str(end), solid, swept, f"{label}.{leans}", slope, flat,
+                                   away, left, rise)
+        for name, named in swept.faces.items():
+            names.add(name, named)
+        tools.append(solid)
+        anchors.append(Anchor(label, middle, normal, None if tail else f"{label}.floor",
+                              kind="dovetail"))
+    combine(replay, fid, body_name, "add" if tail else "cut",
+            tools[0] if len(tools) == 1 else _compound(tools), names, anchors=anchors)
+    _floors_kept(replay.body(body_name, fid), anchors, fid)
 
 
 SNAP_ENDS = ("hook", "catch")
@@ -3130,6 +3170,9 @@ def do_snap_fit(replay: Replay, f: dict[str, Any]) -> None:
     deep, centred on each point: `.side[front]`, `.side[back]`,
     `.side[left]`, `.side[right]`, and `.floor` where it stops inside the
     part, since a thin wall makes it a window.
+
+    At an interface (F-118) each point says itself which way its hook points,
+    and a catch lies in the wall that way (`_seated_catch`).
     """
     fid = f["id"]
     end = f.get("end")
@@ -3141,17 +3184,17 @@ def do_snap_fit(replay: Replay, f: dict[str, Any]) -> None:
     on = f["on"]
     faces = replay.named(body, on["face"], _expect(on, fid), fid)
     frame = planar_frame(faces, fid, on["face"])
-    toward = f.get("toward_deg")
-    if not isinstance(toward, (int, float)) or isinstance(toward, bool) \
-            or not math.isfinite(toward):
-        raise RebuildError("INVALID_INPUT", fid, "toward_deg must be an angle in degrees")
     hook = end == "hook"
     normal = gp_Dir(*frame.normal)
-    turn = math.radians(toward)
-    x, y = gp_Vec(gp_Dir(*frame.x)), gp_Vec(gp_Dir(*frame.y))
-    ahead = x.Multiplied(math.cos(turn)).Added(y.Multiplied(math.sin(turn)))
     up = gp_Vec(normal)
-    left = up.Crossed(ahead)
+    if "seat" in f:
+        places = _pointed(replay, f, frame, on["face"], "a snap fit")
+        if not hook:
+            _seated_catch(replay, f, body, faces, normal, places)
+            return
+    else:
+        way = _ahead(frame, f.get("toward_deg"), fid)
+        places = [(pid, point, way) for pid, point in _points(replay, f, frame, on["face"])]
     width = _length(f, "width_mm")
     if hook:
         thick = _length(f, "thickness_mm")
@@ -3189,7 +3232,8 @@ def do_snap_fit(replay: Replay, f: dict[str, Any]) -> None:
     names = Names()
     tools: list[TopoDS_Shape] = []
     anchors: list[Anchor] = []
-    for pid, point in _points(replay, f, frame, on["face"]):
+    for pid, point, ahead in places:
+        left = up.Crossed(ahead)
         if _starts_in(faces, point, None) is None:
             raise RebuildError(
                 "INVALID_INPUT", fid,
@@ -3201,7 +3245,7 @@ def do_snap_fit(replay: Replay, f: dict[str, Any]) -> None:
             # normal, on the arm's right side; the sweep runs to its left.
             base = point.Translated(left.Multiplied(-width / 2))
 
-            def at(u: float, v: float, base: gp_Pnt = base) -> gp_Pnt:
+            def at(u: float, v: float, base: gp_Pnt = base, ahead: gp_Vec = ahead) -> gp_Pnt:
                 return base.Translated(ahead.Multiplied(u).Added(up.Multiplied(v)))
 
             outline = [(at(*c), None if via is None else at(*via), role)
@@ -3210,8 +3254,9 @@ def do_snap_fit(replay: Replay, f: dict[str, Any]) -> None:
             made["side[right]"] = made.pop("start")
             made["side[left]"] = made.pop("end")
         else:
-            def at(u: float, v: float, point: gp_Pnt = point) -> gp_Pnt:
-                return point.Translated(ahead.Multiplied(u).Added(left.Multiplied(v)))
+            def at(u: float, v: float, base: gp_Pnt = point, ahead: gp_Vec = ahead,
+                   left: gp_Vec = left) -> gp_Pnt:
+                return base.Translated(ahead.Multiplied(u).Added(left.Multiplied(v)))
 
             outline = [(at(*c), None, role) for c, _, role in corners]
             solid, made = _prism(fid, f"catch at {pid!r}", outline, up.Multiplied(-depth))
@@ -3224,6 +3269,85 @@ def do_snap_fit(replay: Replay, f: dict[str, Any]) -> None:
                               kind="snap_hook" if hook else "snap_catch"))
     combine(replay, fid, body_name, "add" if hook else "cut", _compound(tools), names,
             anchors=anchors)
+
+
+# How far a wall may lie from an interface's place and still be the one its
+# hook stands against (mm): more than a face misses its place by, less than
+# any gap between two parts.
+AT_THE_WALL_MM = 0.05
+
+
+def _seated_catch(replay: Replay, f: dict[str, Any], body: Body, faces: list[TopoDS_Face],
+                  normal: gp_Dir, places: list[tuple[str, gp_Pnt, gp_Vec]]) -> None:
+    """The catches of a snap fit at an interface (F-118), cut into the walls
+    under the face that meets the other part. The arm of a hook comes down
+    from the interface's plane with its front flat against a wall, and each
+    place lies where that wall meets the plane, pointing into it.
+
+    The pocket starts `below_mm` down the wall and is `length_mm` long,
+    `width_mm` across and `depth_mm` deep. Its faces are those of a catch on
+    the wall itself: `f[<id>].side[front]` at its far end the way the arm goes
+    in, `.side[back]` where the hook holds, `.side[left]`, `.side[right]` and
+    `.floor`. The wall's edge is cut back by `foot_mm` at 45 degrees over the
+    same width, `f[<id>].chamfer`, where the arm's root is filleted."""
+    fid, reference = f["id"], f["on"]["face"]
+    across = _length(f, "width_mm") / 2
+    depth, length = _length(f, "depth_mm"), _length(f, "length_mm")
+    below, foot = _length(f, "below_mm"), _length(f, "foot_mm")
+    up, slack = gp_Vec(normal), AT_THE_WALL_MM
+    solid_ = BRepClass3d_SolidClassifier(body.shape)
+
+    def filled(point: gp_Pnt) -> bool:
+        solid_.Perform(point, 1e-7)
+        return solid_.State() == TopAbs_IN
+
+    names = Names()
+    tools: list[TopoDS_Shape] = []
+    anchors: list[Anchor] = []
+    for pid, point, ahead in places:
+        # Looking the way the arm goes in, with the wall's normal up.
+        left = ahead.Crossed(up)
+
+        def at(into: float, down: float, side: float = 0.0, point: gp_Pnt = point,
+               ahead: gp_Vec = ahead, left: gp_Vec = left) -> gp_Pnt:
+            return point.Translated(ahead.Multiplied(into).Added(up.Multiplied(-down))
+                                    .Added(left.Multiplied(side)))
+
+        spots = [(down, side * (across - slack)) for down in (
+            (foot + below) / 2, below + length - slack) for side in (-1.0, 0.0, 1.0)]
+        if not all(filled(at(slack, *spot)) and not filled(at(-slack, *spot)) for spot in spots):
+            raise RebuildError(
+                "INVALID_INPUT", fid,
+                f"no flat wall stands at place {pid!r}, at {_at(point)}, where the hook's arm "
+                f"comes down: the place lies on a wall that goes {below + length:.6g} mm down "
+                f"from the interface and is {2 * across:.6g} mm wide there, and points into it; "
+                "move the place onto the wall, turn it, or make the hook shorter or narrower",
+                reference=reference)
+        rim = at(foot / 2, 0.0)
+        if not _inside(faces, rim):
+            raise RebuildError(
+                "INVALID_INPUT", fid,
+                f"place {pid!r} at {_at(point)} is not on the edge of the face the hook comes "
+                "past; choose the face of this part that meets the other one", reference=reference)
+        pocket, made = _prism(fid, f"catch at {pid!r}", [
+            (at(-slack, below, -across), None, "side[back]"),
+            (at(-slack, below, across), None, "side[left]"),
+            (at(-slack, below + length, across), None, "side[front]"),
+            (at(-slack, below + length, -across), None, "side[right]"),
+        ], ahead.Multiplied(depth + slack))
+        del made["start"]
+        made["floor"] = made.pop("end")
+        edge, cut = _prism(fid, f"catch at {pid!r}", [
+            (at(-slack, -slack, -across), None, None),
+            (at(foot + slack, -slack, -across), None, "chamfer"),
+            (at(-slack, foot + slack, -across), None, None),
+        ], left.Multiplied(2 * across))
+        made["chamfer"] = cut["chamfer"]
+        for role, role_faces in made.items():
+            names.add(f"{fid}[{pid}].{role}", role_faces)
+        tools += [pocket, edge]
+        anchors.append(Anchor(f"{fid}[{pid}]", rim, normal, kind="snap_catch"))
+    combine(replay, fid, f.get("body", "main"), "cut", _compound(tools), names, anchors=anchors)
 
 
 SPLIT_ENDS = ("plug", "socket")
@@ -3295,6 +3419,9 @@ def do_split_joint(replay: Replay, f: dict[str, Any]) -> None:
 
     With `turned`, the outline is half a section instead, from the axis
     outward, and is turned about the face's normal through the point.
+
+    At an interface (F-118) the points and the ways they point are the
+    interface's.
     """
     fid = f["id"]
     end = f.get("end")
@@ -3315,21 +3442,22 @@ def do_split_joint(replay: Replay, f: dict[str, Any]) -> None:
     plug = end == "plug"
     out = 1.0 if plug else -1.0
     normal = gp_Dir(*frame.normal)
-    x, y = gp_Vec(gp_Dir(*frame.x)), gp_Vec(gp_Dir(*frame.y))
+    if "seat" in f:
+        places = _pointed(replay, f, frame, on["face"], "a joint")
+    else:
+        places = [(p["id"], frame.point(p["at_mm"]), _ahead(frame, p["toward_deg"], fid))
+                  for p in f["points"]]
     names = Names()
     tools: list[TopoDS_Shape] = []
     anchors: list[Anchor] = []
     solids = len(subshapes(body.shape, TopAbs_SOLID))
-    for spec in f["points"]:
-        pid, point, toward = spec["id"], frame.point(spec["at_mm"]), spec["toward_deg"]
+    for spec, (pid, point, ahead) in zip(f["points"], places, strict=True):
         what = f"the {end} at {pid!r}"
         if not _inside(faces, point):
             raise RebuildError(
                 "INVALID_INPUT", fid,
                 f"point {pid!r} at {_at(point)} lies off the face the joint is on",
                 reference=on["face"])
-        turn = math.radians(toward)
-        ahead = x.Multiplied(math.cos(turn)).Added(y.Multiplied(math.sin(turn)))
         up = gp_Vec(normal).Multiplied(out)
         left = gp_Vec(normal).Crossed(ahead)
         leans = spec.get("sloped")

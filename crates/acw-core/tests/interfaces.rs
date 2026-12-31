@@ -667,3 +667,335 @@ fn every_expression_of_an_entry_can_be_read_and_rewritten() {
     // Two of `at`, the turn, two of each hole, the pin and the outline.
     assert_eq!(read.len(), 2 + 1 + 8 + 2 + 3);
 }
+
+/// The car with `joint` at its interface, whose places point the ways
+/// `toward`, and with what `made` gives each side on it.
+fn joined(joint: Value, toward: [Value; 2], made: &[(&str, &str, Value)]) -> ProjectState {
+    let [a, b] = toward;
+    let mount = json!({
+        "joint": joint, "outline": null,
+        "holes": [
+            { "id": "a", "at": ["-15 mm", "-10 mm"], "toward": a },
+            { "id": "b", "at": ["15 mm", "10 mm"], "toward": b },
+        ],
+    });
+    let mut parts = [
+        ("chassis", "base", "body.end"),
+        ("motor_mount", "attached", "body.start"),
+    ]
+    .map(|(part, side, face)| {
+        let mut graph = plate(part, json!({}));
+        let features = graph["features"].as_array_mut().unwrap();
+        features.pop();
+        for (_, kind, fields) in made.iter().filter(|(on, ..)| *on == side) {
+            let feature = json!({
+                "type": kind, "id": format!("at_{kind}"), "intent": "why",
+                "on": { "face": face },
+                "at": { "interface": "mount", "item": "hole_points", "side": side },
+            });
+            features.push(with(feature, fields.clone()));
+        }
+        (part, graph)
+    })
+    .into_iter();
+    let mut change = ChangeSet::default().set_interface("mount", interface(mount));
+    for (part, graph) in parts.by_ref() {
+        change = change.set_part(part, graph);
+    }
+    changed(&car(), change)
+}
+
+fn snap(patch: Value) -> [(&'static str, &'static str, Value); 2] {
+    let side = |end: &str| {
+        let fields = json!({
+            "end": end, "length": "15 mm", "width": "8 mm", "undercut": "1.2 mm",
+            "use": "repeated", "fit": "sliding",
+        });
+        with(fields, patch.clone())
+    };
+    [
+        ("base", "snap_fit", side("catch")),
+        ("attached", "snap_fit", side("hook")),
+    ]
+}
+
+fn snapped() -> Value {
+    json!({ "kind": "snap_fit", "length": "15 mm", "width": "8 mm", "undercut": "1.2 mm",
+            "use": "repeated", "fit": "sliding" })
+}
+
+/// Each place of the last feature: its id, where it is and which way it
+/// points.
+fn places(feature: &Value) -> Vec<(String, [f64; 2], f64)> {
+    let points = feature["points"].as_array().unwrap().iter();
+    points
+        .map(|p| {
+            let at = [0, 1].map(|i| p["at_mm"][i].as_f64().unwrap());
+            let toward = p["toward_deg"].as_f64().unwrap();
+            (p["id"].as_str().unwrap().to_string(), at, toward)
+        })
+        .collect()
+}
+
+#[test]
+fn hooks_stand_flat_against_the_walls_their_catches_are_in() {
+    let state = joined(
+        snapped(),
+        [json!("180 deg"), json!("90 deg")],
+        &snap(json!({})),
+    );
+    let (catch, hook) = (last(&state, "chassis"), last(&state, "motor_mount"));
+    assert_eq!(
+        (&catch["end"], &hook["end"]),
+        (&json!("catch"), &json!("hook"))
+    );
+    assert_eq!(
+        places(&catch),
+        [
+            ("a".into(), [-15.0, -10.0], 180.0),
+            ("b".into(), [15.0, 10.0], 90.0)
+        ]
+    );
+    // The front of the arm is at the place, so its middle lies half its
+    // thickness behind it.
+    let half = hook["thickness_mm"].as_f64().unwrap() / 2.0;
+    let close = |a: [f64; 2], b: [f64; 2]| (0..2).all(|i| (a[i] - b[i]).abs() < 1e-6);
+    let arms = places(&hook);
+    assert!(close(arms[0].1, [-15.0 + half, -10.0]), "{arms:?}");
+    assert!(close(arms[1].1, [15.0, 10.0 - half]), "{arms:?}");
+    assert_eq!((arms[0].2, arms[1].2), (180.0, 90.0));
+    // The pocket goes the length of the catch down from where the hook's
+    // underside is, less its clearance.
+    let below = catch["below_mm"].as_f64().unwrap();
+    assert!((14.0..15.0).contains(&below), "{below}");
+    // The fillet at the arm's root goes into the edge that is cut back.
+    assert!(hook["root_fillet_mm"].as_f64() <= catch["foot_mm"].as_f64());
+    assert!(hook.get("toward_deg").is_none() && catch.get("toward_deg").is_none());
+}
+
+#[test]
+fn a_catch_does_not_hang_on_what_the_other_part_is_printed_with() {
+    let hooks = snap(json!({}));
+    let state = joined(snapped(), [json!("0 deg"), Value::Null], &hooks);
+    let mut petg = state.clone();
+    let target = json!({
+        "printer": { "id": "bambu-lab-p1s" },
+        "material": acw_rules::builtin_material("petg").unwrap().unwrap(),
+        "fit_table": acw_rules::fit::default_table("bambu-lab-p1s", "petg").unwrap(),
+    });
+    let mut graph = state.part("motor_mount").unwrap().clone();
+    graph["target"] = json!("p1s_petg");
+    petg.apply(
+        &ChangeSet::default()
+            .set_target("p1s_petg", target)
+            .set_part("motor_mount", graph),
+    )
+    .unwrap();
+    assert_ne!(last(&petg, "motor_mount"), last(&state, "motor_mount"));
+    assert_eq!(last(&petg, "chassis"), last(&state, "chassis"));
+    // A place that says nothing points along the interface's first axis.
+    assert_eq!(places(&last(&state, "chassis"))[1].2, 0.0);
+}
+
+#[test]
+fn a_snap_fit_at_an_interface_says_what_the_interface_says() {
+    let toward = [json!("0 deg"), json!("180 deg")];
+    for (patch, field, says) in [
+        (
+            json!({ "width": "9 mm" }),
+            "at.side",
+            "has catches for hooks 15 mm long, 8 mm wide, undercut 1.2 mm, use repeated, fit \
+             sliding, and this feature makes catches for hooks 15 mm long, 9 mm wide",
+        ),
+        (json!({ "use": "once" }), "at.side", "use repeated"),
+        (json!({ "toward": "0 deg" }), "toward", "each place says"),
+    ] {
+        let state = joined(snapped(), toward.clone(), &snap(patch));
+        let (at, message) = refused(&state, "chassis");
+        assert_eq!(at, field);
+        assert!(message.contains(says), "{message}");
+    }
+    // Without an interface it needs the way itself.
+    let mut graph = joined(snapped(), toward, &snap(json!({})))
+        .part("chassis")
+        .unwrap()
+        .clone();
+    graph["features"][2]["at"] = json!([{ "id": "p", "at": ["0 mm", "0 mm"] }]);
+    let state = changed(&car(), ChangeSet::default().set_part("chassis", graph));
+    assert_eq!(refused(&state, "chassis").0, "toward");
+}
+
+fn dovetail(end: &str, sloped: Value) -> Value {
+    json!({ "end": end, "length": "20 mm", "depth": "3 mm", "fit": "sliding", "sloped": sloped })
+}
+
+#[test]
+fn tails_slide_the_way_each_place_points() {
+    let joint = json!({ "kind": "dovetail", "length": "20 mm", "depth": "3 mm", "fit": "sliding" });
+    let made = [
+        ("base", "dovetail", dovetail("slot", Value::Null)),
+        ("attached", "dovetail", dovetail("tail", Value::Null)),
+    ];
+    let state = joined(joint, [json!("270 deg"), json!("-90 deg")], &made);
+    let (slot, tail) = (last(&state, "chassis"), last(&state, "motor_mount"));
+    assert_eq!(places(&slot), places(&tail));
+    assert_eq!(places(&slot)[1], ("b".into(), [15.0, 10.0], 270.0));
+    assert_eq!(
+        (&slot["length_mm"], &tail["length_mm"]),
+        (&json!(20.0), &json!(20.0))
+    );
+    // The tail comes in from outside the part.
+    assert_eq!((&slot["open"], tail.get("open")), (&json!(true), None));
+    assert!(slot.get("from_mm").is_none());
+
+    // Each run has its faces under its place's id.
+    let round = |face: &str| {
+        let mut graph = state.part("motor_mount").unwrap().clone();
+        graph["features"].as_array_mut().unwrap().push(json!({
+            "type": "fillet", "id": "round", "intent": "why", "radius": "0.3 mm",
+            "edges": [{ "id": "e", "edge": [face, "at_dovetail[b].top"] }]
+        }));
+        changed(&state, ChangeSet::default().set_part("motor_mount", graph))
+    };
+    let names = request(&round("at_dovetail[b].side[left]"), "motor_mount");
+    assert_eq!(names["features"][3]["type"], "fillet");
+    for (face, says) in [
+        ("at_dovetail.side[left]", "each after [<point id>]"),
+        ("at_dovetail[c].side[left]", "no point \"c\""),
+    ] {
+        let (_, message) = refused(&round(face), "motor_mount");
+        assert!(message.contains(says), "{message}");
+    }
+}
+
+#[test]
+fn a_sliding_joint_with_a_catch_has_its_ridge_beside_its_tail() {
+    let joint = |length: &str| {
+        json!({ "kind": "slide_catch", "length": length, "depth": "3 mm", "width": "10 mm",
+                "fit": "sliding" })
+    };
+    let made = |length: &str| {
+        let mut all = Vec::new();
+        for (side, end, ridge) in [("base", "slot", "socket"), ("attached", "tail", "plug")] {
+            let run = with(
+                dovetail(end, json!("end")),
+                json!({ "length": length, "width": "10 mm" }),
+            );
+            let catch =
+                json!({ "shape": "catch", "end": ridge, "length": "8 mm", "fit": "sliding" });
+            all.extend([(side, "dovetail", run), (side, "split_joint", catch)]);
+        }
+        all
+    };
+    let toward = [json!("90 deg"), json!("90 deg")];
+    let state = joined(joint("20 mm"), toward.clone(), &made("20 mm"));
+    let of = |part: &str, i: usize| request(&state, part)["features"][i].clone();
+    let (groove, ridge) = (of("chassis", 3), of("motor_mount", 3));
+    assert_eq!(places(&groove), places(&ridge));
+    assert_eq!(of("chassis", 2)["sloped"], "end");
+    // 10 mm wide at its face and 3 mm deep, a tail is 13.464 mm wide at its
+    // top. Its ridge starts 3 mm beside that, on the right as it slides in,
+    // and its middle is 4 mm from where the run starts.
+    let beside = 13.464 / 2.0 + 3.0 + 4.0;
+    let ridges = places(&ridge);
+    let close = |a: [f64; 2], b: [f64; 2]| (0..2).all(|i| (a[i] - b[i]).abs() < 1e-3);
+    assert!(
+        close(ridges[0].1, [-15.0 + beside, -10.0 - 6.0]),
+        "{ridges:?}"
+    );
+    assert!(
+        close(ridges[1].1, [15.0 + beside, 10.0 - 6.0]),
+        "{ridges:?}"
+    );
+    assert_eq!(
+        (&ridge["springs"], groove.get("springs")),
+        (&json!(true), None)
+    );
+
+    let short = joined(joint("8 mm"), toward, &made("8 mm"));
+    let values = short.params().evaluate();
+    let wrong = short
+        .interface("mount")
+        .unwrap()
+        .resolve("mount", &short, &values);
+    let message = wrong.unwrap_err().to_string();
+    assert!(message.contains("runs 10 mm or more"), "{message}");
+}
+
+/// The tails of one part all slide in at once, and a ridge springs into a
+/// groove of its own.
+#[test]
+fn rails_that_could_not_go_together_are_refused() {
+    let rails = |kind: &str, b: [&str; 3]| {
+        let entry = interface(json!({
+            "joint": { "kind": kind, "length": "20 mm", "depth": "3 mm", "width": "6 mm",
+                       "fit": "sliding" },
+            "holes": [
+                { "id": "a", "at": ["0 mm", "0 mm"] },
+                { "id": "b", "at": [b[0], b[1]], "toward": b[2] },
+            ],
+        }));
+        let state = car();
+        let made = entry.resolve("mount", &state, &state.params().evaluate());
+        made.map(|_| ()).map_err(|err| match err {
+            Error::Interface { field, message, .. } => (field, message),
+            other => panic!("{other}"),
+        })
+    };
+    for kind in ["dovetail", "slide_catch"] {
+        for toward in ["180 deg", "90 deg"] {
+            let (field, message) = rails(kind, ["0 mm", "30 mm", toward]).unwrap_err();
+            assert_eq!(field, "holes[1].toward");
+            assert!(message.contains("point the same way"), "{message}");
+        }
+        assert_eq!(rails(kind, ["0 mm", "30 mm", "360 deg"]), Ok(()));
+    }
+    // A tail 6 mm wide at its face and 3 mm deep is 9.464 mm wide at its top.
+    // With the 8 mm of a ridge and 3 mm on each side of it that is 23.464 mm.
+    for at in [
+        ["0 mm", "14 mm"],
+        ["0 mm", "-23.4 mm"],
+        ["40 mm", "1 mm"],
+        ["19 mm", "0 mm"],
+    ] {
+        let (field, message) = rails("slide_catch", [at[0], at[1], "0 deg"]).unwrap_err();
+        assert_eq!(field, "holes[1].at", "{at:?}");
+        assert!(message.contains("need 23.464 mm between"), "{message}");
+        assert_eq!(rails("dovetail", [at[0], at[1], "0 deg"]), Ok(()));
+    }
+    for at in [["0 mm", "23.5 mm"], ["5 mm", "-23.5 mm"], ["20 mm", "0 mm"]] {
+        assert_eq!(
+            rails("slide_catch", [at[0], at[1], "0 deg"]),
+            Ok(()),
+            "{at:?}"
+        );
+    }
+}
+
+#[test]
+fn a_guide_s_v_runs_the_way_its_place_points() {
+    let side = |end: &str| json!({ "shape": "v", "end": end, "length": "20 mm", "width": "6 mm", "fit": "sliding" });
+    let made = [
+        ("base", "split_joint", side("socket")),
+        ("attached", "split_joint", side("plug")),
+    ];
+    let joint = json!({ "kind": "v_guide", "length": "20 mm", "width": "6 mm", "fit": "sliding" });
+    let state = joined(joint, [json!("0 deg"), json!("30 deg")], &made);
+    let (groove, guide) = (last(&state, "chassis"), last(&state, "motor_mount"));
+    assert_eq!(places(&groove), places(&guide));
+    // A V is drawn across the way it points, and swept square to that.
+    assert_eq!((places(&guide)[0].2, places(&guide)[1].2), (90.0, 120.0));
+    assert!(guide.get("springs").is_none());
+}
+
+#[test]
+fn only_what_points_a_way_says_which() {
+    let toward = json!({ "holes": [
+        { "id": "a", "at": ["0 mm", "0 mm"], "toward": "90 deg" }
+    ] });
+    let screws = interface(toward.clone());
+    let message = screws.problem().unwrap();
+    assert!(message.contains("screws point nowhere"), "{message}");
+    let hooks = interface(with(toward, json!({ "joint": snapped() })));
+    assert_eq!(hooks.problem(), None);
+}

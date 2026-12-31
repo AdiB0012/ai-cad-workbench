@@ -7,7 +7,9 @@ use serde_json::json;
 
 use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
-use crate::tools::add_hole::{HolePoint, Size, distinct_points};
+use acw_core::graph::SnapUse;
+
+use crate::tools::add_hole::Size;
 use crate::tools::add_pin::FitClass;
 use crate::tools::place_part::OnSkeleton;
 use crate::tools::set_skeleton::PLACING_ERRORS;
@@ -20,6 +22,20 @@ use crate::types::*;
 pub enum JointKind {
     Screws,
     Pins,
+    SnapFit,
+    Dovetail,
+    SlideCatch,
+    VGuide,
+}
+
+// The schema of `SnapUse`, whose words `add_snap_fit` explains.
+#[derive(JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+#[allow(dead_code)]
+enum Use {
+    Once,
+    Repeated,
 }
 
 // What holds a screw in the attached part.
@@ -33,8 +49,10 @@ pub enum Into {
     Clearance,
 }
 
-/// Screws, by size, go through the base into the attached part. Pins, by
-/// diameter_mm, length_mm and fit, stand on the attached part.
+/// screws (size) go through the base. All else stands on the attached part,
+/// with length_mm and fit: pins (diameter_mm); snap_fit (width_mm,
+/// undercut_mm, use); dovetail, and slide_catch, which clicks in (depth_mm,
+/// width_mm); v_guide (width_mm), which only lines up.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -50,7 +68,28 @@ pub struct Joint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_mm: Option<PositiveLength>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width_mm: Option<PositiveLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_mm: Option<PositiveLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undercut_mm: Option<PositiveLength>,
+    #[serde(default, rename = "use", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Use>")]
+    pub use_: Option<SnapUse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit: Option<FitClass>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Place {
+    pub id: Id,
+    pub at_mm: Point,
+    /// From the first axis: the way a tail slides in, or a barb goes into
+    /// its wall, which at_mm lies on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toward_deg: Option<Angle>,
 }
 
 // A rectangle by length and width, or a circle by d.
@@ -98,7 +137,7 @@ pub struct SetInterfaceInput {
     pub turn_deg: Option<Angle>,
     /// The whole pattern, from the middle. [] takes it away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub holes: Option<Vec<HolePoint>>,
+    pub holes: Option<Vec<Place>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joint: Option<Joint>,
     /// A rectangle or, by d_mm, a circle around the middle. {} takes it away.
@@ -122,39 +161,55 @@ impl SetInterfaceInput {
 
 impl Joint {
     fn check(&self) -> Result<(), Problem> {
-        let screws = [("size", self.size.is_some()), ("into", self.into.is_some())];
-        let pins = [
+        let given = [
+            ("size", self.size.is_some()),
+            ("into", self.into.is_some()),
             ("diameter_mm", self.diameter_mm.is_some()),
             ("length_mm", self.length_mm.is_some()),
+            ("width_mm", self.width_mm.is_some()),
+            ("depth_mm", self.depth_mm.is_some()),
+            ("undercut_mm", self.undercut_mm.is_some()),
+            ("use", self.use_.is_some()),
             ("fit", self.fit.is_some()),
         ];
-        let given = |fields: &[(&'static str, bool)], given| {
-            let field = fields.iter().find(|field| field.1 == given);
-            field.map(|field| field.0)
-        };
-        // A screw's `into` has a default, so only its size is asked for.
-        let (missing, other, takes) = match self.kind {
-            JointKind::Screws => (
-                given(&screws[..1], false),
-                given(&pins, true),
-                "screws take size and into",
-            ),
+        // What each kind needs, and what it may have beside that.
+        let (needs, may, takes): (&[&str], &str, _) = match self.kind {
+            JointKind::Screws => (&["size"], "into", "screws take size and into"),
             JointKind::Pins => (
-                given(&pins, false),
-                given(&screws, true),
+                &["diameter_mm", "length_mm", "fit"],
+                "",
                 "pins take diameter_mm, length_mm and fit",
             ),
+            JointKind::SnapFit => (
+                &["length_mm", "width_mm", "undercut_mm", "use", "fit"],
+                "",
+                "a snap_fit takes length_mm, width_mm, undercut_mm, use and fit",
+            ),
+            JointKind::Dovetail | JointKind::SlideCatch => (
+                &["length_mm", "depth_mm", "fit"],
+                "width_mm",
+                "a dovetail or a slide_catch takes length_mm, depth_mm, width_mm if it is not 4 \
+                 times the depth, and fit",
+            ),
+            JointKind::VGuide => (
+                &["length_mm", "width_mm", "fit"],
+                "",
+                "a v_guide takes length_mm, width_mm and fit",
+            ),
         };
-        if let Some(field) = missing {
-            return Err(Problem::new(
-                format!("joint.{field}"),
-                format!("{field} is missing: {takes}"),
-            ));
+        for (field, is_given) in given {
+            let needed = needs.contains(&field);
+            if needed && !is_given {
+                return Err(Problem::new(
+                    format!("joint.{field}"),
+                    format!("{field} is missing: {takes}"),
+                ));
+            }
+            if is_given && !needed && field != may {
+                return Err(Problem::new(format!("joint.{field}"), takes));
+            }
         }
-        match other {
-            Some(field) => Err(Problem::new(format!("joint.{field}"), takes)),
-            None => Ok(()),
-        }
+        Ok(())
     }
 }
 
@@ -187,9 +242,14 @@ impl Validate for SetInterfaceInput {
                  it, give its name alone",
             ));
         }
-        if let Some(holes) = self.holes.as_deref().filter(|holes| !holes.is_empty()) {
-            distinct_points(holes)
-                .map_err(|p| Problem::new(p.field.replacen("at", "holes", 1), p.message))?;
+        let holes = self.holes.as_deref().unwrap_or_default();
+        for (i, hole) in holes.iter().enumerate() {
+            if holes[..i].iter().any(|before| before.id == hole.id) {
+                return Err(Problem::new(
+                    format!("holes[{i}].id"),
+                    format!("the point id {:?} is used twice", hole.id.as_str()),
+                ));
+            }
         }
         self.joint.as_ref().map_or(Ok(()), Joint::check)?;
         self.outline.as_ref().map_or(Ok(()), Outline::check)

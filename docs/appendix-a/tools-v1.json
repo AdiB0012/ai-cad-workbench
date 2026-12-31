@@ -11347,6 +11347,10 @@
                 },
                 "id": {
                   "$ref": "#/$defs/id"
+                },
+                "toward_deg": {
+                  "$ref": "#/$defs/angle_deg",
+                  "description": "From the plane's first axis: the way a tail slides in, a guide runs, or a barb goes into its wall, which at_mm lies on. 0 when left out; screws and pins take none."
                 }
               },
               "required": [
@@ -11362,8 +11366,12 @@
           },
           "joint": {
             "additionalProperties": false,
-            "description": "Screws, by size, go through the base into the attached part. Pins, by diameter_mm, length_mm and fit, stand on the attached part.",
+            "description": "screws (size) go through the base. All else stands on the attached part, with length_mm and fit: pins (diameter_mm); snap_fit (width_mm, undercut_mm, use); dovetail, and slide_catch, which clicks in (depth_mm, width_mm); v_guide (width_mm), which only lines up.",
             "properties": {
+              "depth_mm": {
+                "$ref": "#/$defs/positive_length_mm",
+                "description": "How far a tail stands out of its face."
+              },
               "diameter_mm": {
                 "$ref": "#/$defs/positive_length_mm"
               },
@@ -11390,7 +11398,11 @@
               "kind": {
                 "enum": [
                   "screws",
-                  "pins"
+                  "pins",
+                  "snap_fit",
+                  "dovetail",
+                  "slide_catch",
+                  "v_guide"
                 ],
                 "type": "string"
               },
@@ -11401,6 +11413,23 @@
                 "description": "A screw or bearing size, such as M3 or 623",
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
                 "type": "string"
+              },
+              "undercut_mm": {
+                "$ref": "#/$defs/positive_length_mm",
+                "description": "How far a barb reaches past its arm."
+              },
+              "use": {
+                "enum": [
+                  "once",
+                  "repeated",
+                  null
+                ],
+                "type": "string",
+                "description": "Whether a snap_fit is left closed or opened again and again; once when left out."
+              },
+              "width_mm": {
+                "$ref": "#/$defs/positive_length_mm",
+                "description": "An arm's width, or a tail's or a guide's at its face; the app picks a tail's when left out."
               }
             },
             "required": [
@@ -11594,7 +11623,7 @@
         "worker"
       ],
       "fit_critical": true,
-      "summary": "Give a part its side of an interface (F-118): the holes or pins of its joint, sized by the part's fit table, or its outline as a sketch. The app works out where they lie, and both follow set_interface.",
+      "summary": "Give a part its side of an interface (F-118): what its joint needs, sized by the part's fit table, or its outline as a sketch. The app works out where they lie, and both follow set_interface.",
       "requirements": [
         "F-118",
         "F-503"
@@ -11640,7 +11669,7 @@
             "$ref": "#/$defs/id"
           },
           "side": {
-            "description": "base: screws pass through it, or pins go into it. attached: it holds them.",
+            "description": "base: what joins them goes through or into it. attached: it holds that.",
             "enum": [
               "base",
               "attached"
@@ -11673,7 +11702,7 @@
             "type": "number"
           },
           "depth_mm": {
-            "description": "How deep a blind hole goes, or how far a pin stands out.",
+            "description": "How deep a blind hole, a slot or a catch goes, or how far a pin, a tail or a hook's arm stands out.",
             "type": "number"
           },
           "faces_made": {
@@ -11699,12 +11728,16 @@
             "type": "string"
           },
           "made": {
-            "description": "What the feature is: hole, pin or sketch.",
+            "description": "What the feature is: hole, pin, snap_fit, dovetail, split_joint or sketch.",
             "type": "string"
           },
           "place": {
             "description": "The place the call made for the part, on the interface.",
             "type": "string"
+          },
+          "thickness_mm": {
+            "description": "How thick a hook's arm is, by the part's material.",
+            "type": "number"
           },
           "volume_change_mm3": {
             "type": "number"
@@ -11712,6 +11745,10 @@
           "volume_mm3": {
             "description": "Volume of the part's body after the change; none for an outline.",
             "type": "number"
+          },
+          "with": {
+            "description": "A second feature the joint needs: the ridge of a slide_catch, or its groove.",
+            "type": "string"
           }
         },
         "required": [

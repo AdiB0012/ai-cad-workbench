@@ -1,13 +1,13 @@
 # The agent evaluation suite
 
-82 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 71 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+83 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 72 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
 
 | Group | Tasks | What they ask for |
 | --- | --- | --- |
 | `simple`, `fits`, `print_fix` | 20 | The tasks of R1: simple parts, parts with fits, and parts the print checks find fault with |
 | `parametric` | 3 | Key sizes the user changes later, and two gears whose axles stand as far apart as the teeth need |
 | `shapes` | 7 | Slots, round corners, a smooth loft, a duct that narrows round a bend, letters, a hollow body over an imported model, and one along lines traced on a drawing |
-| `assembly` | 17 | Parts put together, screwed together and moved, a wheel that steers and rolls, a steering arm and an upright for a wanted lock, a wheel that runs into a post on its way, what is in the way of what, which screw no key reaches, where a battery goes for the weight on the front wheels, a car that starts from a layout, one in another scale, the right one of two side pods, and a tray printed in pieces that follow it |
+| `assembly` | 18 | Parts put together, screwed together and moved, a lid that snaps into its box, a wheel that steers and rolls, a steering arm and an upright for a wanted lock, a wheel that runs into a post on its way, what is in the way of what, which screw no key reaches, where a battery goes for the weight on the front wheels, a car that starts from a layout, one in another scale, the right one of two side pods, and a tray printed in pieces that follow it |
 | `components` | 8 | Mounts and a tray for parts of the component library, a chassis around three of them, a frame for a shock at two lengths, a battery that is too long, another motor in a mount that is there, and what to buy for a car |
 | `recovery` | 4 | Requests that fail as they are said: a radius too large, a face that goes away under a hole, a part longer than the printer, a size that contradicts the library |
 | `pictures`, `measuring` | 2 | A likely mistake that only a picture shows, and a size taken from a part that is there |
@@ -102,4 +102,4 @@ The command ends with 0, with 1 when `--min-pass` is missed, and with 2 when the
 13. Write `reference/<id>.json`, a right answer, and run it: `--model reference --task <id>`. The reference answers the pictures of a build by itself. A reply with `"looks": true` says what it answers instead, or goes on with the repair that such an answer began; without pictures these replies are left out. A task of `recovery` may start with the call the app refuses: say how many in `REFUSED` in `crates/acw-eval/tests/eval_tasks.rs`, since no other right answer makes a call that fails.
 14. Plant a mistake in `crates/acw-eval/tests/eval_tasks.rs` when the task measures something no other one does. The mistakes of a project plan are in `plan_task.rs` beside it, which needs no worker.
 
-The fields of a task and every kind of check are in `crates/acw-eval/src/task.rs`.
+The fields of a task and every kind of check are in `crates/acw-app/src/evaluation/task.rs`.

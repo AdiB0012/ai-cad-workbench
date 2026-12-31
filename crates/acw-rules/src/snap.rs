@@ -217,6 +217,14 @@ impl SnapFitRules {
         let s = &material.strength;
         Ok((s.tensile_xy_mpa / m.youngs_xy_mpa).min(s.tensile_z_mpa / m.youngs_z_mpa))
     }
+
+    /// The largest strain limit of the materials that come with the app: the
+    /// one that allows the thickest arm.
+    pub fn largest_limit(&self) -> Result<f64, Error> {
+        let limits = crate::builtin()?;
+        let limits = limits.iter().filter_map(|m| self.strain_limit(m).ok());
+        Ok(limits.fold(0.0, f64::max))
+    }
 }
 
 /// The data that ships with the app. The file is part of the app, and the
@@ -310,6 +318,66 @@ pub fn catch(
         depth_mm: step(undercut_mm + c),
         uses: vec![fit.into()],
     })
+}
+
+/// Where a snap fit's catch lies in the part a hook goes into, when an
+/// interface places both ends (F-118). The arm comes down from the
+/// interface's plane, with its front flat against a wall of the part.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Seated {
+    /// From the interface's plane down the wall to the near end of the
+    /// pocket, where the hook's underside holds.
+    pub below_mm: f64,
+    /// How far the wall's edge at the plane is cut back, at 45 degrees, for
+    /// the fillet at the arm's root.
+    pub foot_mm: f64,
+}
+
+/// Where `catch` lies for a hook on an arm `length_mm` long that stands
+/// `undercut_mm` out, for parts that come apart as `use_` says.
+///
+/// The fillet of the arm's root grows with the arm's thickness, and that
+/// hangs on the material of the other part. The edge is cut back for the
+/// thickest arm of any material the app comes with ([`foot_mm`]), so this
+/// part stays as it is when the other one is printed in another material.
+/// What is left of the wall above the pocket holds the hook, so it is at
+/// least as high as the pocket is deep.
+pub fn seated(
+    length_mm: f64,
+    undercut_mm: f64,
+    use_: SnapUse,
+    catch: &CatchSize,
+) -> Result<Seated, Error> {
+    let clearance = (catch.length_mm - lead(undercut_mm)) / 2.0;
+    let below = step(length_mm - clearance);
+    let foot = foot_mm(length_mm, undercut_mm, use_)?;
+    if below - foot < catch.depth_mm {
+        return Err(Error::Joint {
+            message: format!(
+                "an arm {} mm long leaves less wall between its foot and its hook than the hook \
+                 goes in, {} mm; a longer arm leaves more",
+                step(length_mm),
+                catch.depth_mm
+            ),
+        });
+    }
+    Ok(Seated {
+        below_mm: below,
+        foot_mm: foot,
+    })
+}
+
+/// The largest fillet the root of such an arm has at an interface: that of
+/// the thickest arm of any material the app comes with. A stronger material
+/// of the user's own gets no larger one there.
+pub fn foot_mm(length_mm: f64, undercut_mm: f64, use_: SnapUse) -> Result<f64, Error> {
+    let strain = builtin()?.largest_limit()?
+        * match use_ {
+            SnapUse::Once => 1.0,
+            SnapUse::Repeated => REPEATED_SHARE,
+        };
+    let thickest = CANTILEVER_FACTOR * strain * length_mm * length_mm / undercut_mm;
+    Ok(step(ROOT_FILLET_PER_THICKNESS * thickest.min(length_mm)))
 }
 
 /// How far a lead at [`LEAD_DEG`] runs to rise by `undercut_mm`.
