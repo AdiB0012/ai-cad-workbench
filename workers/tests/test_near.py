@@ -11,6 +11,7 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeSphere
 from OCP.gp import gp_Pnt
+from test_closer import in_a_dent, leaning
 
 from acw_geometry import near
 
@@ -58,6 +59,16 @@ def test_two_balls_are_as_far_apart_as_their_middles_say() -> None:
     exact = BRepPrimAPI_MakeSphere(gp_Pnt(17, 1, 2), 5).Face()
     # One side is exact now, so only the other one's triangles stray.
     assert near.to_shape(ball(0, 10), exact) == pytest.approx(gap, abs=near.STRAY_MM)
+
+
+def test_what_is_nearest_to_a_leaning_loft_is_found_over_a_dent_of_the_mesh() -> None:
+    # One point 0.3 mm over the side and one 0.6 mm beside the rim below. Seen
+    # from the kernel's own mesh the second one was nearer (ACW-262).
+    foot, out, _ = in_a_dent()
+    points = np.stack([foot + 0.3 * out, np.array([-26.6 / 2 - 0.6, 0.0, 0.0])])
+    alone = np.repeat(points[:, None], 3, axis=1)
+    assert near.to_shape(alone, leaning()) == pytest.approx(0.3, abs=1e-6)
+    assert near.to_shape(alone[1:], leaning()) > 0.5
 
 
 def test_surfaces_that_cross_have_no_gap() -> None:

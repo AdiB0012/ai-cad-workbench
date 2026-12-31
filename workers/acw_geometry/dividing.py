@@ -21,12 +21,12 @@ import numpy as np
 from numpy.typing import NDArray
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
-from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.TopAbs import TopAbs_SOLID
 from OCP.TopoDS import TopoDS_Shape
 from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 
+from acw_geometry.closer import mesh_closely
 from acw_geometry.facets import read
 from acw_geometry.naming import faces_of, subshapes
 from acw_geometry.rebuild import Body, Replay, block_between
@@ -113,7 +113,7 @@ def _mesh(shape: TopoDS_Shape) -> tuple[tuple[Floats, Ints], list[int]]:
     change what is meshed next."""
     copy = BRepBuilderAPI_Copy(shape).Shape()
     faces = faces_of(copy)
-    BRepMesh_IncrementalMesh(copy, ERROR_MM, False, TURN_RAD, False)
+    mesh_closely(copy, ERROR_MM, TURN_RAD)
     points, tris, owners = read(faces)
     place = {id(face): i for i, face in enumerate(faces)}
     return ((np.array(points, dtype=float).reshape(-1, 3),

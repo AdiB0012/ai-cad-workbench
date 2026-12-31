@@ -26,7 +26,6 @@ from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeVertex,
 )
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.GCPnts import GCPnts_TangentialDeflection
 from OCP.gp import gp_Pnt
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
@@ -34,6 +33,7 @@ from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Shape
 from scipy.spatial import cKDTree
 
+from acw_geometry.closer import mesh_closely, rough_mm
 from acw_geometry.naming import subshapes
 
 Floats = NDArray[np.float64]
@@ -164,7 +164,7 @@ def _standing_for(shape: TopoDS_Shape) -> Floats:
     faces = subshapes(copy, TopAbs_FACE)
     if faces:
         # On a copy: a mesh left on a body would change what is meshed next.
-        BRepMesh_IncrementalMesh(copy, STRAY_MM, False, STRAY_RAD, False)
+        mesh_closely(copy, STRAY_MM, STRAY_RAD)
     for face in faces:
         location = TopLoc_Location()
         mesh = BRep_Tool.Triangulation_s(TopoDS.Face(face), location)
@@ -209,9 +209,10 @@ def _shape_of(triangle: Floats) -> TopoDS_Shape:
 
 def to_shape(triangles: Floats, shape: TopoDS_Shape) -> float:
     """The shortest distance between `triangles` and an exact shape."""
-    # A triangle that stands for the shape strays from it by at most the
-    # limit, so the nearest one is among those this much farther.
-    best, close = nearest(triangles, _standing_for(shape), 2 * STRAY_MM)
+    # A triangle that stands for the shape strays from it by at most this, so
+    # the nearest one is among those twice as much farther.
+    strays = STRAY_MM + rough_mm(shape)
+    best, close = nearest(triangles, _standing_for(shape), 2 * strays)
     if best <= 0.0 and len(close) == 0:
         return 0.0
     found = math.inf
