@@ -3,11 +3,12 @@
 // picked, and how the window words a plate. The core says what lies where,
 // what is in its way and how many pieces are still to print; this file only
 // sorts and words it. Names show as text (F-810).
-import type { BuildPlateView, PartPieces, PieceId, PieceView, PlateSlicing, ToolWarning } from './core';
+import type { BuildPlateView, PartPieces, PieceId, PieceView, PlateSlicing, SlicedPart, ToolWarning } from './core';
 import type { CoreState } from './core-state.svelte';
 import { listed } from './fits';
 import { t } from './i18n/index.svelte';
 import { partName } from './names.svelte';
+import { isBare } from './slicing';
 import type { View } from './view.svelte';
 
 /** Names a plate where a part's id could stand too, such as in what is being exported. No id holds a colon. */
@@ -146,6 +147,18 @@ export function supportNote(pieces: { name: string; supports: boolean | null }[]
 /** The note for `plate`; none while a check of a part on it waits. */
 export const plateSupportNote = ({ supports, pieces }: BuildPlateView): SupportNote | null =>
   supports ? supportNote(pieces.map((piece) => ({ name: partName(piece.part), supports: piece.supports }))) : null;
+
+/**
+ * Which parts of a sliced `plate` need supports and got none, in words, or
+ * `null`. The slicer says how much support the plate has, not under which
+ * part, so each part's own print says it where others have some.
+ */
+export function plateBareNote(core: CoreState, { pieces }: BuildPlateView, sliced: SlicedPart | null): string | null {
+  const needy = [...new Set(pieces.filter(({ supports }) => supports).map(({ part }) => part))];
+  const alone = (part: string) => core.slicing.parts.find((row) => row.part === part)?.sliced ?? null;
+  const bare = isBare(true, sliced) ? needy : needy.filter((part) => sliced !== null && isBare(true, alone(part)));
+  return bare.length > 0 ? t('plates.bare', { parts: listed(bare.map(partName)) }) : null;
+}
 
 /** The parts `arrange_plates` found no plate for. */
 export function leftOver(measure: Record<string, unknown>): string | null {

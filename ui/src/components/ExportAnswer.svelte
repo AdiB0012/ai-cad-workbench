@@ -11,6 +11,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
   import { piecesTooNear, plateKey, plateSupportNote, type SupportNote } from '../lib/plates';
+  import { supportSettings, supportTitle } from '../lib/slicing';
   import { madeForLine, targetLine } from '../lib/target';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -151,7 +152,7 @@
       <p class="said">{settingsLine(settings)}</p>
     {/if}
     {#if supports}
-      <p class="said needs" title={supports.how}>{supports.text}</p>
+      <p class="said needs" title={supportTitle(supports.how)}>{supports.text} {supportSettings(core.slicer)}</p>
     {/if}
     {#if misfit}
       <p class="said warns" title={misfit.message ?? undefined}>{t('export.doesNotFit')}</p>

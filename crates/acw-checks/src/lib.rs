@@ -370,6 +370,14 @@ pub fn rules() -> Result<&'static Printability, Error> {
         .map_err(|err| Error::Rules(err.clone()))
 }
 
+/// The threshold angle at which a slicer makes supports under every overhang
+/// the checks warn about, in degrees from the level: what the user sets there,
+/// and the app when it slices (F-509, F-510). `None` without the rules.
+pub fn support_angle_deg() -> Option<u32> {
+    let limit = rules().ok()?.overhang.max_deg;
+    Some(acw_print::slice::support_angle_deg(limit))
+}
+
 /// The finished numbers a part's checks measure against, from its target
 /// and the rules (AD-04).
 #[derive(Debug, Clone, PartialEq)]

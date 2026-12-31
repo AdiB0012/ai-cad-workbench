@@ -71,6 +71,19 @@ pub struct ExportedForSlicer {
     /// overhang: turn supports on in the slicer (F-900). Left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports: Option<bool>,
+    /// With `supports`: the threshold angle to set there. What leaves small
+    /// overhangs or bridges out, or allows supports on the plate alone, goes
+    /// off too, or some places stay without supports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_angle_deg: Option<u32>,
+}
+
+/// The threshold angle to set in the slicer for a file that prints with
+/// `supports`.
+pub fn support_angle_deg(supports: Option<bool>) -> Option<u32> {
+    supports
+        .filter(|supports| *supports)
+        .and_then(|_| acw_checks::support_angle_deg())
 }
 
 /// The suggested settings of `target`, for its own nozzle. `None` when its

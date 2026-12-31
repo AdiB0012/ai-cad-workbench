@@ -156,6 +156,7 @@ fn an_accepted_overhang_holds_until_it_gets_steeper() {
     let part = json!({ "part": "overhang_over" });
     let export = exported(&mut path, &part);
     assert!(!export.contains_key("supports"), "{export:?}");
+    assert!(!export.contains_key("support_angle_deg"), "{export:?}");
 
     let overhang =
         json!({ "part": "overhang_over", "check": "overhang", "reason": "Print it with supports" });
@@ -169,6 +170,7 @@ fn an_accepted_overhang_holds_until_it_gets_steeper() {
     // The part is the same part, so it is the same file.
     let again = exported(&mut path, &part);
     assert_eq!(again["supports"], json!(true));
+    assert_eq!(again["support_angle_deg"], json!(44));
     assert_eq!(again["file"], export["file"]);
 
     lean(&mut path, 23.0);

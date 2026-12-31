@@ -656,6 +656,7 @@ fn a_part_with_supports_keeps_its_distance() {
     assert_eq!(apart, 15.0);
     let file = done(&mut path, "export_plate", json!({ "plate": 1 }));
     assert_eq!(file.measure["supports"], true);
+    assert_eq!(file.measure["support_angle_deg"], 44);
 }
 
 /// The file the app has sliced says which parts get supports, so that the

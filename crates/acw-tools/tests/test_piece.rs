@@ -260,6 +260,7 @@ fn a_seat_goes_out_as_a_small_block() {
     );
     assert_eq!(file.measure["settings"]["wall_count"], 2);
     assert_eq!(file.measure.get("supports"), None);
+    assert_eq!(file.measure.get("support_angle_deg"), None);
     assert_eq!(file.measure.get("slicer"), None);
     {
         let asks = worker.0.lock().unwrap();
@@ -338,6 +339,7 @@ fn the_user_picks_the_other_side() {
     let file = ok(&mut path, "export_test_piece", input.clone());
     assert_eq!(file.measure["blocks"][1]["part"], "hook_arm");
     assert_eq!(file.measure["supports"], true, "the hook hangs over");
+    assert_eq!(file.measure["support_angle_deg"], 44);
     let points: Vec<Value> = (worker.0.lock().unwrap().cut.iter())
         .map(|ask| ask["cut"]["point"].clone())
         .collect();

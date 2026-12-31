@@ -268,6 +268,7 @@ impl Gate {
             made_for: piece.target.made_for(),
             settings: export_slicer_3mf::settings(&piece.target),
             supports,
+            support_angle_deg: export_slicer_3mf::support_angle_deg(supports),
             blocks: piece
                 .blocks
                 .iter()

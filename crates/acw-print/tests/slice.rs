@@ -54,7 +54,7 @@ fn made_for(printer: &str, material: &str, plate: Option<&str>) -> Target {
 }
 
 fn job(target: &Target, supports: bool) -> Job {
-    Job::new(&bambu(), &places(), target, supports).unwrap()
+    Job::new(&bambu(), &places(), target, supports.then_some(44)).unwrap()
 }
 
 /// The settings files of `job`, by name.
@@ -112,6 +112,28 @@ fn support_is_on_only_when_asked_for_and_then_grows_by_itself() {
         assert_eq!(files["process"]["enable_support"], on);
         assert_eq!(files["process"]["support_type"], "normal(auto)");
     }
+}
+
+/// F-504: the preset has supports from 30 degrees on and from the plate
+/// alone, and its slicer leaves small overhangs out unless told not to.
+#[test]
+fn support_reaches_every_place_the_checks_warn_about() {
+    let on = job(&target("pla"), true);
+    assert_eq!(on.profile.support_angle_deg, Some(44.0));
+    let process = &files(&on)["process"];
+    for (key, value) in [
+        ("support_threshold_angle", "44"),
+        ("support_remove_small_overhang", "0"),
+        ("support_on_build_plate_only", "0"),
+    ] {
+        assert_eq!(process[key], value, "{key}");
+    }
+
+    let off = job(&target("pla"), false);
+    assert_eq!(off.profile.support_angle_deg, None);
+    let process = &files(&off)["process"];
+    assert_eq!(process["support_threshold_angle"], "30");
+    assert_eq!(process["support_on_build_plate_only"], "1");
 }
 
 #[test]
@@ -176,7 +198,7 @@ fn a_density_the_user_measured_counts() {
 #[test]
 fn it_says_why_it_cannot_slice_for_a_target() {
     let refused = |slicer: &Installed, places: &Places, target: &Target| {
-        Job::new(slicer, places, target, false).unwrap_err()
+        Job::new(slicer, places, target, None).unwrap_err()
     };
     let pla = target("pla");
     assert_eq!(
@@ -359,6 +381,9 @@ variants = 0.4
 layer_height = 0.2
 perimeters = 2
 support_material = 0
+support_material_threshold = 0
+support_material_buildplate_only = 1
+dont_support_bridges = 1
 post_process = send-to-printer
 
 [print:0.20mm NORMAL @ONE]
@@ -430,7 +455,7 @@ fn prusaslicer_gets_one_file_for_a_printer_that_came_from_it() {
             .unwrap()
     };
     let prusa = installed(Some(SlicerApp::PrusaSlicer));
-    let job = Job::new(&prusa, &places, &made_for("pla"), true).unwrap();
+    let job = Job::new(&prusa, &places, &made_for("pla"), Some(44)).unwrap();
     assert_eq!(job.profile.process, "0.20mm NORMAL @ONE");
     assert_eq!(job.profile.filament, "Generic PLA @ONE");
     job.write(dir.path()).unwrap();
@@ -439,6 +464,10 @@ fn prusaslicer_gets_one_file_for_a_printer_that_came_from_it() {
         "perimeters = 2",
         "temperature = 215",
         "support_material = 1",
+        // Over the preset's, with which some overhangs stay bare.
+        "support_material_threshold = 44",
+        "support_material_buildplate_only = 0",
+        "dont_support_bridges = 0",
         // The text, which the app reads.
         "binary_gcode = 0",
     ] {
@@ -454,9 +483,9 @@ fn prusaslicer_gets_one_file_for_a_printer_that_came_from_it() {
     }
     // It packs nothing for Bambu Connect (F-807).
     assert_eq!(job.to_print().unwrap_err(), Unsuited::NotForConnect);
-    let petg = Job::new(&prusa, &places, &made_for("petg"), false);
+    let petg = Job::new(&prusa, &places, &made_for("petg"), None);
     assert_eq!(petg.unwrap_err(), Unsuited::Filament);
     // The built-in printer is none of PrusaSlicer's.
-    let p1s = Job::new(&prusa, &places, &target("pla"), false);
+    let p1s = Job::new(&prusa, &places, &target("pla"), None);
     assert_eq!(p1s.unwrap_err(), Unsuited::Printer);
 }

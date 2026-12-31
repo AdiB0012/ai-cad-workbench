@@ -16,6 +16,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use acw_checks::support_angle_deg;
 use acw_print::connect::{self, Connect};
 use acw_print::open::{self, Installed, NotAProgram, Roots, SlicerApp};
 use acw_store::layout;
@@ -268,6 +269,7 @@ impl Programs {
             }),
             in_use: in_use(looked, choice).map(|slicer| slicer.name.clone()),
             connect: looked.connect.is_some(),
+            support_angle_deg: support_angle_deg(),
         }
     }
 }
@@ -309,6 +311,9 @@ pub struct SlicerView {
     /// Whether Bambu Connect is there, which takes a sliced plate to the
     /// printer.
     pub connect: bool,
+    /// The threshold angle to set there for a part that prints with supports,
+    /// in degrees from the level.
+    pub support_angle_deg: Option<u32>,
 }
 
 /// A slicer the app found.
@@ -511,6 +516,8 @@ mod tests {
         let view = programs.view();
         assert_eq!(view.in_use.as_deref(), Some("OrcaSlicer"));
         assert_eq!(view.chosen.unwrap().problem, None);
+        // What the window tells the user to set there.
+        assert_eq!(view.support_angle_deg, Some(44));
     }
 
     #[test]

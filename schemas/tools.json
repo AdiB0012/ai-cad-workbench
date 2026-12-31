@@ -10937,6 +10937,12 @@
             "description": "The slicer the file was opened in. Left out when the call did not ask\nfor it, and with a SLICER_NOT_OPENED warning when none started.",
             "type": "string"
           },
+          "support_angle_deg": {
+            "description": "With `supports`: the threshold angle to set there. What leaves small\noverhangs or bridges out, or allows supports on the plate alone, goes\noff too, or some places stay without supports.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "supports": {
             "description": "true when a piece hangs over: turn supports on in the slicer. Left\nout otherwise.",
             "type": "boolean"
@@ -11151,6 +11157,12 @@
             "$ref": "#/$defs/SlicerSettings",
             "description": "The settings to pick in the slicer. Left out when the target pins none."
           },
+          "support_angle_deg": {
+            "description": "With `supports`: the threshold angle to set there. What leaves small\noverhangs or bridges out, or allows supports on the plate alone, goes\noff too, or some places stay without supports.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "supports": {
             "description": "true when the user accepted a warning that needs it, such as an\noverhang: turn supports on in the slicer (F-900). Left out otherwise.",
             "type": "boolean"
@@ -11307,6 +11319,12 @@
           "slicer": {
             "description": "The slicer the file was opened in. Left out when the call did not ask\nfor it, and with a SLICER_NOT_OPENED warning when none started.",
             "type": "string"
+          },
+          "support_angle_deg": {
+            "description": "With `supports`: the threshold angle to set there. What leaves small\noverhangs or bridges out, or allows supports on the plate alone, goes\noff too, or some places stay without supports.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           },
           "supports": {
             "description": "true when a block hangs over: turn supports on in the slicer. Left\nout otherwise.",
@@ -13547,6 +13565,12 @@
           "slicer": {
             "description": "The slicer the file was opened in. Left out, with a SLICER_NOT_OPENED warning that says why, when the file was written but no slicer started.",
             "type": "string"
+          },
+          "support_angle_deg": {
+            "description": "With `supports`: the threshold angle to set there. What leaves small\noverhangs or bridges out, or allows supports on the plate alone, goes\noff too, or some places stay without supports.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           },
           "supports": {
             "description": "true when the user accepted a warning that needs it, such as an\noverhang: turn supports on in the slicer (F-900). Left out otherwise.",

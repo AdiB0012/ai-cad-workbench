@@ -3,7 +3,7 @@ import type { NotSlicedCode, PrintDialogView } from './core';
 import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
 import { setLocale } from './i18n/index.svelte';
-import { PRINT_JOB, sameOf, slicerWarning, stillWarns, whyHeld, whyNoJob, whyNotPrint } from './print-dialog';
+import { bareNote, PRINT_JOB, sameOf, slicerWarning, stillWarns, whyHeld, whyNoJob, whyNotPrint } from './print-dialog';
 
 afterEach(() => setLocale('en'));
 
@@ -61,6 +61,19 @@ describe('the print dialog (F-807)', () => {
     expect(state.exported?.result.ok).toBe(false);
     expect(sameOf({ part: 'lid' }, { part: 'lid' })).toBe(true);
     expect(sameOf({ part: 'lid' }, { plate: 1 })).toBe(false);
+  });
+
+  it('says when the job has no supports where some are needed (F-510)', async () => {
+    const { state } = await project('enclosure');
+    await state.printDialog({ part: 'lid' });
+    const view = state.print!;
+    expect(view.job!.support_grams).toBe(0);
+    expect(bareNote(state, view)).toBeNull();
+    expect(bareNote(state, { ...view, supports: true })).toContain('The slicer put no supports under what hangs over.');
+    expect(bareNote(state, { ...view, supports: true, job: { ...view.job!, support_grams: 1.4 } })).toBeNull();
+    expect(bareNote(state, { ...view, supports: true, job: null })).toBeNull();
+    // A plate that has gone meanwhile names no part.
+    expect(bareNote(state, { ...view, of: { plate: 9 }, supports: true })).toBeNull();
   });
 
   it('words every reason and warning, in every language', () => {

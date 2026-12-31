@@ -4,6 +4,7 @@
 // The numbers follow the part's estimated mass, so a thicker wall takes
 // longer and weighs more; they are made up, the same each run.
 import { supportFor } from '../analyze';
+import { SUPPORT_ANGLE_DEG } from './mock-slicer';
 import type { BuildPlateView, Failure, MaterialsView, NotSliced, PartChecks, PartSlicing, PartView, PlateSlicing, SlicedPart, SlicerApp, SlicerInUse, SlicingView, TargetView, TestPieceSlicing, Weight } from './types';
 
 /** What every print takes before the first layer, and each gram after it, in seconds. */
@@ -22,6 +23,8 @@ export class MockSlicing {
   waits = false;
   /** Why the slicer gives no numbers for any part, or `null` while it does. */
   fails: NotSliced | null = null;
+  /** Whether the slicer puts no supports where some are needed. */
+  leavesBare = false;
 
   /** Keeps what a kilogram of `material` costs, or says why not. */
   price(materials: MaterialsView, material: string, perKg: number | null, currency: string): Failure | null {
@@ -75,7 +78,7 @@ export class MockSlicing {
   }
 
   private numbers(target: TargetView, mass_g: number, supports: boolean, app: SlicerApp): SlicedPart {
-    const support_grams = supports ? SUPPORT_G : 0;
+    const support_grams = supports && !this.leavesBare ? SUPPORT_G : 0;
     const grams = mass_g + support_grams;
     const price = this.prices[target.material.id];
     return {
@@ -90,6 +93,7 @@ export class MockSlicing {
         filament: `Bambu ${target.material.name} Basic @BBL X1C`,
         layer_height_mm: 0.2,
         adjusted: false,
+        support_angle_deg: supports ? SUPPORT_ANGLE_DEG : null,
       },
       cost: price === undefined ? null : { amount: (price * grams) / 1000, currency: this.currency },
     };
