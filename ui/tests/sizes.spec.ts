@@ -60,6 +60,18 @@ async function drag(page: Page, of: Locator, [dx, dy]: [number, number], count =
   await page.mouse.move(x + dx, y + dy, { steps: count });
 }
 
+/** Has each look at what the model hides take longer than the labels get of a frame, as on a busy computer. */
+const slowLooks = (page: Page) =>
+  page.evaluate(() => {
+    const scene = window.__acwScene as unknown as { sees(spot: unknown): boolean };
+    const sees = scene.sees.bind(scene);
+    scene.sees = (spot) => {
+      const until = performance.now() + 4;
+      while (performance.now() < until);
+      return sees(spot);
+    };
+  });
+
 test('a picked face and a picked feature show their sizes, and nothing picked shows none', async ({ page }) => {
   const { errors, outside } = await openProject(page);
   await expect(own(page)).toHaveCount(0);
@@ -219,6 +231,7 @@ test('Escape, the button and a click elsewhere leave the field, and nothing has 
   await expect(input(page)).toHaveValue('8');
   await field(page).getByRole('button', { name: 'Cancel' }).click();
   await expect(field(page)).toHaveCount(0);
+  await expect(thickness).toBeFocused();
 
   await thickness.click();
   await input(page).fill('12');
@@ -226,6 +239,61 @@ test('Escape, the button and a click elsewhere leave the field, and nothing has 
   await expect(field(page)).toHaveCount(0);
   await expect(own(page).first()).toHaveText('base_t = 4.00 mm');
   expect(await sent(page, 'edit_call')).toEqual([]);
+});
+
+test('the focus goes back to the size once it shows, however slow the computer is', async ({ page }) => {
+  const { errors } = await openProject(page);
+  await slowLooks(page);
+  await clickAt(page, MOUNT_TOP);
+  const thickness = size(page, 'base', 'distance_mm');
+  await thickness.click();
+  await page.keyboard.press('Escape');
+  await expect(thickness).toBeFocused();
+
+  // The keyboard goes on from there, and Enter leaves the field as well.
+  await page.keyboard.press('Enter');
+  await expect(input(page)).toBeFocused();
+  await page.keyboard.type('7');
+  await page.keyboard.press('Enter');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  await page.keyboard.press('Enter');
+  await expect(thickness).toHaveText('base_t = 7.00 mm');
+  await expect(thickness).toBeFocused();
+
+  // The sizes are looked at anew when the model changes, and the one with the focus keeps it.
+  await page.keyboard.press('Control+z');
+  await expect(thickness).toHaveText('base_t = 4.00 mm');
+  await expect(thickness).toBeFocused();
+
+  // So it does when a view hides its face for a while.
+  await page.keyboard.press('5');
+  await expect(thickness).toBeHidden();
+  await page.keyboard.press('0');
+  await expect(thickness).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test('a size takes the focus from nothing the user went on to', async ({ page }) => {
+  await openProject(page);
+  await slowLooks(page);
+  await clickAt(page, GEAR_TOP);
+  const thickness = size(page, 'blank', 'distance_mm');
+  /** Leaves the field with Escape, and does the next thing before the size shows. */
+  const leaveAnd = async (next: 'write' | 'press') => {
+    await thickness.click();
+    await expect(input(page)).toBeFocused();
+    await page.evaluate((then) => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      if (then === 'write') document.querySelector<HTMLElement>('[aria-label="Message to the assistant"]')?.focus();
+      else document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    }, next);
+    await expect(own(page)).toHaveCount(2);
+    await expect(thickness).toBeVisible();
+  };
+  await leaveAnd('write');
+  await expect(assistant(page).getByRole('textbox', { name: 'Message to the assistant' })).toBeFocused();
+  await leaveAnd('press');
+  await expect(thickness).not.toBeFocused();
 });
 
 test('a value the core refuses stays in the field with the reason', async ({ page }) => {
