@@ -3,8 +3,7 @@
 // the one call of `mirror_part` it makes, and what of the original is picked
 // for a click on the image. The core builds the image and finds its place.
 import type { EditCall, ElementView, PartMesh, PartView, PlaceView, SelectTarget, Selected } from '../core/types';
-import { nameTaken, tidied } from '../names.svelte';
-import { freeName } from '../ready';
+import { freePartName, nameTaken, tidied } from '../names.svelte';
 import { isMade } from '../references';
 import { BASE_PLANES, newPart } from './shapes';
 
@@ -86,7 +85,7 @@ export function startMirror(typed: Partial<MirrorValues>, { of, image }: Pair, {
   const mirrored = image && textsOf(image);
   const says = (text: PartText) => mirrored?.find(({ id }) => id === text.id)?.says ?? otherSide(text.says) ?? text.says;
   return {
-    name: image?.name ?? freeName(otherSide(of.name) ?? called(of.name), (name) => nameTaken(parts, null, name) !== null),
+    name: image?.name ?? freePartName(otherSide(of.name) ?? called(of.name), parts),
     across: image ? acrossOf(places, image.id) : 'XZ',
     intent: image ? '' : intent,
     ...typed,

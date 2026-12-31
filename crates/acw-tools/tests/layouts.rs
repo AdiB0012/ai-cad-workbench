@@ -822,23 +822,29 @@ fn a_rule_goes_with_a_reason_and_only_once() {
 }
 
 /// The slots take the components that are proposed for them: each fits its
-/// space, and none stands in another.
+/// space, and none stands in another. A slot without a proposal takes one that
+/// the library has, since the window says of any other that there is none.
 #[test]
 fn the_proposed_components_fit_their_slots() {
+    let library = acw_rules::component::builtin().unwrap();
     for file in layouts() {
         let mut bench = Bench::new(empty());
         bench.done("start_layout", json!({ "layout": file.id }));
-        for slot in &file.slots {
-            let Some(proposed) = &slot.proposed else {
-                continue;
-            };
-            let placed = bench.fill(&slot.id, proposed);
+        let fitting = file.slots.iter().map(|slot| {
+            let mut kind = library.iter().filter(|c| slot.kinds.contains(&c.category));
+            let first = kind.next().map(|c| &c.id);
+            let component = slot.proposed.as_ref().or(first);
+            component.unwrap_or_else(|| panic!("{}: nothing for {}", file.id, slot.id))
+        });
+        let fitting: Vec<&String> = fitting.collect();
+        for (slot, component) in file.slots.iter().zip(&fitting) {
+            let placed = bench.fill(&slot.id, component);
             assert_eq!(rules_of(&placed.warnings), Vec::<&str>::new());
         }
         assert_eq!(bench.broken(), Vec::<String>::new());
         let state = bench.state();
-        for slot in &state.layout().slots {
-            assert_eq!(slot.holds(state), slot.proposed.as_deref(), "{}", slot.id);
+        for (slot, component) in state.layout().slots.iter().zip(&fitting) {
+            assert_eq!(slot.holds(state), Some(component.as_str()), "{}", slot.id);
         }
         let found = bench.done("check_collisions", json!({}));
         assert_eq!(found.measure.get("no_room"), None);

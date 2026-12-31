@@ -7,8 +7,9 @@
 import type { BlueprintView, EditCall, EditResult, FeatureView, InputValue, PartView, Sheet, TraceEdge, TraceView, Vec3 } from '../core/types';
 import { quantityValue } from '../edit/fields';
 import { locale, t, type MessageKey } from '../i18n/index.svelte';
+import { partName } from '../names.svelte';
 import { lengthIn, OPENINGS, type Opening } from './body-over';
-import { newPart, partId } from './shapes';
+import { partCalled, partId } from './shapes';
 
 /** A place on an image, in pixels from its left and top edge. */
 export type Px = [number, number];
@@ -135,15 +136,13 @@ export function startLine(edge: TraceEdge, features: readonly Pick<FeatureView, 
   return { edge, points: [], id: freeName(LINE_IDS[edge], features), intent: t(`trace.reason.${edge}`, { blueprint: on }) };
 }
 
-/** Where a line goes: a part there is, by its id, or a new one with `''`. */
-export function lineTarget(into: string, parts: readonly PartView[]): { part: string; made: EditCall | null } {
-  if (into !== '') return { part: into, made: null };
-  const made = newPart(t('trace.newPartName'), parts);
-  return { part: made.part, made: { tool: 'create_part', input: made } };
+/** Where a line goes, and what that part is called: a part there is, by its id, or a new one with `''`. */
+export function lineTarget(into: string, parts: PartView[]): { called: string; part: string; made: EditCall | null } {
+  return into === '' ? partCalled(t('trace.newPartName'), parts) : { called: partName(into), part: into, made: null };
 }
 
 /** The calls that trace the line, or `null` while something it needs is missing. */
-export function lineCalls(values: LineValues, target: ReturnType<typeof lineTarget>, blueprint: string): EditCall[] | null {
+export function lineCalls(values: LineValues, target: Pick<ReturnType<typeof lineTarget>, 'part' | 'made'>, blueprint: string): EditCall[] | null {
   const [id, intent] = [values.id.trim(), values.intent.trim()];
   if (id === '' || intent === '' || values.points.length < leastPoints(values.edge)) return null;
   const input = { part: target.part, id, intent, blueprint, edge: values.edge, points_px: values.points };

@@ -4,9 +4,9 @@
 // sketch's entities, so this form is its own. What it makes are the calls
 // the AI makes for the same shape: `add_sketch`, then `add_extrude`
 // (AC-23). It works nothing out: a size it holds is one the user typed.
-import type { EditCall, FeatureView, InputValue } from '../core/types';
+import type { EditCall, FeatureView, InputValue, PartView } from '../core/types';
 import { AXES_IN, type BASE_PLANES, quantityValue } from '../edit/fields';
-import { readable, tidied } from '../names.svelte';
+import { freePartName, readable, tidied } from '../names.svelte';
 import type { Reference } from './forms';
 
 /** The shapes the form offers, in its order. A rounded one is a rectangle that asks for its corner radius. */
@@ -291,4 +291,11 @@ export function newPart(typed: string, parts: readonly { id: string }[], longest
   let part = wanted;
   for (let n = 2; parts.some((p) => p.id === part); n += 1) part = `${wanted}_${n}`;
   return part === name || readable(part) === name ? { part } : { part, name };
+}
+
+/** A new part that a form names itself, such as one that holds a file: `wanted`, or `wanted 2` beside one that is called so. */
+export function partCalled(wanted: string, parts: PartView[]): { called: string; part: string; made: EditCall } {
+  const called = freePartName(wanted, parts);
+  const input = newPart(called, parts);
+  return { called, part: input.part, made: { tool: 'create_part', input } };
 }

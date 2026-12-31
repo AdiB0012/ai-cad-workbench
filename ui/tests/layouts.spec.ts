@@ -167,6 +167,19 @@ test('a place takes the component that is chosen, in one step', async ({ page })
   expect(errors).toEqual([]);
 });
 
+test('a place without a proposal offers what the library has for it', async ({ page }) => {
+  const { errors } = await startCar(page);
+  const row = slot(page, 'differential');
+  await expect(row).not.toContainText('The component library has none yet.');
+  await expect(row.getByRole('combobox')).toHaveValue('');
+  await expect(row.getByRole('button', { name: /Put in/ })).toBeDisabled();
+  await row.getByRole('combobox').selectOption('HSP Differential 38T (02024)');
+  await row.getByRole('button', { name: /Put in/ }).click();
+  await expect(row).toHaveAttribute('data-filled', 'true');
+  await expect(page.locator('[data-rule][data-state="holds"]')).toHaveCount(9);
+  expect(errors).toEqual([]);
+});
+
 test('a part that brings its component along fills the place, and is what the row shows', async ({ page }) => {
   const { errors } = await startCar(page, /1:8/);
   const component = 'hsp-02024-differential';
