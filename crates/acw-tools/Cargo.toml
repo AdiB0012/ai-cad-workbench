@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 acw-checks = { path = "../acw-checks" }
 acw-core = { path = "../acw-core" }
+acw-picture = { path = "../acw-picture" }
 acw-print = { path = "../acw-print" }
 acw-rules = { path = "../acw-rules" }
 # The shopping list as a sheet for Excel and LibreOffice (F-706). MIT or

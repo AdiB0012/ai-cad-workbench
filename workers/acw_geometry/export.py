@@ -1,5 +1,6 @@
-"""Export: a part's bodies as one STEP, 3MF or STL file (F-702;
-architecture, "Worker API").
+"""Export: a part's bodies as one STEP, 3MF or STL file (F-702), or the
+outline of one of its flat faces as DXF or SVG (F-703; `outline.py`)
+(architecture, "Worker API").
 
 The worker replays the request's features, as `rebuild_part` does, and
 writes one file into the cache folder the request names: the exact solids
@@ -64,12 +65,14 @@ from build123d import Compound, Shape, Unit, export_step
 from lib3mf import Lib3MF
 from OCP.TopoDS import TopoDS_Shape
 
-from acw_geometry.cache import export_folder
+from acw_geometry.cache import OUTLINE_FORMATS, export_folder
 from acw_geometry.cutout import cut_out
 from acw_geometry.errors import RebuildError
 from acw_geometry.facets import MEASURED_SHARE, WELD_DIGITS, followed, stray_mm
 from acw_geometry.mesh import write_file
 from acw_geometry.orient import Lost, laid
+from acw_geometry.outline import outline
+from acw_geometry.outline_file import drawn
 from acw_geometry.rebuild import measure, replay
 from acw_geometry.resolution import FINEST, Resolution, resolution_request
 from acw_geometry.slicer import piece_key, plate_request, print_layout
@@ -325,9 +328,14 @@ def export_part(params: dict[str, Any]) -> dict[str, Any]:
     `params["format"]` to the folder `params["out_dir"]` names, and describe
     the file. A STEP file holds no triangles, so its result counts none.
     With `params["print"]`, the 3MF is the one for a slicer (F-509), and with
-    `params["resolution"]`, a 3MF or STL holds fewer triangles (F-702)."""
+    `params["resolution"]`, a 3MF or STL holds fewer triangles (F-702). A DXF
+    or SVG holds the outline of `params["face"]`, as the part is modeled."""
     file_format = params["format"]
     folder: Path = export_folder(params["out_dir"])
+    if file_format in OUTLINE_FORMATS:
+        shown = outline(replay(params)[0], params["face"])
+        data = drawn(shown.loops, shown.size_mm, file_format)
+        return {**_file(params, data, folder), "outline": shown.described()}
     layout = print_layout(params["print"]) if "print" in params else None
     if layout is not None and file_format != "3mf":
         raise ValueError("print takes the 3mf format")
@@ -338,12 +346,8 @@ def export_part(params: dict[str, Any]) -> dict[str, Any]:
         counts = None
     else:
         data, counts = model_bytes(params["part"], shapes, file_format, layout, _resolution(params))
-    handle = write_file(data, folder, f".{file_format}")
     result: dict[str, Any] = {
-        "part": params["part"],
-        "format": file_format,
-        "file": f"{handle}.{file_format}",
-        "bytes": len(data),
+        **_file(params, data, folder),
         "bodies": {name: {"volume_mm3": volumes[name]} for name in sorted(shapes)},
     }
     if counts is not None:
@@ -351,6 +355,17 @@ def export_part(params: dict[str, Any]) -> dict[str, Any]:
         for name in sorted(shapes):
             result["bodies"][name]["triangles"] = counts[name]
     return result
+
+
+def _file(params: dict[str, Any], data: bytes, folder: Path) -> dict[str, Any]:
+    """Writes `data`, the file `params` asks for, and describes it."""
+    ending = params["format"]
+    return {
+        "part": params["part"],
+        "format": ending,
+        "file": f"{write_file(data, folder, f'.{ending}')}.{ending}",
+        "bytes": len(data),
+    }
 
 
 def export_plate(params: dict[str, Any]) -> dict[str, Any]:

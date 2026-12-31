@@ -1,12 +1,13 @@
 <script lang="ts">
-  // How the last export of a part, a build plate (F-511) or a test piece (F-513), went (F-702,
-  // F-509), below its row in the project tree or in Print prep's list: the file's name, or why there
+  // How the last export of a part, a build plate (F-511), a test piece (F-513) or the whole
+  // assembly (F-703) went (F-702, F-509), below its row in the project tree or in Print prep's list: the file's name, or why there
   // is none. For the slicer, it also says what the user picks there and
   // whether to turn supports on, since the file carries no slicer project. Where no slicer opened the file, it
   // offers to pick the slicer's program and to show the file in its folder.
   // The lines take the whole width of a row that wraps.
   import { getContext } from 'svelte';
-  import type { BuildPlateView, SlicerSettings } from '../lib/core';
+  import { leftOut } from '../lib/assembly';
+  import type { BuildPlateView, ExportedOutline, SlicerSettings } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
   import { piecesTooNear, plateKey, plateSupportNote, type SupportNote } from '../lib/plates';
@@ -35,6 +36,24 @@
   const running = $derived(core.exporting === key);
   const exported = $derived(core.exported?.part === key ? core.exported.result : null);
   const file = $derived(core.exportedFile(key));
+
+  // A menu, the palette or a right-click in the view can ask for an export
+  // whose row is scrolled away. So its answer comes into view, the first line
+  // before the others where not all fit. A frame later, since the list of
+  // parts scrolls to it as well and would move it away again.
+  let answer = $state<HTMLElement>();
+  let asked = false;
+  $effect(() => {
+    if (running) asked = true;
+    else if (asked && exported) {
+      asked = false;
+      requestAnimationFrame(() => {
+        answer?.lastElementChild?.scrollIntoView({ block: 'nearest' });
+        answer?.firstElementChild?.scrollIntoView({ block: 'nearest' });
+      });
+    }
+  });
+
   // F-509: the slicer that opened the file, by the name the core found, or
   // that none did; the core's reason, in English, is then the tooltip.
   const openedIn = $derived(file && typeof exported?.measure.slicer === 'string' ? exported.measure.slicer : null);
@@ -67,6 +86,21 @@
   // F-511: the slicer may move two pieces of a plate apart, or warn.
   const near = $derived(file && exported ? piecesTooNear(exported.warnings) : null);
 
+  // F-703: what the outline of a face measures, so that a wrong face or unit
+  // shows before anything is cut, and whether the part is more than a sheet
+  // cut along it.
+  const outline = $derived(file ? ((exported?.measure.outline as ExportedOutline | undefined) ?? null) : null);
+  const notAPlate = $derived(file ? (exported?.warnings.find((w) => w.code === 'NOT_A_PLATE') ?? null) : null);
+  // The parts that stand nowhere are not in the file of the assembly.
+  const missing = $derived(file ? (exported?.warnings.find((w) => w.code === 'NOT_PLACED') ?? null) : null);
+
+  /** What an outline measures, in the user's language. */
+  function outlineLine({ size_mm: [width, height], holes, thickness_mm }: ExportedOutline): string {
+    const number = new Intl.NumberFormat(locale(), { maximumFractionDigits: 2 });
+    const said = { width: number.format(width), height: number.format(height), holes };
+    return thickness_mm === undefined ? t('export.outline', said) : t('export.outlineThick', { ...said, thickness: number.format(thickness_mm) });
+  }
+
   /** The suggested settings in the user's language. */
   function settingsLine(s: SlicerSettings): string {
     const number = new Intl.NumberFormat(locale(), { maximumFractionDigits: 2 });
@@ -81,45 +115,60 @@
   }
 </script>
 
-{#if running}
-  <p class="said" role="status">{t('export.running')}</p>
-{:else if file}
-  <p class="said" role="status" title={core.project ? `${core.project.folder}/${file}` : undefined}>
-    {#if openedIn}
-      {t('slicer.opened', { file, slicer: openedIn })}
-    {:else}
-      {t('export.saved', { file, size: String(Math.max(1, Math.round(size / 1000))) })}
-    {/if}
-  </p>
-  {#if notOpened}
-    <p class="said warns" role="status" title={notOpened.message ?? undefined}>
-      {core.slicer.in_use === null ? t('slicer.none') : t('slicer.notOpened')}
+<div class="answer" bind:this={answer}>
+  {#if running}
+    <p class="said" role="status">{t('export.running')}</p>
+  {:else if file}
+    <p class="said" role="status" title={core.project ? `${core.project.folder}/${file}` : undefined}>
+      {#if openedIn}
+        {t('slicer.opened', { file, slicer: openedIn })}
+      {:else}
+        {t('export.saved', { file, size: String(Math.max(1, Math.round(size / 1000))) })}
+      {/if}
     </p>
+    {#if notOpened}
+      <p class="said warns" role="status" title={notOpened.message ?? undefined}>
+        {core.slicer.in_use === null ? t('slicer.none') : t('slicer.notOpened')}
+      </p>
+    {/if}
+    <div class="acts">
+      {#if notOpened}<ActionButton id={`slicer.pick.${key}`} variant="text" tone="primary" />{/if}
+      <ActionButton id={`export.show.${key}`} variant="text" tone={notOpened ? 'secondary' : undefined} />
+    </div>
+    {#if outline}
+      <p class="said">{outlineLine(outline)}</p>
+    {/if}
+    {#if notAPlate}
+      <p class="said warns" title={notAPlate.message ?? undefined}>{t('export.notAPlate')}</p>
+    {/if}
+    {#if missing}
+      <p class="said warns" title={missing.message ?? undefined}>{t('export.notPlaced', { parts: leftOut(core).join(', ') })}</p>
+    {/if}
+    {#if madeFor}
+      <p class="said">{t('export.madeFor', { target: madeFor })}</p>
+    {/if}
+    {#if settings}
+      <p class="said">{settingsLine(settings)}</p>
+    {/if}
+    {#if supports}
+      <p class="said needs" title={supports.how}>{supports.text}</p>
+    {/if}
+    {#if misfit}
+      <p class="said warns" title={misfit.message ?? undefined}>{t('export.doesNotFit')}</p>
+    {/if}
+    {#if near}
+      <p class="said warns" title={near.message ?? undefined}>{t('plates.tooNear')}</p>
+    {/if}
+  {:else if exported}
+    <div class="said"><EditResultLine result={exported} /></div>
   {/if}
-  <div class="acts">
-    {#if notOpened}<ActionButton id={`slicer.pick.${key}`} variant="text" tone="primary" />{/if}
-    <ActionButton id={`export.show.${key}`} variant="text" tone={notOpened ? 'secondary' : undefined} />
-  </div>
-  {#if madeFor}
-    <p class="said">{t('export.madeFor', { target: madeFor })}</p>
-  {/if}
-  {#if settings}
-    <p class="said">{settingsLine(settings)}</p>
-  {/if}
-  {#if supports}
-    <p class="said needs" title={supports.how}>{supports.text}</p>
-  {/if}
-  {#if misfit}
-    <p class="said warns" title={misfit.message ?? undefined}>{t('export.doesNotFit')}</p>
-  {/if}
-  {#if near}
-    <p class="said warns" title={near.message ?? undefined}>{t('plates.tooNear')}</p>
-  {/if}
-{:else if exported}
-  <div class="said"><EditResultLine result={exported} /></div>
-{/if}
+</div>
 
 <style>
+  /* Only holds the lines together: each is laid out by the row it stands in. */
+  .answer {
+    display: contents;
+  }
   .said.warns {
     color: var(--warn);
   }

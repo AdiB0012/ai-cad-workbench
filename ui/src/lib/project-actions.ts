@@ -6,6 +6,8 @@ import type { Actions } from './actions';
 import type { ExportKind, ModelProvider, ModelsView } from './core';
 import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
+import type { EditMenu } from './menu/edit-menu.svelte';
+import { targetOf } from './menu/forms';
 import { fullName, partName } from './names.svelte';
 import { printsInPieces } from './pieces';
 import type { View } from './view.svelte';
@@ -49,14 +51,31 @@ export function cutOff(models: ModelsView, provider: ModelProvider, localOnly: b
 /**
  * What a part exports to, as the menu lists them, and what each is for: the
  * 3MF for the slicer, on its target's plate (F-509), then the formats of
- * `export` (F-702).
+ * `export`: the part (F-702), its glTF for pictures, and the outline of the
+ * picked flat face (F-703).
  */
-export const EXPORT_KINDS: readonly { id: ExportKind; name: MessageKey; use: MessageKey }[] = [
+export const EXPORT_KINDS: readonly { id: ExportKind; name: MessageKey; use: MessageKey; ofFace?: true }[] = [
   { id: 'slicer', name: 'export.name.slicer', use: 'export.use.slicer' },
   { id: '3mf', name: 'export.name.3mf', use: 'export.use.3mf' },
   { id: 'step', name: 'export.name.step', use: 'export.use.step' },
   { id: 'stl', name: 'export.name.stl', use: 'export.use.stl' },
+  { id: 'glb', name: 'export.name.glb', use: 'export.use.glb' },
+  { id: 'dxf', name: 'export.name.dxf', use: 'export.use.dxf', ofFace: true },
+  { id: 'svg', name: 'export.name.svg', use: 'export.use.svg', ofFace: true },
 ];
+
+/** The flat face of `part`'s own bodies that is all the user picked, or `null` (F-703): a DXF or an SVG holds its outline. */
+export function pickedFlatFace(state: CoreState, menu: EditMenu, part: string): string | null {
+  const target = targetOf(state.selectedRefs, state.meshes);
+  const picked = target?.part === part && target.body !== null ? menu.flatFace(target) : null;
+  return picked && 'face' in picked ? picked.face : null;
+}
+
+/** The entry of the menu of a flat face: its outline as a DXF. The part's export menu has it as an SVG too. */
+export function outlineEntries(state: CoreState, menu: EditMenu): string[] {
+  const part = state.selectedRefs[0]?.part;
+  return part !== undefined && pickedFlatFace(state, menu, part) !== null ? [`export.dxf.${part}`] : [];
+}
 
 /** The words of the button that opens a part in the slicer in use, such as "Open in Bambu Studio" (F-509). */
 export function openInSlicerText(state: CoreState): string {
@@ -76,7 +95,7 @@ export function pickSlicer(state: CoreState): Promise<boolean> {
  * (NF-20). The part's row says how an export went, so the project panel
  * opens for it.
  */
-export function registerExportActions(actions: Actions, state: CoreState, view: View, part: string): () => void {
+export function registerExportActions(actions: Actions, state: CoreState, view: View, menu: EditMenu, part: string): () => void {
   // The slicer's name comes from the program the user picked, so it is a
   // parameter, never part of a key.
   const openLabel = (): MessageKey => (state.slicer.in_use === null ? 'slicer.openPart' : 'slicer.openPartIn');
@@ -92,17 +111,24 @@ export function registerExportActions(actions: Actions, state: CoreState, view: 
     void state.openInSlicer(part, t(openLabel(), openParams()));
   };
   const removes = EXPORT_KINDS.map((kind) => {
-    const label: MessageKey = kind.id === 'slicer' ? 'export.forSlicer' : 'export.as';
+    const label: MessageKey = kind.id === 'slicer' ? 'export.forSlicer' : kind.ofFace ? 'export.outlineAs' : 'export.as';
+    const face = () => (kind.ofFace ? pickedFlatFace(state, menu, part) : null);
+    const why = (): MessageKey | null => {
+      if (kind.id === 'slicer') return notOnPlate();
+      return kind.ofFace && face() === null ? 'export.needsFace' : null;
+    };
     const params = () => ({ part: partName(part), format: t(kind.name) });
     return actions.register({
       id: `export.${kind.id}.${part}`,
-      label: () => label,
+      label: () => (kind.ofFace ? 'menu.outline' : label),
+      title: () => label,
       params,
-      enabled: () => kind.id !== 'slicer' || notOnPlate() === null,
-      why: () => (kind.id === 'slicer' ? notOnPlate() : null),
+      enabled: () => why() === null,
+      why,
       run: () => {
+        const outlined = face();
         showRow();
-        void state.exportPart(part, kind.id, t(label, params()));
+        void state.exportPart(part, kind.id, t(label, params()), outlined);
       },
     });
   });

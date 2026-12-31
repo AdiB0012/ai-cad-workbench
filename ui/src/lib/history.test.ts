@@ -48,6 +48,8 @@ describe('the history list', () => {
       [entry(1, { label: 'Mark Lid as printed' }, { kind: 'print', result: 'failed', note: 'It bent', version: '1f', pieces: null }), 'Print failed', 'It bent'],
       [entry(1, {}, { kind: 'print', result: 'ok', note: null, version: '1f', pieces: null }), 'Printed', ''],
       [entry(1, {}, { ...exported, format: 'step', file: 'exports/Lid.step' }), 'Exported as STEP', 'Lid.step'],
+      [entry(1, {}, { ...exported, format: 'dxf', file: 'exports/Lid-top.dxf' }), 'Exported as DXF', 'Lid-top.dxf'],
+      [entry(1, {}, { ...exported, format: 'glb', file: 'exports/assembly-1f0c55d2.glb' }), 'Exported as glTF', 'assembly-1f0c55d2.glb'],
       [entry(1, {}, exported), 'Exported for the slicer', 'Motor mount-1f0c55d2-print.3mf'],
       [entry(1, {}, { ...exported, slicer: 'Bambu Studio', file: null }), 'Opened in Bambu Studio', ''],
       // A test piece is no print of its part (F-513).

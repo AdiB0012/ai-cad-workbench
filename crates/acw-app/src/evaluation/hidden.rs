@@ -33,7 +33,7 @@ use acw_tools::{CommandPath, CoreExecutor, Jointed, Placed, Registry, Shown};
 use acw_workers::Supervisor;
 use serde_json::{Value, json};
 
-use crate::geometry::WorkerGeometry;
+use crate::geometry::{WorkerGeometry, face_tag};
 use crate::lifecycle;
 use crate::turn::Halt;
 
@@ -128,6 +128,7 @@ pub fn name(check: &Check) -> String {
         Check::Clear { min_mm } if *min_mm > 0.0 => format!("clear {min_mm} mm"),
         Check::Clear { .. } => "clear".into(),
         Check::Assembled {} => "assembled".into(),
+        Check::ExportedAssembly {} => "exported_assembly".into(),
         Check::Balance { front_pct, .. } => format!("balance {front_pct} % in front"),
         Check::MovesFreely { min_mm } => format!("moves_freely {min_mm} mm"),
         Check::InLine { parts, count, .. } => {
@@ -636,6 +637,7 @@ impl<'a> Measurer<'a> {
             Check::Moves { .. } => Some(self.moves(check)),
             Check::Clear { min_mm } => Some(self.clear(*min_mm)),
             Check::Assembled {} => Some(self.assembled()),
+            Check::ExportedAssembly {} => Some(self.exported_assembly()),
             Check::Balance {
                 front_pct,
                 tol_points,
@@ -727,6 +729,7 @@ impl<'a> Measurer<'a> {
             | Check::Moves { .. }
             | Check::Clear { .. }
             | Check::Assembled {}
+            | Check::ExportedAssembly {}
             | Check::Balance { .. }
             | Check::MovesFreely { .. }
             | Check::InLine { .. }
@@ -857,6 +860,7 @@ impl<'a> Measurer<'a> {
             | Check::Moves { .. }
             | Check::Clear { .. }
             | Check::Assembled {}
+            | Check::ExportedAssembly {}
             | Check::Balance { .. }
             | Check::MovesFreely { .. }
             | Check::InLine { .. }
@@ -1003,13 +1007,14 @@ impl<'a> Measurer<'a> {
                     Err(format!("{check} is {}: {result}", result["status"]))
                 }
             }
-            Check::Exported { format, .. } => self.exported(part, *format),
+            Check::Exported { format, faces, .. } => self.exported(part, *format, faces),
         }
     }
 
     /// The file `export` makes of `part` as it is saved, by its name:
-    /// `<name>-<version>.<format>` (F-702, AD-14).
-    fn exported(&self, part: &str, format: FileFormat) -> Measured {
+    /// `<name>-<version>.<format>` (F-702, AD-14), and for an outline
+    /// `<name>-<version>-<face>.<format>` with one of `faces` (F-703).
+    fn exported(&self, part: &str, format: FileFormat, faces: &[String]) -> Measured {
         let values = self.state.params().evaluate();
         let request = rebuild::part_request(&self.state, part, &values)
             .map_err(|e| e.to_string())?
@@ -1017,15 +1022,34 @@ impl<'a> Measurer<'a> {
         let mut version = rebuild::version(&request);
         version.truncate(VERSION_DIGITS);
         let name = display::file_stem(&display::of_part(&self.state, part), part);
-        let file = format!("{name}-{version}.{}", format.ending());
-        if self.files.contains(&file) {
-            Ok(format!("exports/{file}"))
-        } else {
-            Err(format!(
-                "there is no exports/{file}; the folder has [{}]",
-                self.files.join(", ")
-            ))
+        let (stem, ending) = (format!("{name}-{version}"), format.ending());
+        if faces.is_empty() {
+            return self.file(&[format!("{stem}.{ending}")]);
         }
+        let of = |face: &String| format!("{stem}-{}.{ending}", face_tag(face));
+        self.file(&faces.iter().map(of).collect::<Vec<_>>())
+    }
+
+    /// The glTF file of everything that is placed (F-703). Its version is
+    /// that of the file itself, so any will do: the round changes nothing.
+    fn exported_assembly(&self) -> Measured {
+        let whole = |file: &&String| file.starts_with("assembly-") && file.ends_with(".glb");
+        let file = self.files.iter().find(whole);
+        file.map(|file| format!("exports/{file}"))
+            .ok_or_else(|| self.no_file("assembly-<version>.glb"))
+    }
+
+    /// The first of `names` that `exports/` holds.
+    fn file(&self, names: &[String]) -> Measured {
+        let there = names.iter().find(|name| self.files.contains(name));
+        there
+            .map(|name| format!("exports/{name}"))
+            .ok_or_else(|| self.no_file(&names.join(" or ")))
+    }
+
+    fn no_file(&self, wanted: &str) -> String {
+        let there = self.files.join(", ");
+        format!("there is no exports/{wanted}; the folder has [{there}]")
     }
 
     /// A read tool on the saved model.

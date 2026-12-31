@@ -25,6 +25,7 @@
     "@tsconfig/svelte": "5.0.9",
     "@types/node": "22.20.8",
     "@types/three": "0.187.0",
+    "gltf-validator": "2.0.0-dev.3.10",
     "svelte-check": "4.8.1",
     "typescript": "6.0.3",
     "vite": "8.4.4",

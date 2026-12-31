@@ -221,6 +221,20 @@ impl Geometry for Timed {
         self.geometry.export_plate(request, label)
     }
 
+    fn export_outline(
+        &mut self,
+        request: &Value,
+        face: &str,
+        format: Format,
+        label: &FileLabel,
+    ) -> Result<Exported, ToolError> {
+        self.geometry.export_outline(request, face, format, label)
+    }
+
+    fn mesh(&mut self, handle: &str) -> Option<Vec<u8>> {
+        self.geometry.mesh(handle)
+    }
+
     fn save_export(
         &mut self,
         name: &str,

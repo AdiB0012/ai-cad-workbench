@@ -9808,20 +9808,13 @@
             "type": "boolean"
           },
           "orientation": {
-            "description": "Default: as laid down, or as modeled.",
-            "oneOf": [
-              {
-                "enum": [
-                  "as_modeled"
-                ],
-                "type": "string"
-              },
-              {
-                "const": "best",
-                "description": "As laid down, else the best way.",
-                "type": "string"
-              }
-            ]
+            "description": "Default: as laid down, or as modeled. best: as laid down, else the best way.",
+            "enum": [
+              "as_modeled",
+              "best",
+              null
+            ],
+            "type": "string"
           },
           "part": {
             "$ref": "#/$defs/id"
@@ -10724,6 +10717,7 @@
       "effect": "io",
       "errors": [
         "INVALID_INPUT",
+        "REF_NOT_FOUND",
         "LIMIT_EXCEEDED",
         "WORKER_CRASHED",
         "CHECK_FAILED"
@@ -10750,36 +10744,34 @@
       "input": {
         "additionalProperties": false,
         "properties": {
+          "face": {
+            "$ref": "#/$defs/face_name"
+          },
           "format": {
             "enum": [
               "step",
               "stl",
-              "3mf"
+              "3mf",
+              "dxf",
+              "svg",
+              "glb"
             ],
             "type": "string"
           },
           "orientation": {
             "description": "Default: as_modeled.",
-            "oneOf": [
-              {
-                "enum": [
-                  "as_modeled"
-                ],
-                "type": "string"
-              },
-              {
-                "const": "best",
-                "description": "As laid down, else the best way.",
-                "type": "string"
-              }
-            ]
+            "enum": [
+              "as_modeled",
+              "best",
+              null
+            ],
+            "type": "string"
           },
           "part": {
             "$ref": "#/$defs/id"
           }
         },
         "required": [
-          "part",
           "format"
         ],
         "type": "object"
@@ -10796,13 +10788,45 @@
             "description": "The file, from the project folder.",
             "type": "string"
           },
+          "outline": {
+            "additionalProperties": false,
+            "description": "What a DXF or an SVG shows (F-703).",
+            "properties": {
+              "holes": {
+                "description": "The closed lines inside its border.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "size_mm": {
+                "description": "Its width and its height.",
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "thickness_mm": {
+                "description": "How thick the part is, when it is the same all the way through.",
+                "format": "double",
+                "type": "number"
+              }
+            },
+            "required": [
+              "size_mm",
+              "holes"
+            ],
+            "type": "object"
+          },
           "triangles": {
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "version": {
-            "description": "The part's version: the first digits of its geometry hash (AD-14).",
+            "description": "The part's version: the first digits of its geometry hash (AD-14).\nThat of a whole assembly stands for each part in it and its place.",
             "type": "string"
           },
           "volume_mm3": {
@@ -10820,11 +10844,12 @@
       "name": "export",
       "requirements": [
         "F-702",
+        "F-703",
         "F-509",
         "F-506"
       ],
       "risk": "safe",
-      "summary": "Writes a part as STEP, STL or 3MF to exports/ (F-702), never over another version of it.",
+      "summary": "Writes a part to exports/ (F-702): as DXF or SVG the outline of its flat `face`, as glb without `part` all placed parts (F-703).",
       "version": 1
     },
     {
@@ -11098,19 +11123,12 @@
         "properties": {
           "orientation": {
             "description": "Default: as laid down, or as modeled.",
-            "oneOf": [
-              {
-                "enum": [
-                  "as_modeled"
-                ],
-                "type": "string"
-              },
-              {
-                "const": "best",
-                "description": "As laid down, else the best way.",
-                "type": "string"
-              }
-            ]
+            "enum": [
+              "as_modeled",
+              "best",
+              null
+            ],
+            "type": "string"
           },
           "part": {
             "$ref": "#/$defs/id"

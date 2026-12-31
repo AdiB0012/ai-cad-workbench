@@ -1,7 +1,7 @@
 <script lang="ts">
   // ACW-96: the project's name in the header opens the projects opened last,
   // so going on with another one needs no dialog. New, Open and Close follow
-  // them. One click must not throw away what the assistant does: while it
+  // them, with the export of the whole assembly (F-703). One click must not throw away what the assistant does: while it
   // works, or something waits for the user, the menu says what to do first.
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
@@ -173,6 +173,7 @@
     {@render command('project.open')}
     {#if core.project}
       {@render command('settings.section.project')}
+      {@render command('layout.export')}
       {@render command('project.close')}
     {/if}
   </div>
