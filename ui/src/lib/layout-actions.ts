@@ -3,9 +3,9 @@
 // interface, joint, place and parameter the layout hangs on. The palette lists them
 // in every mode, and each one switches to Assemble mode (NF-20).
 import type { Actions } from './actions';
-import { layoutParameters, unplaced } from './assembly';
+import { ASSEMBLY, layoutParameters, unplaced } from './assembly';
 import type { CoreState } from './core-state.svelte';
-import type { MessageKey } from './i18n/index.svelte';
+import { t, type MessageKey } from './i18n/index.svelte';
 import { asText } from './menu/imports';
 import { partName, placeName } from './names.svelte';
 import { wayShown } from './on-the-way';
@@ -67,6 +67,33 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     enabled: () => ready() && placeable(),
     why: () => noProject() ?? (placeable() ? null : 'prep.whyNoPart'),
     run: () => view.openLayout({ kind: 'place', place: null, part: null, face: null }),
+  });
+  // Every part where it stands, as one file for a program that makes
+  // pictures (F-703). The panel says below its sections how it went.
+  const placed = (): MessageKey | null => noProject() ?? (core.places.length > 0 ? null : 'layout.exportWhy');
+  actions.register({
+    id: 'layout.export',
+    label: () => 'layout.export',
+    title: () => 'layout.exportTitle',
+    enabled: () => ready() && core.exporting === null && placed() === null,
+    why: () => placed() ?? (core.exporting === null ? null : 'bar.exporting'),
+    run: () => {
+      view.planOpen = false;
+      view.mode = 'assemble';
+      view.expand('project');
+      void core.exportAssembly(t('layout.export'));
+    },
+  });
+  actions.register({
+    id: `export.show.${ASSEMBLY}`,
+    label: () => 'export.show',
+    title: () => 'layout.exportShow',
+    palette: false,
+    enabled: () => core.exportedFile(ASSEMBLY) !== null,
+    run: () => {
+      const file = core.exportedFile(ASSEMBLY);
+      if (file !== null) void core.showExport(file);
+    },
   });
   actions.register({
     id: 'layout.interface',

@@ -79,7 +79,7 @@ describe('a grey tool', () => {
     registerAnalyzeActions(actions, state, view);
     registerPrintRows(actions, state, view);
     registerPrintDialogs(actions, state, view);
-    for (const { id } of state.parts) registerExportActions(actions, state, view, id);
+    for (const { id } of state.parts) registerExportActions(actions, state, view, menu, id);
     const ids = actions.all().map(({ id }) => id);
     /** The action behind each tool, as its bar has it. */
     const behind = (tool: BarTool): string[] => {

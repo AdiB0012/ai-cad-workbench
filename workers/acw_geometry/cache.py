@@ -24,8 +24,10 @@ PAGE = "page"
 # The folder in a project that keeps its imported files (architecture,
 # "Files").
 REFERENCES = "references"
-# The formats `export` writes, by their file extension.
-EXPORT_FORMATS = ("step", "3mf", "stl")
+# The formats `export` writes, by their file extension: a part's bodies, or
+# the outline of one of its flat faces.
+OUTLINE_FORMATS = ("dxf", "svg")
+EXPORT_FORMATS = ("step", "3mf", "stl", *OUTLINE_FORMATS)
 # The file every project folder holds (spec section 5).
 PROJECT_FILE = "project.toml"
 # A temporary file older than this was left by a worker that was killed

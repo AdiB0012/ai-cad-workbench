@@ -493,6 +493,21 @@ fn place_bytes(
     }
 }
 
+/// The most bytes of a face's name in a file's name: it follows the part's
+/// name and its version, and a file system takes 255 for all of it.
+const MAX_FACE_BYTES: usize = 64;
+
+/// `face`, such as `plate.side[front]`, as a piece of a file's name:
+/// `plate-side-front`. Two faces that come to one name still get two files
+/// ([`place_bytes`]).
+pub(crate) fn face_tag(face: &str) -> String {
+    let words = face.split(|c: char| !c.is_alphanumeric() && c != '_');
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    let mut tag = words.join("-");
+    tag.truncate(tag.floor_char_boundary(MAX_FACE_BYTES));
+    tag
+}
+
 /// The file an `export` result names: the SHA-256 of its bytes in hex and
 /// the format's extension. Any other name is refused, so a reply cannot
 /// point the copy at another file.
@@ -855,6 +870,44 @@ impl Geometry for WorkerGeometry {
         self.write_export(request, format.extension(), label, None)
     }
 
+    /// As [`WorkerGeometry::export`]. The file is told from the outlines of
+    /// the part's other faces by the face's name.
+    fn export_outline(
+        &mut self,
+        request: &Value,
+        face: &str,
+        format: Format,
+        label: &FileLabel,
+    ) -> Result<Exported, ToolError> {
+        let cache = layout::export_cache_dir(folder_of(self.project.as_deref())?);
+        let extension = format.extension();
+        let mut params = export_params(request, Some(extension), &cache)?;
+        if let Some(fields) = params.as_object_mut() {
+            fields.insert("face".into(), Value::from(face));
+        }
+        let FileLabel { name, version, .. } = label;
+        let stem = format!("{name}-{version}-{}", face_tag(face));
+        let written = self.write_file(EXPORT, params, extension, &stem)?;
+        let shown = written.answer.get("outline").cloned().unwrap_or_default();
+        let outline = serde_json::from_value(shown).map_err(|err| {
+            // An answer that breaks the protocol is a crashed worker's.
+            ToolError::new(
+                ErrorCode::WorkerCrashed,
+                format!("the worker's export answer describes no outline: {err}"),
+            )
+        })?;
+        Ok(Exported {
+            outline: Some(outline),
+            ..written.exported(label)
+        })
+    }
+
+    /// The same file the window reads for its viewport.
+    fn mesh(&mut self, handle: &str) -> Option<Vec<u8>> {
+        let (status, bytes) = crate::mesh::serve(self.project.as_deref(), handle);
+        status.is_success().then_some(bytes)
+    }
+
     fn save_export(
         &mut self,
         name: &str,
@@ -1050,6 +1103,7 @@ impl Written {
             bytes: self.bytes,
             triangles: self.answer.get("triangles").and_then(Value::as_u64),
             volume_mm3: None,
+            outline: None,
         }
     }
 }
@@ -1246,6 +1300,22 @@ mod tests {
         );
         // The isolated run comes first.
         assert_eq!(spec.args[..3], ["-I", "-m", "acw_geometry"]);
+    }
+
+    #[test]
+    fn the_name_of_a_face_goes_into_a_file_s_name() {
+        for (face, tag) in [
+            ("plate.end", "plate-end"),
+            ("body.side[front_left]", "body-side-front_left"),
+            ("holes[a].cut.side", "holes-a-cut-side"),
+            ("../exports\\x:y", "exports-x-y"),
+        ] {
+            assert_eq!(face_tag(face), tag);
+        }
+        // A long one is cut between two letters, never inside one.
+        let long = face_tag(&"\u{fc}".repeat(80));
+        assert_eq!(long, "\u{fc}".repeat(MAX_FACE_BYTES / 2));
+        assert_eq!(face_tag(&format!("a{long}")).len(), MAX_FACE_BYTES - 1);
     }
 
     #[test]

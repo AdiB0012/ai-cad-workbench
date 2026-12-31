@@ -1,0 +1,20 @@
+{
+  "replies": [
+    {
+      "text": "I export the outline of the chassis.",
+      "calls": [{"tool": "export", "input": {"part": "chassis", "format": "dxf", "face": "floor.end"}}]
+    },
+    {
+      "text": "The outline of the chassis is in the project's exports folder as a DXF file, 260 x 110 mm. The plate is 4 mm thick all the way through, so it is all your cutter needs.",
+      "calls": []
+    },
+    {
+      "text": "I export the whole car as one glTF file.",
+      "calls": [{"tool": "export", "input": {"format": "glb"}}]
+    },
+    {
+      "text": "The whole car is in the project's exports folder as one glTF file, with a colour for each part. Blender opens it with File, Import, glTF 2.0.",
+      "calls": []
+    }
+  ]
+}

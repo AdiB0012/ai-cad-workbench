@@ -9,9 +9,12 @@
 //! it was modeled, not as it prints or stands in the assembly, since that is
 //! what the assistant's tools take.
 //!
+//! The same meshes go to other programs as one glTF file ([`gltf`], F-703).
+//!
 //! It is a crate of its own because it is arithmetic alone: it reads no
 //! file, and a debug build can optimise it by itself.
 
+pub mod gltf;
 mod mesh;
 mod plate;
 mod raster;

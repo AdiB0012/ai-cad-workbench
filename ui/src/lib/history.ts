@@ -85,7 +85,7 @@ export function said(entry: HistoryEntry, versions: readonly VersionView[] = [])
       if (entry.tool === 'start_print') return entry.slicer === null ? t('history.sliced') : t('history.sent', { program: entry.slicer });
       if (entry.tool === 'export_shopping_list') return t('history.exportedList', { format: t(entry.format === 'xlsx' ? 'shopping.xlsx' : 'shopping.csv') });
       if (entry.slicer !== null) return t('history.opened', { slicer: entry.slicer });
-      if (entry.format !== null) return t('history.exported', { format: entry.format.toUpperCase() });
+      if (entry.format !== null) return t('history.exported', { format: entry.format === 'glb' ? t('export.name.glb') : entry.format.toUpperCase() });
       return t('history.exportedSlicer');
   }
 }

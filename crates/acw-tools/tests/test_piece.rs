@@ -94,6 +94,7 @@ impl Geometry for Worker {
             bytes: 10,
             triangles: Some(24),
             volume_mm3: Some(7800.0),
+            outline: None,
         })
     }
 }

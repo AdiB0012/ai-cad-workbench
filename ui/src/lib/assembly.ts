@@ -44,10 +44,19 @@ export function layoutParameters({ parameters, skeleton, interfaces, places, joi
   return parameters.filter((p) => used.has(p.name));
 }
 
+/** Names the whole assembly where an export's answer goes by what was exported (F-703). No part has a hyphen in its id. */
+export const ASSEMBLY = 'whole-assembly';
+
 /** The parts that stand nowhere, in the model's order. */
 export function unplaced(parts: PartView[], places: PlaceView[]): PartView[] {
   // The whole part stands for its pieces (F-803).
   return parts.filter((part) => part.piece === undefined && !places.some((p) => p.part === part.id));
+}
+
+/** The names of what the glTF of the whole assembly leaves out (F-703): the places that nobody can work out, and the parts without one. */
+export function leftOut({ parts, places }: { parts: PartView[]; places: PlaceView[] }): string[] {
+  const lost = places.filter((place) => place.error || place.waits).map(({ place, part }) => placeName(place, part));
+  return [...lost, ...unplaced(parts, places).map(({ id }) => partName(id))];
 }
 
 /** What an element is, such as `axis Y`. */

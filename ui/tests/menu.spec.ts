@@ -102,6 +102,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
     'Place by this face…',
     'Measure',
     'Ask the AI',
+    'Export its outline as DXF',
     ...VIEW_ENTRIES,
   ]);
   await entries(page).filter({ hasText: 'Hole…' }).click();
