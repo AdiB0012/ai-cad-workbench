@@ -1777,7 +1777,7 @@ export interface MockCore extends Core {
    * What the slicer says of each part from now on: its numbers, nothing yet
    * while it still slices, or why it gives none (F-510).
    */
-  sliceAs(says: 'numbers' | 'waits' | NotSliced): void;
+  sliceAs(says: 'numbers' | 'bare' | 'waits' | NotSliced): void;
   /** What the next picks and drops of a component's files hold, and what becomes of the next readings of its datasheet (F-403). */
   componentFiles(picks: MockFiles, reading?: MockReading): void;
   /** The user drags files over the window, takes them away, or drops them (F-403). */
@@ -6363,6 +6363,7 @@ export function createMockCore(
     },
     sliceAs(says) {
       slicing.waits = says === 'waits';
+      slicing.leavesBare = says === 'bare';
       slicing.fails = typeof says === 'string' ? null : says;
       publish();
     },

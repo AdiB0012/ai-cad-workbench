@@ -483,8 +483,12 @@ fn the_checks_and_the_slicer_file_say_what_was_accepted() {
         assert!(envelope.ok, "{envelope:?}");
         envelope.measure
     };
-    let supports =
-        |path: &mut CommandPath| read(path, "export_slicer_3mf").get("supports").cloned();
+    // Whether to turn them on, and the threshold angle to set there.
+    let supports = |path: &mut CommandPath| {
+        let file = read(path, "export_slicer_3mf");
+        let angle = file.get("support_angle_deg").cloned();
+        file.get("supports").cloned().zip(angle)
+    };
     assert_eq!(read(&mut path, "check_printability").get("accepted"), None);
     assert_eq!(supports(&mut path), None);
 
@@ -497,7 +501,7 @@ fn the_checks_and_the_slicer_file_say_what_was_accepted() {
     assert!(accept(&mut path, "overhang").ok);
     let checked = read(&mut path, "check_printability");
     assert_eq!(checked["accepted"], json!(["overhang", "min_wall"]));
-    assert_eq!(supports(&mut path), Some(json!(true)));
+    assert_eq!(supports(&mut path), Some((json!(true), json!(44))));
 
     // The ledge is gone, and with it the need, though the entry stays.
     set(&mut path, "t", "8 mm");

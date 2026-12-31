@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use acw_checks::{Kept, Status};
+use acw_checks::{Kept, Status, support_angle_deg};
 use acw_print::Target;
 use acw_print::open::{Installed, SlicerApp};
 use acw_print::slice::{Job, PART, Profile, Sliced, Unsuited};
@@ -699,7 +699,9 @@ pub fn slice(
         if !needed() {
             return None;
         }
-        let job = Job::new(slicer, &workshop.places, &order.target, order.supports);
+        // A check said that it needs them, so the checks' rules are there.
+        let supports = order.supports.then(support_angle_deg).flatten();
+        let job = Job::new(slicer, &workshop.places, &order.target, supports);
         let job = if order.print {
             job.and_then(Job::to_print)
         } else {
@@ -1142,6 +1144,7 @@ mod tests {
             filament: "F".into(),
             layer_height_mm: 0.2,
             adjusted: false,
+            support_angle_deg: None,
         };
         let sliced = Sliced {
             time_s: 60,

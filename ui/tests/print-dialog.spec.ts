@@ -26,6 +26,17 @@ async function openPrep(page: Page, project: string, part: string) {
 const sent = (page: Page, command: string) =>
   page.evaluate((name) => window.__acwMockCore?.calls.filter((c) => c.command === name).map((c) => c.args) ?? [], command);
 
+/** Something of `part` hangs over at 60 degrees from now on, and the user prints it with supports. */
+async function hangsOver(page: Page, part: string) {
+  await page.evaluate(async (of) => {
+    const core = window.__acwMockCore!;
+    const { slices } = await core.invoke('project_snapshot');
+    const others = slices.checks!.find((row) => row.part === of)!.results.filter(({ check }) => check !== 'overhang');
+    core.checkAs(of, [{ check: 'overhang', status: 'warn', angle_deg: 60, limit_deg: 45, faces: ['base.side[front]'] }, ...others]);
+    await core.invoke('edit_call', { tool: 'accept_warning', input: { part: of, check: 'overhang' }, label: 'Accept', based_on: slices.project!.revision });
+  }, part);
+}
+
 for (const colorScheme of ['light', 'dark'] as const) {
   test.describe(`in the ${colorScheme} theme`, () => {
     test.use({ colorScheme });
@@ -106,6 +117,21 @@ test('waits for the slicer, says why it made nothing, and tries again', async ({
   await page.evaluate(() => window.__acwMockCore?.installApps(['prusaslicer', 'orcaslicer']));
   await button(page, 'Try again').click();
   await expect(start(page)).toBeEnabled();
+});
+
+test('says plainly when what hangs over has no supports in the print (F-510)', async ({ page }, info) => {
+  await openPrep(page, 'enclosure', 'lid');
+  await hangsOver(page, 'lid');
+  await bar(page).getByRole('button', { name: 'Print…', exact: true }).click();
+  await expect(start(page)).toBeEnabled();
+  const bare = dialog(page).locator('[data-bare]');
+  await expect(dialog(page)).toContainText('2.4 g');
+  await expect(bare).toHaveCount(0);
+  await page.evaluate(() => window.__acwMockCore?.sliceAs('bare'));
+  await expect(bare).toHaveText('The slicer put no supports under what hangs over. The part prints in the air there and can sag.');
+  // It is the user's print: they may start it all the same.
+  await expect(start(page)).toBeEnabled();
+  await page.screenshot({ path: info.outputPath('bare.png') });
 });
 
 test('a change of the model while the dialog is open makes another job', async ({ page }) => {

@@ -105,7 +105,7 @@ test('Show moves the car to where two parts first touch, and Done puts it back',
 test('a finding is listed in every mode, what could not be moved is named, and a project without joints has no row', async ({ page }) => {
   await openCorner(page);
   await found(page, { findings: [HIT], not_compared: [{ places: ['arm'], message: 'its shape is not known' }] });
-  await expect(rowOf(page, 'not_moved')).toHaveText(/Not moved\s*arm: its shape is not known\s*Not checked/);
+  await expect(rowOf(page, 'not_moved')).toHaveText(/Not moved\s*Arm: its shape is not known\s*Not checked/);
   await page.keyboard.press('Control+1');
   await expect(rowOf(page, 'way')).toHaveCount(0);
   await expect(rowOf(page, 'ways')).toContainText('1 collision while the joints move.');

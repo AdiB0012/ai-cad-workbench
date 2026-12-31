@@ -11,7 +11,7 @@
   import type { PrintOf } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import { PRINT_JOB, printName, sameOf, slicerWarning, stillWarns, targetOf, whyHeld, whyNoJob } from '../lib/print-dialog';
+  import { PRINT_JOB, bareNote, printName, sameOf, slicerWarning, stillWarns, targetOf, whyHeld, whyNoJob } from '../lib/print-dialog';
   import { filament, money, printTime, slicedBy, sliceTitle, supportText } from '../lib/slicing';
   import { nozzleLabel } from '../lib/target';
   import type { View } from '../lib/view.svelte';
@@ -34,6 +34,7 @@
   const job = $derived(now?.job ?? null);
   const warns = $derived((job?.warnings ?? []).map(slicerWarning));
   const accepted = $derived(stillWarns(core, of));
+  const bare = $derived(now ? bareNote(core, now) : null);
 
   /** The core did not take what was asked for last; `core.failure` says why. */
   let failed = $state(false);
@@ -180,6 +181,7 @@
             {#if job.cost}<div><dt>{t('slicing.cost')}</dt><dd>{money(job.cost)}</dd></div>{/if}
           </dl>
           <p class="note" title={sliceTitle(job)}>{slicedBy(job)}</p>
+          {#if bare}<p class="note warns" data-bare>{bare}</p>{/if}
           {#each warns as warning (warning)}<p class="note warns" data-print-warning>{warning}</p>{/each}
           {#if accepted.length > 0}<p class="note warns">{t('printDialog.accepted', { checks: accepted.join(', ') })}</p>{/if}
           <p class="look">{t('printDialog.look')}</p>

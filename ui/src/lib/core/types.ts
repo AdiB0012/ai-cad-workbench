@@ -1290,6 +1290,8 @@ export interface SlicerInUse {
   in_use: string | null;
   /** Whether Bambu Connect is there, which takes a sliced plate to the printer (F-807). */
   connect: boolean;
+  /** The threshold angle to set there for a part that prints with supports, in degrees from the level; `null` before the first look. */
+  support_angle_deg: number | null;
 }
 
 /** The slicer the user picked: one the app found, or a program they pointed at. */
@@ -2183,6 +2185,8 @@ export interface SliceProfile {
   layer_height_mm: number;
   /** The print settings of the part's target took the place of some of the preset's. */
   adjusted: boolean;
+  /** The threshold angle its supports are made with, in degrees from the level; `null` when it is sliced without supports. */
+  support_angle_deg: number | null;
 }
 
 export interface PriceOf {

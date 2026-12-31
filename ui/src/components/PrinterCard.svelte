@@ -10,6 +10,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { fitTable, partOnPlate } from '../lib/print-prep';
+  import { supportSettings, supportTitle } from '../lib/slicing';
   import { nozzleLabel } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -39,7 +40,7 @@
         <span class={['dot', table.ok ? 'ok' : 'warn']} aria-hidden="true"></span>{t(table.text)}
       </p>
     {/if}
-    {#if supports}<p class="what" data-supports>{t('checks.supports')}</p>{/if}
+    {#if supports}<p class="what" data-supports title={supportTitle()}>{t('checks.supports')} {supportSettings(core.slicer)}</p>{/if}
     {#if part}<SliceFacts part={part.id} place="prep" />{/if}
     <div class="acts">
       <ActionButton id="prep.target" variant="text" />
