@@ -72,9 +72,10 @@ def test_beside_a_rough_fillet_only_the_edges_own_gap_is_left() -> None:
     # faces beside them by 0.04 mm, which a closed mesh has to bridge.
     shape = built([*through([square(16), [circle("c", [0, 0], 28)]], 10.0),
                    fillet("r", [edge("up", ["l.end", "l.side[e_left]"], "all")], 0.3)]).shape
-    facets._lay(shape, FINEST)
+    kernel = _kernel_count(shape)
     before = [stray(face) for face in faces_of(shape)]
-    closes(shape)
+    # No split closes the gap, so none is made for it.
+    assert closes(shape) < 1.1 * kernel
     after = [stray(face) for face in faces_of(shape)]
     assert max(before) > 0.05
     rough = [rough_mm(face) for face in faces_of(shape)]
@@ -103,8 +104,11 @@ def test_a_rounded_loft_follows_its_surfaces_and_closes(features: list[dict[str,
     shape = built(features).shape
     kernel = _kernel_count(shape)
     assert closes(shape) > kernel  # The refined mesh is the one that is written.
-    for face in faces_of(shape):
-        assert stray(face) <= FINEST.max_error_mm + rough_mm(face)
+    strays = [stray(face) for face in faces_of(shape)]
+    assert all(mm <= FINEST.max_error_mm + rough_mm(face)
+               for mm, face in zip(strays, faces_of(shape), strict=True))
+    # Only the two corner pieces of the fillet stray further than the rest.
+    assert sum(mm > FINEST.max_error_mm for mm in strays) == 2
 
 
 def _kernel_count(shape: TopoDS_Shape) -> int:

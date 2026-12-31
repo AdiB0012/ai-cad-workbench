@@ -213,8 +213,7 @@ def refine(face: TopoDS_Face, most_mm: float) -> bool:
     if mesh is None:
         return False
     surface, corners, places, tris = mesh.surface, mesh.corners, mesh.places, mesh.tris
-    same = _welded(corners)
-    sides, of, inner = _sides(tris, same)
+    sides, of, inner = _sides(tris)
     lies = corners.copy()
     rim = np.unique(sides[~inner])
     lies[rim] = _lies(surface, places[rim])
@@ -234,7 +233,7 @@ def refine(face: TopoDS_Face, most_mm: float) -> bool:
         corners, lies, places = (np.concatenate(pair) for pair in
                                  ((corners, points), (lies, points), (places, middles)))
         tris, new = _split(tris, at[of], lies)
-        sides, of, inner = _sides(tris, _welded(corners))
+        sides, of, inner = _sides(tris)
     if len(corners) == len(mesh.corners):
         return False
     _carry(mesh, corners, places, tris)
@@ -294,23 +293,15 @@ def _welded(points: Floats) -> Ints:
     return same.reshape(-1)
 
 
-def _sides(tris: Ints, same: Ints) -> tuple[Ints, Ints, Flags]:
+def _sides(tris: Ints) -> tuple[Ints, Ints, Flags]:
     """The sides of `tris`, each once, as pairs of points; the sides of each
     triangle, from its first point on; and which of them lie inside the face,
-    between two triangles. `same` numbers the points by where they lie: where
-    triangles lie flat on each other, more than two have a side there, and it
-    must stay whole for `_flaps` to find them."""
-    keys, of, times = np.unique(_keys(np.stack([tris, np.roll(tris, -1, axis=1)], axis=2).reshape(-1, 2)),
+    between two triangles."""
+    pairs = np.sort(np.stack([tris, np.roll(tris, -1, axis=1)], axis=2).reshape(-1, 2), axis=1)
+    count = int(tris.max()) + 1
+    keys, of, times = np.unique(pairs[:, 0] * count + pairs[:, 1],
                                 return_inverse=True, return_counts=True)
-    sides = np.stack([keys >> 32, keys & 0xFFFFFFFF], axis=1)
-    _, place = np.unique(_keys(same[sides]), return_inverse=True)
-    there = np.bincount(place, weights=times)[place]
-    return sides, of.reshape(-1, 3), (times == 2) & (there == 2)
-
-
-def _keys(pairs: Ints) -> Ints:
-    """One number for each of `pairs`, whichever of its two comes first."""
-    return (pairs.min(axis=1) << 32) + pairs.max(axis=1)
+    return np.stack([keys // count, keys % count], axis=1), of.reshape(-1, 3), times == 2
 
 
 def _split(tris: Ints, at: Ints, lies: Floats) -> tuple[Ints, Flags]:
