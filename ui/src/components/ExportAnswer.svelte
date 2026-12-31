@@ -5,7 +5,7 @@
   // whether to turn supports on, since the file carries no slicer project. Where no slicer opened the file, it
   // offers to pick the slicer's program and to show the file in its folder.
   // The lines take the whole width of a row that wraps.
-  import { getContext, tick } from 'svelte';
+  import { getContext } from 'svelte';
   import { leftOut } from '../lib/assembly';
   import type { BuildPlateView, ExportedOutline, SlicerSettings } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -39,14 +39,15 @@
 
   // A menu, the palette or a right-click in the view can ask for an export
   // whose row is scrolled away. So its answer comes into view, the first line
-  // before the others where not all fit.
+  // before the others where not all fit. A frame later, since the list of
+  // parts scrolls to it as well and would move it away again.
   let answer = $state<HTMLElement>();
   let asked = false;
   $effect(() => {
     if (running) asked = true;
     else if (asked && exported) {
       asked = false;
-      void tick().then(() => {
+      requestAnimationFrame(() => {
         answer?.lastElementChild?.scrollIntoView({ block: 'nearest' });
         answer?.firstElementChild?.scrollIntoView({ block: 'nearest' });
       });
