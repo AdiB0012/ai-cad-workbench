@@ -842,6 +842,35 @@ fn a_differential_has_two_outputs() {
     assert_eq!(solid(&servo()).get("shaft_far"), None);
 }
 
+/// ACW-264: one whose outputs nobody has measured is as long as it is over
+/// them. In a part made for it, it is its case alone, in the middle.
+#[test]
+fn a_differential_nobody_measured_is_its_case_where_a_part_holds_it() {
+    let all = builtin().unwrap();
+    let whole = all.iter().find(|one| one.id == "hsp-02024-differential");
+    let whole = whole.unwrap();
+    assert!(whole.hides_its_case() && whole.is_alike_both_ways());
+    let case = whole.at_length(30.0).unwrap();
+    assert_eq!(case.extent_mm()[2], [0.0, 30.0]);
+    // 47 mm over both outputs, so 8.5 mm of it lie past each end.
+    assert_eq!(whole.ends_before_mm(&case), 8.5);
+    assert_eq!(whole.at_length(47.0).unwrap(), *whole);
+    for wrong in [0.0, -1.0, 47.1, f64::NAN] {
+        let why = whole.at_length(wrong).unwrap_err();
+        assert!(why.contains("47 mm long over both outputs"), "{why}");
+    }
+    // One without a word on its outputs has them all the same.
+    let from = DIFFERENTIAL.find("[shaft]").unwrap();
+    let to = DIFFERENTIAL.find("[bearings]").unwrap();
+    let silent = spec(&[&DIFFERENTIAL[..from], &DIFFERENTIAL[to..]].concat());
+    assert!(silent.hides_its_case());
+    // A measured one has its length, and no other.
+    let measured = spec(DIFFERENTIAL);
+    assert!(!measured.hides_its_case() && measured.is_alike_both_ways());
+    assert!(measured.at_length(28.0).is_err());
+    assert_eq!(measured.ends_before_mm(&case), 0.0);
+}
+
 #[test]
 fn an_end_a_wheel_or_a_bearing_that_makes_no_sense_is_refused() {
     let eyes =

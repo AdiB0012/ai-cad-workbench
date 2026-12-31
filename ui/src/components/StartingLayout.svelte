@@ -72,10 +72,13 @@
     [picks, others, leaving, answer] = [{}, [], null, null];
   });
 
+  /** Whether a part brings the component of the row's slot along by now: what was said of one that stood there by itself is over. */
+  const isBrought = (row: Row) => row.startsWith('slot.') && (slotNow(row.slice(5))?.brought_by ?? null) !== null;
+
   // A project that closes, or an undo, takes the open form and the answer along.
   $effect.pre(() => {
     if (leaving !== null && ruleNow(leaving.rule)?.left !== null) leaving = null;
-    if (answer !== null && !hasRow(answer.at)) answer = null;
+    if (answer !== null && (!hasRow(answer.at) || isBrought(answer.at))) answer = null;
     if (others.some((id) => !slotNow(id)?.beside)) others = others.filter((id) => slotNow(id)?.beside);
   });
 
