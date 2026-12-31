@@ -141,10 +141,10 @@ def test_a_mesh_that_does_not_close_is_made_finer(monkeypatch: pytest.MonkeyPatc
 
 
 def test_a_rounding_the_kernel_makes_roughly_says_how_far_it_strays() -> None:
-    # Beside such a fillet the kernel's own tolerance is 0.1 mm, so the finest
+    # Beside such a fillet the kernel's own tolerance is 0.08 mm, so the finest
     # mesh cannot keep to 0.01 mm, and the answer does not say that it does.
-    request = part(*through([square(16), [circle("c", [0, 0], 12)]], 20.0),
-                   fillet("rim", [edge("top", ["l.end", "l.side[e_right]"], "all")], 2.0))
+    request = part(*through([square(20), [circle("c", [0, 0], 16)]], 20.0),
+                   fillet("rim", [edge("top", ["l.end", "l.side[e_right]"], "all")], 1.5))
     [fine, coarse] = export_sizes({**request, "resolutions": [asked(FINEST), asked(COARSE)]})["sizes"]
     shape = body(request)
     followed(shape)
