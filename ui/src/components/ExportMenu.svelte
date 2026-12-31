@@ -3,7 +3,8 @@
   // a small menu with the formats, and the 3MF for the slicer on its
   // target's plate (F-509). A pick writes the part to the project's exports/
   // folder, and the lines under the row (ExportAnswer) say how it went. The
-  // core names the file and picks no other place.
+  // core names the file and picks no other place. DXF and SVG hold the
+  // outline of the flat face that is picked (F-703), so they wait for one.
   //
   // The button before it opens the part in the user's slicer with one click:
   // the core writes that 3MF if this version has none and starts the slicer
@@ -118,7 +119,17 @@
 </script>
 
 {#snippet item(action: string, name: string, use: string)}
-  <button type="button" role="menuitem" class="item" tabindex="-1" data-action={action} onclick={() => pick(action)}>
+  {@const why = actions.isEnabled(action) ? null : actions.get(action).why?.()}
+  <button
+    type="button"
+    role="menuitem"
+    class="item"
+    tabindex="-1"
+    data-action={action}
+    disabled={!actions.isEnabled(action)}
+    title={why ? t(why) : undefined}
+    onclick={() => pick(action)}
+  >
     <span>{name}</span><span class="use">{use}</span>
   </button>
 {/snippet}
@@ -149,7 +160,8 @@
       >
         {@render item(`slicer.open.${part}`, openInSlicerText(core), t('slicer.openUse'))}
         {#each EXPORT_KINDS as kind (kind.id)}
-          {@render item(`export.${kind.id}.${part}`, t(kind.name), t(kind.use))}
+          {@const waits = kind.ofFace && !actions.isEnabled(`export.${kind.id}.${part}`)}
+          {@render item(`export.${kind.id}.${part}`, t(kind.name), t(waits ? 'export.use.needsFace' : kind.use))}
         {/each}
       </div>
     {/if}
@@ -215,6 +227,11 @@
   .item:focus-visible {
     background: var(--accent-soft);
     outline: none;
+  }
+  .item[disabled] {
+    color: var(--muted);
+    background: none;
+    cursor: default;
   }
   .use {
     font-size: 12px;

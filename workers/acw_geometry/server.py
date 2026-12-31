@@ -38,6 +38,7 @@ from acw_geometry import __version__, frame
 from acw_geometry import cache
 from acw_geometry.cache import (
     EXPORT_FORMATS,
+    OUTLINE_FORMATS,
     brep_folder,
     export_folder,
     mesh_folder,
@@ -365,8 +366,9 @@ def _of_parts(id_: Any, params: Any, kernel: Kernel, load: Callable[[], Any]) ->
 
 
 def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
-    """The reply to `export`: the part's bodies as one file in the cache
-    folder the call names (F-702), or the error that stopped it."""
+    """The reply to `export`: the part's bodies (F-702) or the outline of one
+    of its faces (F-703) as one file in the cache folder the call names, or
+    the error that stopped it."""
     if not isinstance(params, dict) or not isinstance(params.get("part"), str) \
             or not isinstance(params.get("features"), list):
         return error(id_, INVALID_PARAMS,
@@ -383,9 +385,27 @@ def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
                 raise ValueError("print takes the 3mf format")
         if "resolution" in params:
             resolution_request(params["resolution"])
+        _outline_request(params)
     except ValueError as err:
         return error(id_, INVALID_PARAMS, str(err))
     return _written(id_, params, kernel, [params], "export_part")
+
+
+def _outline_request(params: dict[str, Any]) -> None:
+    """Raises `ValueError` when a call of `export` names a face without a
+    format for its outline, or the other way round, or asks of an outline
+    what only a solid has."""
+    formats = " or ".join(OUTLINE_FORMATS)
+    if params["format"] not in OUTLINE_FORMATS:
+        if "face" in params:
+            raise ValueError(f"face takes the format {formats}")
+        return
+    if not isinstance(params.get("face"), str):
+        raise ValueError(f"the format {formats} takes the name of a face")
+    extra = [key for key in ("cut", "orientation", "print", "resolution")
+             if params.get(key) is not None]
+    if extra:
+        raise ValueError(f"an outline takes no {' and no '.join(extra)}")
 
 
 def export_plate(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:

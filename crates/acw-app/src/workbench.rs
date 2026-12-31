@@ -7697,6 +7697,7 @@ mod tests {
                 bytes: 3,
                 triangles: None,
                 volume_mm3: None,
+                outline: None,
             })
         }
 

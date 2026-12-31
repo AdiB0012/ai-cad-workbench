@@ -17967,36 +17967,44 @@
       "executor": [
         "worker"
       ],
-      "summary": "Writes a part as STEP, STL or 3MF to exports/ (F-702), never over another version of it.",
+      "summary": "Writes a part to exports/ (F-702): as DXF or SVG the outline of its flat `face`, as glb without `part` all placed parts (F-703).",
       "requirements": [
         "F-702",
+        "F-703",
         "F-509",
         "F-506"
       ],
       "input": {
         "type": "object",
         "required": [
-          "part",
           "format"
         ],
         "additionalProperties": false,
         "properties": {
           "part": {
-            "$ref": "#/$defs/id"
+            "$ref": "#/$defs/id",
+            "description": "Only a glb does without: it then holds every placed part where it stands (F-703)."
           },
           "format": {
             "enum": [
               "step",
               "stl",
-              "3mf"
+              "3mf",
+              "dxf",
+              "svg",
+              "glb"
             ]
+          },
+          "face": {
+            "$ref": "#/$defs/face_name",
+            "description": "For dxf and svg, which need it: the flat face whose outline the file holds (F-703)."
           },
           "orientation": {
             "enum": [
               "as_modeled",
               "best"
             ],
-            "description": "Default: as_modeled. best: as set_orientation laid the part down; if it did not, the way score_orientations puts first (F-506)."
+            "description": "Default: as_modeled. best: as set_orientation laid the part down; if it did not, the way score_orientations puts first (F-506). Only a step, an stl and a 3mf take it."
           }
         }
       },
@@ -18023,11 +18031,38 @@
           },
           "volume_mm3": {
             "type": "number"
+          },
+          "outline": {
+            "type": "object",
+            "required": [
+              "size_mm",
+              "holes"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "size_mm": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "holes": {
+                "type": "integer"
+              },
+              "thickness_mm": {
+                "type": "number",
+                "description": "Only when the part is the same all the way through behind the face."
+              }
+            },
+            "description": "What a dxf or an svg shows (F-703)."
           }
         }
       },
       "errors": [
         "INVALID_INPUT",
+        "REF_NOT_FOUND",
         "LIMIT_EXCEEDED",
         "WORKER_CRASHED",
         "CHECK_FAILED"

@@ -83,6 +83,13 @@
     "cache_write_tokens": 76531,
     "output_tokens": 2853
   },
+  "car-for-other-programs": {
+    "replies": 4,
+    "input_tokens": 32734,
+    "cache_read_tokens": 23647,
+    "cache_write_tokens": 9087,
+    "output_tokens": 157
+  },
   "car-front-wing": {
     "replies": 12,
     "input_tokens": 282820,

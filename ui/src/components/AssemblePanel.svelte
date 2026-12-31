@@ -8,7 +8,7 @@
   // undo or a build changes under an open form starts that form again, so
   // Apply never writes the old values back.
   import { getContext } from 'svelte';
-  import { elementKind, layoutParameters, mirroredName, standsText, unplaced } from '../lib/assembly';
+  import { ASSEMBLY, elementKind, layoutParameters, mirroredName, standsText, unplaced } from '../lib/assembly';
   import type { CoreState } from '../lib/core-state.svelte';
   import { interfaceWord } from '../lib/interfaces';
   import { t } from '../lib/i18n/index.svelte';
@@ -25,6 +25,7 @@
   import LayoutParameterForm from './LayoutParameterForm.svelte';
   import LoopLift from './LoopLift.svelte';
   import MovingJointForm from './MovingJointForm.svelte';
+  import ExportAnswer from './ExportAnswer.svelte';
   import PanelSection from './PanelSection.svelte';
   import PlaceForm from './PlaceForm.svelte';
   import ScaleForm from './ScaleForm.svelte';
@@ -255,6 +256,13 @@
         {/if}
       </div>
     </PanelSection>
+    {#if core.places.length > 0}
+      <!-- One file with every part where it stands (F-703). -->
+      <div class="share">
+        <ActionButton id="layout.export" variant="text">{t('layout.exportText')}</ActionButton>
+        <ExportAnswer part={ASSEMBLY} />
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -269,6 +277,20 @@
   }
   .rows {
     padding: 0 8px 0 22px;
+  }
+  .share {
+    padding: 0 8px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 6px;
+  }
+  .share > :global(.tb) {
+    min-height: 28px;
+    margin: 0 -8px;
+    padding: 3px 8px;
+    color: var(--accent);
+    text-align: left;
   }
   ul {
     list-style: none;

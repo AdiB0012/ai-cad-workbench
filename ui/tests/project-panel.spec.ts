@@ -329,6 +329,23 @@ test('the list of parts scrolls to what an export says (F-702)', async ({ page }
   await expect(saved('Halo')).toBeInViewport({ ratio: 1 });
 });
 
+test('the panel scrolls to what an export says, after the list of parts did (F-703)', async ({ page }) => {
+  await openProject(page);
+  const saved = (name: string) => section(page, 'Parts').getByText(new RegExp(`^Saved exports/${name}-`));
+  // The list scrolls first and moves what the panel is to show.
+  for (const [id, name] of [
+    ['halo', 'Halo'],
+    ['steering_rack', 'Steering rack'],
+  ] as const) {
+    await command(page, `Select ${name}`);
+    await expect(part(page, id)).toHaveAttribute('aria-pressed', 'true');
+    await panel(page).getByRole('slider').last().scrollIntoViewIfNeeded();
+    await expect(part(page, id)).not.toBeInViewport();
+    await command(page, `Export ${name} STEP`);
+    await expect(saved(name)).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('the panel speaks German (NF-19)', async ({ page }) => {
   await openProject(page, 'gearbox');
   await page.getByRole('button', { name: 'EN', exact: true }).click();

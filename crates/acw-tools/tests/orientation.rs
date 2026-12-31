@@ -198,6 +198,7 @@ fn exported(version: &str) -> Exported {
         bytes: 10,
         triangles: Some(12),
         volume_mm3: Some(1000.0),
+        outline: None,
     }
 }
 
