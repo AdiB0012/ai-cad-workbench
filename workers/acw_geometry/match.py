@@ -2,12 +2,16 @@
 
 A loft needs profiles with the same number of curves, each beside its partner
 in the next profile. The kernel cuts them that way
-(`BRepFill_CompatibleWires`), and for most profiles it does so well. On a flat
-one it fails, for two reasons (ACW-226):
+(`BRepFill_CompatibleWires`), and between profiles with corners it mostly does
+so well. On a round one and on a flat one it does not, for two reasons
+(ACW-226, ACW-229):
 
-- It takes a cut within a tenth of an edge of a corner for the corner itself.
-  The corners of a flat rectangle lie close together as seen from its middle,
-  so two of them end up at one point of a round profile, and it gives up.
+- It takes a cut within a tenth of an edge of a corner for the corner itself,
+  and the seam of a circle for a corner. So a corner of a rectangle whose place
+  on the circle lies near the seam goes to the seam, and the loft leans to that
+  side. Elsewhere the seam makes a side of its own. The corners of a flat
+  rectangle lie close together as seen from its middle, so two of them end up
+  at one point of a round profile, and it gives up.
 - It tells which way round an edge runs from two points near its ends, by the
   way they lie from the middle. On a flat profile that way hardly tells, so
   it gives up, or turns the profile round and the loft twists through itself.
@@ -18,9 +22,14 @@ point goes to the one at the same share of the way round. That holds for any
 profile, however flat, and for one that is not convex, where lines from the
 middle would cross the outline more than once. A corner goes to the corner that
 is clearly beside it, else a new cut meets it. The seam of a circle is no
-corner, so nothing is cut there. This match takes the place of the kernel's
-where that does not count, or where the loft would run through itself on it
-(ACW-228).
+corner, so nothing is cut there.
+
+Where one of the profiles is such a closed curve, this match goes first: the
+loft is as even as its profiles are, with one side for each corner. Between
+profiles that all have corners the kernel's goes first, since it takes each
+corner to a corner however far they lie apart, as from a rectangle that lies to
+one that stands. The other match is there where the first does not count, or
+where the loft would run through itself on it (ACW-228).
 """
 
 from __future__ import annotations
@@ -39,6 +48,8 @@ from OCP.BRepFill import BRepFill_CompatibleWires
 from OCP.BRepTools import BRepTools_WireExplorer
 from OCP.collections import Sequence_TopoDS_Shape
 from OCP.GCPnts import GCPnts_AbscissaPoint
+from OCP.Geom import Geom_BSplineCurve, Geom_Curve, Geom_TrimmedCurve
+from OCP.GeomConvert import GeomConvert
 from OCP.gp import gp_Pnt, gp_Quaternion, gp_Vec
 from OCP.TopAbs import TopAbs_FORWARD, TopAbs_OUT, TopAbs_REVERSED
 from OCP.TopExp import TopExp
@@ -75,9 +86,13 @@ class Matched:
 def matches(wires: Sequence[TopoDS_Wire]) -> Iterator[Matched]:
     """The ways to match closed flat wires that a loft runs through in this
     order, the one to take first."""
+    seam = any(_endless(edges_round(wire)) for wire in wires)
+    if seam:
+        yield _by_length(wires)
     if (kernels := _by_kernel(wires)) is not None:
         yield kernels
-    yield _by_length(wires)
+    if not seam:
+        yield _by_length(wires)
 
 
 def edges_round(wire: TopoDS_Wire) -> list[TopoDS_Edge]:
@@ -88,6 +103,12 @@ def edges_round(wire: TopoDS_Wire) -> list[TopoDS_Edge]:
         out.append(TopoDS.Edge(walk.Current()))
         walk.Next()
     return out
+
+
+def _endless(edges: Sequence[TopoDS_Edge]) -> bool:
+    """Whether a profile is one closed curve that can start anywhere, such as
+    a circle: its seam is no corner."""
+    return len(edges) == 1 and BRep_Tool.Curve_s(edges[0], 0.0, 0.0).IsPeriodic()
 
 
 def outline(edges: Sequence[TopoDS_Edge]) -> tuple[gp_Vec, gp_Vec]:
@@ -179,13 +200,8 @@ class _Ring:
     start: float
 
     @property
-    def smooth(self) -> bool:
-        """One closed curve that can start anywhere, such as a circle."""
-        return len(self.edges) == 1 and BRep_Tool.Curve_s(self.edges[0], 0.0, 0.0).IsPeriodic()
-
-    @property
     def corners(self) -> list[float]:
-        return [] if self.smooth else [(self.start + end) % 1 for end in self.ends[:-1]]
+        return [] if _endless(self.edges) else [(self.start + end) % 1 for end in self.ends[:-1]]
 
 
 def _by_length(wires: Sequence[TopoDS_Wire]) -> Matched:
@@ -349,7 +365,7 @@ def _cut(ring: _Ring, places: Sequence[float]) -> list[tuple[TopoDS_Edge, TopoDS
     each piece with the edge it comes from."""
     edges = ring.edges
     shares = [(place - ring.start) % 1 for place in places]
-    if ring.smooth:
+    if _endless(edges):
         # Its one curve starts at the first cut.
         edges = [_started(edges[0], shares[0])]
         shares = [(share - shares[0]) % 1 for share in shares]
@@ -368,13 +384,25 @@ def _cut(ring: _Ring, places: Sequence[float]) -> list[tuple[TopoDS_Edge, TopoDS
 
 def _started(edge: TopoDS_Edge, share: float) -> TopoDS_Edge:
     """A closed edge that starts at a share of its length."""
-    if share == 0:
+    if not AT_END < share < 1 - AT_END:
+        # Rounding can put a start a last digit before itself.
         return edge
     curve = BRepAdaptor_Curve(edge)
     first, last = _ends(edge, curve)
     at = _parameter(edge, share)
     vertex = corner(curve.Value(at))
-    return _piece(edge, (at, vertex), (at + last - first, vertex))
+    spline = BRep_Tool.Curve_s(edge, 0.0, 0.0)
+    if isinstance(spline, Geom_BSplineCurve):
+        # Past its own seam a spline makes a face the kernel measures wrong,
+        # so it becomes a spline from the new start on.
+        low = min(at, at + last - first)
+        spline = GeomConvert.CurveToBSplineCurve_s(
+            Geom_TrimmedCurve(spline, low, low + abs(last - first)))
+        low, high = spline.FirstParameter(), spline.LastParameter()
+        start, end = (low, high) if last > first else (high, low)
+    else:
+        start, end = at, at + last - first
+    return _along(edge, spline, (start, vertex), (end, vertex))
 
 
 def _pieces(edge: TopoDS_Edge, shares: Sequence[float]) -> list[TopoDS_Edge]:
@@ -395,9 +423,15 @@ def _piece(edge: TopoDS_Edge, start: tuple[float, TopoDS_Vertex],
            end: tuple[float, TopoDS_Vertex]) -> TopoDS_Edge:
     """The piece of the edge's curve from one parameter to another, each with
     its corner. It runs the way the edge does."""
+    return _along(edge, BRep_Tool.Curve_s(edge, 0.0, 0.0), start, end)
+
+
+def _along(edge: TopoDS_Edge, curve: Geom_Curve, start: tuple[float, TopoDS_Vertex],
+           end: tuple[float, TopoDS_Vertex]) -> TopoDS_Edge:
+    """`_piece`, on another curve than the edge's own."""
     low, high = (start, end) if start[0] < end[0] else (end, start)
     build, piece = BRep_Builder(), TopoDS_Edge()
-    build.MakeEdge(piece, BRep_Tool.Curve_s(edge, 0.0, 0.0), TOLERANCE_MM)
+    build.MakeEdge(piece, curve, TOLERANCE_MM)
     build.Add(piece, low[1].Oriented(TopAbs_FORWARD))
     build.Add(piece, high[1].Oriented(TopAbs_REVERSED))
     build.Range(piece, low[0], high[0])

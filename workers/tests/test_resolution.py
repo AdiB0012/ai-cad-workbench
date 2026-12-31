@@ -18,7 +18,9 @@ from OCP.ShapeAnalysis import ShapeAnalysis_Surface
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS_Shape
 from test_blends import edge, fillet
-from test_facets import neck
+from test_facets import square
+from test_loft import through
+from test_profiles import circle
 from test_rebuild import extrude, part, plate, sketch
 
 from acw_geometry import facets, frame
@@ -139,13 +141,14 @@ def test_a_mesh_that_does_not_close_is_made_finer(monkeypatch: pytest.MonkeyPatc
 
 
 def test_a_rounding_the_kernel_makes_roughly_says_how_far_it_strays() -> None:
-    # Beside such a fillet the kernel's own tolerance is 0.05 mm, so the finest
+    # Beside such a fillet the kernel's own tolerance is 0.08 mm, so the finest
     # mesh cannot keep to 0.01 mm, and the answer does not say that it does.
-    request = part(*neck(fillet("rim", [edge("top", ["l.end", "l.side[e_right]"], "all")], 2.0)))
+    request = part(*through([square(20), [circle("c", [0, 0], 16)]], 20.0),
+                   fillet("rim", [edge("top", ["l.end", "l.side[e_right]"], "all")], 1.5))
     [fine, coarse] = export_sizes({**request, "resolutions": [asked(FINEST), asked(COARSE)]})["sizes"]
     shape = body(request)
     followed(shape)
-    assert farthest_mm(shape) <= fine["max_error_mm"]
+    assert FINEST.max_error_mm < farthest_mm(shape) <= fine["max_error_mm"]
     assert coarse["max_error_mm"] == COARSE.max_error_mm
 
 
