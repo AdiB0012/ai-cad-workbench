@@ -333,6 +333,10 @@ struct Move<'a> {
 impl Move<'_> {
     fn applied(&self, table: &FitTable) -> FitTable {
         let mut moved = table.clone();
+        if self.value == FitValue::HoleShrink {
+            moved.hole_shrink_even_mm =
+                step(table.hole_shrink_even_mm + self.next - table.hole_shrink_mm);
+        }
         *self.value.slot(&mut moved) = self.next;
         // The user's own print shows the value now (F-904).
         moved.not_measured.remove(&self.value);
@@ -347,9 +351,14 @@ impl Move<'_> {
 /// features reported on it agree: one that fits, or that is off the other
 /// way, keeps it where it is. It moves by one step of the coupon, or by
 /// what the measured features lost beyond what the table assumes, their
-/// mean, when that is more. A step of the hole shrink is one of the
-/// coupon's 6 mm hole; the others follow its curve
-/// ([`FitTable::hole_shrink_at_mm`]). A corrected default table is
+/// mean, when that is more. The hole shrink moves as much at every size
+/// ([`FitTable::hole_shrink_even_mm`]), so the features reported on get what
+/// a correction of their part would give them, and the other holes no more
+/// than that. That is how a slicer corrects holes from a tolerance test: "holes
+/// in objects will expand or contract in the XY plane by the configured
+/// value" (OrcaSlicer, "X-Y hole compensation",
+/// <https://www.orcaslicer.com/wiki/print_settings/quality/quality_settings_precision>,
+/// read 2026-12-31). A print of one hole says nothing about the curve. A corrected default table is
 /// [`Calibration::Corrected`]: one print measures one of its values, not
 /// the whole table. A corrected calibration stays calibrated.
 pub fn correct_table(table: &FitTable, reports: &[Reported]) -> Result<TableCorrection, Error> {
@@ -407,7 +416,7 @@ pub fn correct_table(table: &FitTable, reports: &[Reported]) -> Result<TableCorr
                 .basis
                 .measured_change(report.verdict, report.measured_mm)
                 .map_err(|e| at(&report.feature, e))?;
-            measured.extend(by.map(|by| in_table(value, report.basis.at_mm, by)));
+            measured.extend(by);
         }
         let mean = measured.iter().sum::<f64>() / measured.len().max(1) as f64;
         let (least, most) = first.basis.limits();
@@ -480,19 +489,6 @@ fn at(feature: &str, err: Error) -> Error {
     }
 }
 
-/// What the table holds for `value` when a feature of size `at_mm` is to
-/// have `per_side_mm` of it. The table keeps the hole shrink of the
-/// coupon's 6 mm hole, and other sizes follow the curve of
-/// [`FitTable::hole_shrink_at_mm`].
-fn in_table(value: FitValue, at_mm: f64, per_side_mm: f64) -> f64 {
-    match value {
-        FitValue::HoleShrink => {
-            per_side_mm * hole_compensation_mm(COUPON.peg_mm) / hole_compensation_mm(at_mm)
-        }
-        FitValue::Press | FitValue::Sliding | FitValue::Loose => per_side_mm,
-    }
-}
-
 impl FitTable {
     /// The table as one corrected feature reads it: `value` gives a
     /// feature of size `at_mm` exactly `per_side_mm`. Only that feature is
@@ -500,7 +496,15 @@ impl FitTable {
     /// it is never kept.
     pub fn with_value(&self, value: FitValue, at_mm: f64, per_side_mm: f64) -> Self {
         let mut table = self.clone();
-        *value.slot(&mut table) = in_table(value, at_mm, per_side_mm);
+        *value.slot(&mut table) = match value {
+            // The table keeps the shrink of the coupon's 6 mm hole, and
+            // other sizes follow [`FitTable::hole_shrink_at_mm`].
+            FitValue::HoleShrink => {
+                table.hole_shrink_even_mm = 0.0;
+                per_side_mm * hole_compensation_mm(COUPON.peg_mm) / hole_compensation_mm(at_mm)
+            }
+            FitValue::Press | FitValue::Sliding | FitValue::Loose => per_side_mm,
+        };
         table.not_measured.remove(&value);
         table
     }

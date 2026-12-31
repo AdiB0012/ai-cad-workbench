@@ -5466,6 +5466,8 @@
   "warning.swap.noScrew.text": "Kein Loch des Teils passt zu den Befestigungslöchern von {feature}.",
   "warning.swap.inTheWay.label": "Teil im Weg",
   "warning.swap.inTheWay.text": "Das Teil ist noch da, wo {feature} hinkommt: {piece}. Machen Sie die Öffnung dort größer.",
+  "warning.swap.tight.label": "Öffnung zu eng",
+  "warning.swap.tight.text": "{feature} passt nicht hinein: Das Teil ragt {mm} mm hinein ({piece}). Gedruckte Öffnungen werden etwas enger als gezeichnet. Machen Sie diese also weiter als {feature}, mit etwas Spiel.",
   "warning.swap.hits.label": "Stößt an",
   "warning.swap.hits.text": "{feature} ragt {mm} mm in {other} hinein.",
   "warning.swap.close.label": "Zu nah",

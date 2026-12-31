@@ -825,6 +825,8 @@ export interface SlotView {
   brought_by: string | null;
   /** While it waits: what a part holds that would do for it, and why that is not in it. */
   beside: BesideView | null;
+  /** Why the component that was put into it by itself is not in its place any more: moved in Balance, for one. */
+  moved: Pick<BesideView, 'why' | 'off_mm'> | null;
   /** The component of the library the layout proposes, by its id. */
   proposed: string | null;
   /** Its place as `place_part@1` takes it, without the component. */

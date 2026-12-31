@@ -374,6 +374,21 @@ def test_what_stands_where_the_body_goes_is_measured_on_both_sides_of_the_face()
     assert meets(battery, on=TRAY)["in_the_way_mm3"] == {}
 
 
+@pytest.mark.parametrize(("wide", "tight", "blocked"), [
+    (28.4, None, False), (28.0, None, False), (27.9, 0.05, False), (27.7, 0.15, False), (27.4, None, True)])
+def test_a_pocket_narrower_than_the_can_is_too_tight(wide: float, tight: float | None, blocked: bool) -> None:
+    # The motor, 28 mm across, in a pocket of a block (ACW-270).
+    tray = [sketch("ring", [circle("r", 0.0, 0.0, 40.0)]), extrude("plate", "ring", 20.0),
+            hole("can", [("a", 0.0, 0.0)], wide, 14.0)]
+    bore = {**hole("bore", [("a", 0.0, 0.0)], 9.0, on="plate.start"), "component": "c",
+            "points": [{"id": "shaft", "at_mm": [0.0, 0.0]}]}
+    params = part(*tray, component(MOTOR, on={"face": "can[a].floor"}), bore)
+    measure = {"what": "mounting", "component": "c", "pins_mm": {}}
+    found = query({**params, "measure": measure})["mounting"]
+    assert found["tight_mm"] == ({} if tight is None else {"body": pytest.approx(tight)})
+    assert set(found["in_the_way_mm3"]) == ({"body"} if blocked else set())
+
+
 def test_what_fits_snugly_is_not_in_the_way() -> None:
     # A tube with the can's own diameter round the motor, which stands on the
     # floor of it.

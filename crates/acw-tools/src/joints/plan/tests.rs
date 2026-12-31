@@ -55,6 +55,7 @@ fn lying(up: [f64; 3], top: f64) -> Lying {
             sliding_mm: 0.2,
             loose_mm: 0.4,
             hole_shrink_mm: 0.0,
+            hole_shrink_even_mm: 0.0,
             not_measured: Default::default(),
         },
         fit: FitClass::Sliding,
@@ -285,7 +286,7 @@ fn a_cut_with_a_leg_is_no_strip() {
         let pieces = Pieces::new(vec![section]);
         assert!(pieces.strip.is_none());
         let thickness = pieces.cut.thickness(None);
-        assert!((thickness - 5.7).abs() < 0.1, "{thickness}");
+        assert!((thickness - 6.0).abs() < 1e-9, "{thickness}");
         let fitting: Vec<&str> = Kind::ALL
             .into_iter()
             .filter(|k| pieces.joint(*k).is_ok())

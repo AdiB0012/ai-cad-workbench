@@ -142,6 +142,16 @@ describe('a project that starts from a layout', () => {
     expect(state.places.map((place) => place.place)).toEqual(['battery']);
   });
 
+  it('says how far a component was moved out of its place, and keeps it there', async () => {
+    const { state } = await started();
+    const slot = () => state.layout!.slots.find((one) => one.id === 'battery')!;
+    const { tool, input } = fillCall(slot(), slot().proposed!);
+    expect((await state.edit(tool, input, 'Put in'))?.error).toBeNull();
+    expect(slot().moved).toBeNull();
+    expect((await state.edit('nudge_part', { place: 'battery', by_mm: [119, 0, 0] }, 'Forward'))?.error).toBeNull();
+    expect(slot()).toMatchObject({ component: slot().proposed, moved: { why: 'off', off_mm: 119 } });
+  });
+
   it('shows a place as full when a part brings its component along', async () => {
     const { state } = await started();
     const slot = () => state.layout!.slots.find((one) => one.id === 'battery')!;

@@ -16,8 +16,8 @@ each what it is:
 - an **overhang** is any other: something of it has nothing to be drawn to.
 
 A ledge too narrow to need support is no roof at all: `ledges.py` tells it by
-how far it juts out. An island and the top of a hole stay what they are,
-however narrow.
+how far it juts out. So is the top of a hole that shallow, such as an engraved
+badge on a wall. An island stays one, however narrow.
 
 It works on the part's skin (`skin.py`), +Z up, with the plate at the
 part's lowest point. The numbers it goes by come from the core (AD-04): the
@@ -412,11 +412,11 @@ class _Pieces:
             size = 0.0
             if bool(first[skin.weld[skin.corners[triangles]]][steep].any()):
                 kind = "island"
+            elif int(numbers[i]) in narrow and all(skin.faces[f].covered for f in faces):
+                continue
             elif (around := self._hole(faces)) is not None:
                 kind, size = "hole", max(skin.faces[f].hollow_d_mm for f in around)
                 faces = around
-            elif int(numbers[i]) in narrow and all(skin.faces[f].covered for f in faces):
-                continue
             elif (span := span_of(self.lines.ends[of], self.lines.held[of], hang.max_ledge_mm)) is not None:
                 kind, size = "bridge", span
             yield Roof(kind, size, angle, tuple(int(f) for f in faces), triangles)

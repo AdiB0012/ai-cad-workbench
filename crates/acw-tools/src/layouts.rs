@@ -577,8 +577,8 @@ fn warning(rule: &str, miss: &Miss) -> Warning {
 }
 
 /// What `get_model_summary@1` says of the layout: its slots, each with the
-/// component in it, or a part that holds one beside it, or the one that is
-/// proposed, and its rules, each with what is wrong with it. In `short`, the
+/// component in it, and whether that one was moved out of its place, or a part
+/// that holds one beside it, or the one that is proposed, and its rules, each with what is wrong with it. In `short`, the
 /// names of the slots alone.
 pub(crate) fn summary(model: &ProjectState, short: bool) -> Value {
     let layout = model.layout();
@@ -593,6 +593,7 @@ pub(crate) fn summary(model: &ProjectState, short: bool) -> Value {
         .collect();
     let values = model.params().evaluate();
     let beside = layout.beside(model, &values);
+    let moved = layout.moved(model, &values);
     let slots: BTreeMap<&str, Value> = layout
         .slots
         .iter()
@@ -607,6 +608,9 @@ pub(crate) fn summary(model: &ProjectState, short: bool) -> Value {
             }
             if let Some(component) = slot.holds(model) {
                 line["component"] = json!(component);
+                if let Some(why) = moved.get(slot.id.as_str()) {
+                    line["moved"] = json!(why.to_string());
+                }
             } else if let Some((it, _)) = layout.brings(&slot.id, model, &values) {
                 line["component"] = json!(it.component);
                 line["in"] = json!(it.part);

@@ -176,6 +176,19 @@ def test_a_ceiling_over_many_posts_counts_by_how_far_it_is_from_the_next(apart: 
     assert hangs(features) == over
 
 
+@pytest.mark.parametrize(("deep", "hole"), [(0.6, False), (0.8, False), (0.81, True), (3.0, True)])
+def test_a_round_badge_cut_into_a_wall_counts_by_its_depth(deep: float, hole: bool) -> None:
+    # A round logo, 15 mm across, engraved into the front of a standing block.
+    badge = block(sketch("b", [circle("rim", 20, 15, 15)], plane="XZ"),
+                  extrude("badge", "b", deep, operation="cut"))
+    answer = checked(badge)
+    assert found(answer) == ({"horizontal_hole": ["badge.side[rim]"]} if hole else {})
+    assert answer["overhang"]["angle_deg"] <= 45.0 + 1e-6
+    # The hole in the middle of a shallow seat is still judged by itself.
+    seat = checked([*badge, *bore("bore", [circle("h", 20, 15, 8)])])
+    assert set(found(seat)["horizontal_hole"]) == {"bore.side[h]", *(["badge.side[rim]"] if hole else [])}
+
+
 def test_what_starts_in_mid_air_stays_an_island_however_small() -> None:
     drop = block(*bore("tunnel", rect("t", 5, -1, 14, 20)),
                  sketch("b", [circle("c", 10, -10, 0.5)], offset_mm=19.5), extrude("drop", "b", 5.0, "add"))

@@ -10,7 +10,6 @@ import {
   knows,
   mockPoints,
   sameTable,
-  shrinkAt,
   sizeChanges,
   um,
   type Corrections,
@@ -18,6 +17,7 @@ import {
   type Library,
   type MockPoint,
   type Pins,
+  type Shrink,
 } from './mock-calibration';
 import type {
   CorrectionMeasure,
@@ -280,7 +280,7 @@ function tableChange(
   if (kept && !sameTable(kept, base)) {
     return { why: 'the library holds another fit table for this printer and material: move the project to it first, then print again' };
   }
-  const table: FitTableView = { ...base, corrected: !base.calibrated, not_measured: { ...base.not_measured } };
+  const table: FitTableView & Shrink = { ...base, corrected: !base.calibrated, not_measured: { ...base.not_measured } };
   const values: FitTableCorrection['values'] = [];
   const corrects: string[] = [];
   const leaves: FitTableCorrection['leaves'] = [];
@@ -302,16 +302,17 @@ function tableChange(
       leaves.push(...wrong.map(({ point }) => ({ feature: point.feature, why })));
       continue;
     }
-    // The table keeps the shrink of the coupon's 6 mm hole, so a loss at another size is scaled to it.
     const lost = wrong.flatMap(({ row, point }) => {
       const more = lostMore(row, point, base);
-      return more === 0 ? [] : [value === 'hole_shrink' ? more / shrinkAt({ hole_shrink_mm: 1 }, point.bare) : more];
+      return more === 0 ? [] : [more];
     });
     const mean = lost.reduce((a, b) => a + b, 0) / Math.max(1, lost.length);
     const was_mm = base[`${value}_mm`];
     const now_mm = um(Math.max(0, was_mm + (first.row.fit === 'too_tight' ? 1 : -1) * Math.max(STEP_MM, mean)));
     values.push({ value, was_mm, now_mm });
     table[`${value}_mm`] = now_mm;
+    // Every hole gets as much more, whatever its size.
+    if (value === 'hole_shrink') table.hole_shrink_even_mm = um((table.hole_shrink_even_mm ?? 0) + now_mm - was_mm);
     // The user's own print shows the value now.
     delete table.not_measured[value];
     corrects.push(...wrong.map(({ point }) => point.feature));

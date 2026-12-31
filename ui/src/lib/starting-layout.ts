@@ -28,7 +28,7 @@ export function fillCall(slot: Pick<SlotView, 'input'>, component: string): Edit
   return { tool: 'place_part', input: { ...slot.input, component } };
 }
 
-/** Why a component that a part holds is not in the slot it could fill, in a sentence. */
+/** Why a component is not in the place that a slot has for it, in a sentence: one that a part holds, or one that was moved. */
 export function besideText({ why, off_mm }: Pick<BesideView, 'why' | 'off_mm'>): string {
   // Less than shows is not nothing.
   return why === 'off' ? t('layouts.beside.off', { off: mm(Math.max(off_mm ?? 0, 0.01)) }) : t(`layouts.beside.${why}`);

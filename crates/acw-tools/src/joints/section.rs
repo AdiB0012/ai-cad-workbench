@@ -159,34 +159,68 @@ impl Section {
         self.edges().map(|(a, b)| len(sub(b, a))).sum()
     }
 
+    /// For each border 1 where it goes round material, and -1 where it goes
+    /// round a hole in it.
+    fn signs(&self) -> Vec<f64> {
+        let within = |i: usize, p: P| {
+            let round = self.loops.iter().enumerate().filter(|(j, other)| {
+                *j != i
+                    && Self {
+                        loops: vec![(*other).clone()],
+                    }
+                    .inside(p)
+            });
+            round.count() % 2 == 1
+        };
+        self.loops
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                if line.first().is_some_and(|p| within(i, *p)) {
+                    -1.0
+                } else {
+                    1.0
+                }
+            })
+            .collect()
+    }
+
     /// The area of the material: each border's own area, less where it lies
     /// inside another.
     pub fn area(&self) -> f64 {
-        let mut total = 0.0;
-        for (i, line) in self.loops.iter().enumerate() {
-            let twice: f64 = line
-                .iter()
-                .zip(line.iter().cycle().skip(1))
-                .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
-                .sum();
-            let within = line.first().is_some_and(|p| {
-                self.loops
+        self.loops
+            .iter()
+            .zip(self.signs())
+            .map(|(line, sign)| {
+                let twice: f64 = line
                     .iter()
-                    .enumerate()
-                    .filter(|(j, other)| {
-                        *j != i
-                            && Self {
-                                loops: vec![(*other).clone()],
-                            }
-                            .inside(*p)
-                    })
-                    .count()
-                    % 2
-                    == 1
-            });
-            total += (twice / 2.0).abs() * if within { -1.0 } else { 1.0 };
+                    .zip(line.iter().cycle().skip(1))
+                    .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+                    .sum();
+                (twice / 2.0).abs() * sign
+            })
+            .sum()
+    }
+
+    /// How thick the walls are, where the material is walls of one
+    /// thickness, and how long they are together.
+    ///
+    /// Half the borders is the walls' length and what their ends and corners
+    /// add. For walls that meet square that is one thickness for each piece
+    /// of the material, such as the two ends of an L, a U or a T, less one
+    /// for each hole in it: a closed tube has no ends. So the thickness `t`
+    /// solves `area = t x (half - t x (pieces - holes))`. Round and slanted
+    /// corners come out close to it.
+    fn walls(&self) -> (f64, f64) {
+        let half = self.border_length() / 2.0;
+        if half <= 0.0 {
+            return (0.0, 0.0);
         }
-        total
+        let ends: f64 = self.signs().iter().sum();
+        let area = self.area();
+        let root = (half * half - 4.0 * ends * area).max(0.0).sqrt();
+        let thick = 2.0 * area / (half + root);
+        (thick, half - ends * thick)
     }
 
     /// The corners of the smallest convex outline round the borders, in
@@ -474,26 +508,16 @@ impl Cut {
         best.map(|(_, origin, e, length)| (origin, e, length))
     }
 
-    /// How thick the walls are: the strip's own thickness, or what a wall
-    /// with this area and these borders has on average.
+    /// How thick the walls are: the strip's own thickness, or what walls
+    /// with this area and these borders have.
     pub fn thickness(&self, strip: Option<&Strip>) -> f64 {
-        match strip {
-            Some(strip) => strip.thickness,
-            None => {
-                let border = self.a.border_length();
-                if border > 0.0 {
-                    2.0 * self.a.area() / border
-                } else {
-                    0.0
-                }
-            }
-        }
+        strip.map_or_else(|| self.a.walls().0, |s| s.thickness)
     }
 
-    /// How long the seam is: a strip's length, or half the borders, which
-    /// run along both sides of a wall.
+    /// How long the seam is: a strip's length, or that of the walls, along
+    /// their middle.
     pub fn seam(&self, strip: Option<&Strip>) -> f64 {
-        strip.map_or_else(|| self.a.border_length() / 2.0, |s| s.length)
+        strip.map_or_else(|| self.a.walls().1, |s| s.length)
     }
 
     /// Places along the borders of the first face, about every `step`, with
@@ -744,7 +768,8 @@ mod tests {
         ]);
         assert!(tube.strip().is_none());
         assert!((tube.a.area() - (60.0 * 40.0 - 56.0 * 36.0)).abs() < 1e-9);
-        assert!((tube.thickness(None) - 2.0).abs() < 0.1);
+        assert!((tube.thickness(None) - 2.0).abs() < 1e-9);
+        assert!((tube.seam(None) - 192.0).abs() < 1e-9);
         let walls = tube.walls(4.0);
         assert!(walls.len() > 60);
         for wall in &walls {
@@ -753,6 +778,44 @@ mod tests {
         }
         let thin = walls.iter().filter(|w| (w.thick - 2.0).abs() < 1e-3);
         assert!(thin.count() > 50);
+    }
+
+    /// ACW-270: the walls of a tub open at the top are 3 mm thick, not 2.95,
+    /// and its seam does not count their ends. A rib across it, walls that
+    /// close round two rooms and a solid block come out right as well.
+    #[test]
+    fn walls_that_end_or_meet_are_as_thick_as_they_are() {
+        let tub = vec![
+            [0.0, 0.0],
+            [100.0, 0.0],
+            [100.0, 35.0],
+            [97.0, 35.0],
+            [97.0, 3.0],
+            [3.0, 3.0],
+            [3.0, 35.0],
+            [0.0, 35.0],
+        ];
+        let ribbed = vec![
+            rect(0.0, 0.0, 100.0, 35.0),
+            rect(3.0, 3.0, 48.5, 32.0),
+            rect(51.5, 3.0, 97.0, 32.0),
+        ];
+        let two = vec![
+            rect(0.0, 0.0, 60.0, 3.0),
+            rect(0.0, 20.0, 60.0, 23.0),
+        ];
+        let block = vec![rect(0.0, 0.0, 40.0, 40.0)];
+        for (loops, thick, long) in [
+            (vec![tub], 3.0, 164.0),
+            (ribbed, 3.0, 287.0),
+            (two, 3.0, 120.0),
+            (block, 40.0, 40.0),
+        ] {
+            let cut = cut(loops);
+            let (is, runs) = (cut.thickness(None), cut.seam(None));
+            assert!((is - thick).abs() < 1e-6, "{is} for {thick}");
+            assert!((runs - long).abs() < 1e-6, "{runs} for {long}");
+        }
     }
 
     #[test]

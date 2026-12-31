@@ -156,6 +156,10 @@ function swapNote({ code, part = '', feature: id = '', reference = '', mm }: Too
       const piece = `swap.piece.${reference}`;
       return say('warn', t('warning.swap.inTheWay.label'), t('warning.swap.inTheWay.text', { ...names, piece: t(isMessageKey(piece) ? piece : 'swap.piece.body') }));
     }
+    case 'SWAP_TIGHT': {
+      const piece = `swap.piece.${reference}`;
+      return say('warn', t('warning.swap.tight.label'), t('warning.swap.tight.text', { ...names, piece: t(isMessageKey(piece) ? piece : 'swap.piece.body') }));
+    }
     case 'SWAP_HITS':
       return mm === undefined
         ? say('warn', t('warning.swap.close.label'), t('warning.swap.close.text', names))

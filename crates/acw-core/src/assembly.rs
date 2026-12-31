@@ -457,8 +457,10 @@ pub(crate) fn named_face<'a>(state: &'a ProjectState, part: &str, face: &'a str)
 }
 
 /// Where the part at the place `id` stands, without its rebuild, seen from
-/// what it stands on, after where that is. A face of its own that holds it comes from the rebuild, which
-/// needs `what`, such as `interface "mount"`, first: the message says so.
+/// what it stands on, after where that is. Where a face of its own holds it,
+/// that has to be a flat end of an extrusion ([`Drawn::face`]). Any other
+/// face comes from the rebuild, which needs `what`, such as
+/// `interface "mount"`, first: the message says so.
 pub(crate) fn unbuilt(
     state: &ProjectState,
     values: &Evaluation,
@@ -468,18 +470,38 @@ pub(crate) fn unbuilt(
     let held = state
         .placement(id)
         .ok_or_else(|| format!("there is no place {id:?}"))?;
-    if let Some(face) = held.held(state).face() {
-        return Err(format!(
-            "{} is held at {id:?} by its own face {face:?}, whose place comes after the holes; \
-             hold it by its origin or one of its axes, so that the app knows where {what} lies \
-             in it",
-            held.part
-        ));
-    }
-    let anchor = held
-        .anchored(id, state, None)
-        .map_err(|err| err.to_string())?;
+    let anchor = match held.face_in(state) {
+        None => held
+            .anchored(id, state, None)
+            .map_err(|err| err.to_string())?,
+        Some(face) => drawn_anchor(state, values, held, face).ok_or_else(|| {
+            format!(
+                "{part} stands on its face {face:?}, and only a build tells where that one lies, \
+                 while {what} is needed for the build; hold {part} by its origin, by one of its \
+                 axes, or by a flat end of an extrusion",
+                part = held.part
+            )
+        })?,
+    };
     held_by(held, id, state, values, &anchor).map_err(|err| err.to_string())
+}
+
+/// The plane of the face `face` that holds the part of the place `held`, in
+/// the part's own space, where that can be told without a rebuild.
+fn drawn_anchor(
+    state: &ProjectState,
+    values: &Evaluation,
+    held: &Placement,
+    face: &str,
+) -> Option<Frame> {
+    let part = state.part(&held.held(state).part)?;
+    let lies = Drawn::new(part, values).face(face)?;
+    Some(Frame {
+        kind: FrameKind::Plane,
+        point: lies.origin,
+        direction: Some(lies.normal),
+        size: None,
+    })
 }
 
 /// As [`unbuilt`], for a part that is held by `anchor` at its place `held`.
@@ -501,21 +523,7 @@ fn held_by(
 /// be told without its rebuild: also where a flat end of an extrusion holds
 /// it ([`Drawn::face`]).
 pub(crate) fn standing(state: &ProjectState, values: &Evaluation, id: &str) -> Option<Pose> {
-    let held = state.placement(id)?;
-    let anchor = match held.face_in(state) {
-        None => held.anchored(id, state, None).ok()?,
-        Some(face) => {
-            let part = state.part(&held.held(state).part)?;
-            let lies = Drawn::new(part, values).face(face)?;
-            Frame {
-                kind: FrameKind::Plane,
-                point: lies.origin,
-                direction: Some(lies.normal),
-                size: None,
-            }
-        }
-    };
-    let (base, pose) = held_by(held, id, state, values, &anchor).ok()?;
+    let (base, pose) = unbuilt(state, values, id, "its place").ok()?;
     Some(base.then(&pose))
 }
 

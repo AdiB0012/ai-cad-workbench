@@ -180,6 +180,9 @@ pub(crate) enum Wrong {
     NoScrew { far_mm: Option<f64> },
     /// So much of the part is where a piece of the component is.
     InTheWay { piece: &'static str, mm3: f64 },
+    /// The part reaches `mm` into a piece of the component that does not
+    /// give, as a pocket drawn narrower than a motor's can does.
+    Tight { piece: &'static str, mm: f64 },
     /// What it takes to say so is missing.
     Unknown(String),
 }
@@ -235,6 +238,12 @@ impl std::fmt::Display for Wrong {
                 let stands = stands.map_or("component goes", |(_, stands)| stands);
                 write!(f, "{mm3:.1} mm³ of the part are where the {stands}")
             }
+            Self::Tight { piece, mm: into } => write!(
+                f,
+                "the part reaches {} into its {piece}: nothing there gives, and a printed \
+                 opening comes out narrower than drawn, so it has to be wider than the {piece}",
+                mm(*into)
+            ),
             Self::Unknown(why) => f.write_str(why),
         }
     }
@@ -524,6 +533,10 @@ struct Met {
     /// How much of the part is where the component's body, ears, boss and
     /// shaft are.
     in_the_way_mm3: BTreeMap<String, f64>,
+    /// How far the part reaches into its body, ears, boss or housing, where
+    /// that is too little to be in the way.
+    #[serde(default)]
+    tight_mm: BTreeMap<String, f64>,
 }
 
 impl Met {
@@ -559,6 +572,10 @@ impl Met {
         }
         for (what, volume) in other.in_the_way_mm3 {
             *self.in_the_way_mm3.entry(what).or_default() += volume;
+        }
+        for (what, reach) in other.tight_mm {
+            let own = self.tight_mm.entry(what).or_default();
+            *own = own.max(reach);
         }
     }
 }
@@ -657,6 +674,8 @@ fn judge(
             && mm3 > ROOM_MM3
         {
             wrong.push(Wrong::InTheWay { piece, mm3 });
+        } else if let Some(mm) = found.tight_mm.get(piece).copied() {
+            wrong.push(Wrong::Tight { piece, mm });
         }
     }
     if !wrong.is_empty() {

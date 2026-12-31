@@ -1414,6 +1414,34 @@ fn a_motor_mount_brings_the_motor_of_its_slot() {
     assert_eq!(held(&bench, "motor").as_deref(), Some(MOTOR));
 }
 
+/// A battery that was moved to bring the weight forward keeps its slot, and
+/// the slot says how far it is from there.
+#[test]
+fn a_component_that_was_moved_out_of_its_slot_says_so() {
+    for id in [RC_CAR, SUSPENSION_CAR] {
+        let mut bench = Bench::started_from(id);
+        let slots = bench.state().layout().slots.clone();
+        let proposed = slots.iter().filter(|slot| slot.proposed.is_some());
+        let ids: Vec<&str> = proposed.map(|slot| slot.id.as_str()).collect();
+        bench.filled(&ids);
+        let moved = |bench: &Bench| {
+            let values = bench.state().params().evaluate();
+            let moved = bench.state().layout().moved(bench.state(), &values);
+            let told = moved.iter().map(|(id, why)| (id.to_string(), why.to_string()));
+            told.collect::<Vec<_>>()
+        };
+        assert_eq!(moved(&bench), [], "{id}");
+        let ahead = json!({ "place": "battery", "by_mm": [119, 0, 0] });
+        bench.done("nudge_part", ahead);
+        let says = "it stands 119 mm beside the slot".to_string();
+        assert_eq!(moved(&bench), [("battery".to_string(), says.clone())]);
+        let summary = bench.done("get_model_summary", json!({})).measure;
+        let battery = &summary["layout"]["slots"]["battery"];
+        assert_eq!(battery["moved"], says);
+        assert!(battery["component"].is_string());
+    }
+}
+
 /// F-413, "the assistant reads the layout by tool".
 #[test]
 fn the_summary_shows_the_slots_and_the_rules() {

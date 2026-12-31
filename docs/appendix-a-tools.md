@@ -546,6 +546,7 @@ A component is a bought part to design around: a motor, a servo, a speed control
   | `SWAP_SCREW_LONG` | A screw ends on the ground of the thread before it holds |
   | `SWAP_EDGE` | Less of the part is left beside a hole than a wall needs |
   | `SWAP_IN_THE_WAY`, `SWAP_HITS` | Its own part, or something else, is where it goes |
+  | `SWAP_TIGHT` | The opening for its body, ears, boss or housing is narrower than it, by up to 0.2 mm a side |
   | `SWAP_KEEPS_FREE`, `SWAP_NO_ROOM` | Something lies in a zone it keeps free, or it is too large for its space |
   | `SWAP_SHAFT_SHORT`, `SWAP_LENGTH` | Its shaft comes out less far, or its two ends cannot be as far apart |
   | `SWAP_KEPT`, `SWAP_RESET`, `SWAP_NOT_REMADE` | What the user changed by hand stays, or went back to what the new one needs, or the ready-made part is not made for the new one |
@@ -787,7 +788,7 @@ A version keeps the design of the whole project, and a variant is another idea t
 A layout is a proven arrangement that a new project starts from (F-413). What one holds, and how its rules are checked, is in the architecture, "Layouts to start from". A layout brings no part, so no geometry is built.
 
 - **`start_layout`** gives an empty project its parameters, its skeleton, the slots, the interfaces, the rules, the scale and the project plan with its open questions, as one undo step. It is `never_ai`: what a project starts from is the user's choice, in "New project". `language` picks the language of the names, reasons and questions, which are the user's to edit from then on. A project that holds anything already is `INVALID_INPUT` at `layout`, and so is one without a manufacturing target, since the fits come from it.
-- **The assistant reads it** in `get_model_summary`, as `layout`: each slot with its place and the component in it, or the one that is proposed, and each rule in a sentence. A broken rule says what is wrong, and one that was let go of says why. The rest is in the parameters, the skeleton, the interfaces and the plan. `place_part` fills a slot when its place is named like the slot (F-404). A slot whose component a part brings along names that part as `in`. An empty one that a part holds a component beside has `beside` in place of the proposal: which component, in which part, and why it is not in the slot.
+- **The assistant reads it** in `get_model_summary`, as `layout`: each slot with its place and the component in it, or the one that is proposed, and each rule in a sentence. A broken rule says what is wrong, and one that was let go of says why. The rest is in the parameters, the skeleton, the interfaces and the plan. `place_part` fills a slot when its place is named like the slot (F-404). A slot whose component a part brings along names that part as `in`. An empty one that a part holds a component beside has `beside` in place of the proposal: which component, in which part, and why it is not in the slot. One whose own component was moved out of its place has `moved`, which says how far.
 - **What follows from a filled slot** comes with the change that fills it, whichever tool makes it (ACW-247). Each is a warning in the answer, and `reference` names the slot unless it says otherwise:
 
   | Code | What it says |

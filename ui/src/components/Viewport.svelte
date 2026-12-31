@@ -959,7 +959,8 @@
    * looks now (F-205). Without a ghost they are those that hide a part the
    * model shows for the first time, in Design mode: there it lies among the
    * others, and not where it belongs. So do the parts of a change that was
-   * kept just now, whose ghost may have shown another size than they got.
+   * kept just now, whose ghost may have shown another size than they got, and
+   * one that the search or a finding brings near, which `made` names too.
    */
   function stepAside(current: ViewportScene, made: string[] = []): void {
     if (sceneMode !== view.mode) return;
@@ -1752,9 +1753,11 @@
         if (keys.size === 0) return;
         current.frameBodies(keys);
         framing.move();
+        stepAside(current, [focus.part]);
       } else if (current.frameFaces(facesNamed(meant(shownStands()), focus.part, focus.faces), focus.card)) {
         view.focus = null;
         framing.move();
+        stepAside(current, [focus.part]);
       }
     });
   });
