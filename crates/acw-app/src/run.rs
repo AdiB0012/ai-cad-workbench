@@ -67,7 +67,7 @@ pub struct RunView {
     pub plan: u64,
     pub state: RunState,
     /// Why it waits though stages are left: `stopped`, `failed` when the
-    /// provider did, or `limit`.
+    /// provider did, `limit`, or `closed` when the project closed meanwhile.
     pub pause: Option<&'static str>,
     /// The limit it reached.
     pub limit: Option<ReachedView>,
@@ -150,6 +150,7 @@ pub fn view(run: &Run, chat: &Conversation, ties: &Ties) -> RunView {
             Pause::Stopped => "stopped",
             Pause::Failed => "failed",
             Pause::Limit(_) => "limit",
+            Pause::Closed => "closed",
         }),
         limit: match &run.pause {
             Some(Pause::Limit(limit)) => Some(reached(limit)),

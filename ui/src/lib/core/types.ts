@@ -3810,10 +3810,10 @@ export interface RunStage {
 export interface ChatRun {
   /** The reply that proposed the plan. */
   plan: number;
-  /** `lost`: the project closed before the user decided. */
-  state: 'working' | 'waiting' | 'decided' | 'lost';
-  /** Why it waits though stages are left. `failed`: the provider did. */
-  pause: 'stopped' | 'failed' | 'limit' | null;
+  /** `lost`: the project closed before the user decided. `outdated`: and its files are other ones now than its stages were built on. */
+  state: 'working' | 'waiting' | 'decided' | 'lost' | 'outdated';
+  /** Why it waits though stages are left. `failed`: the provider did. `closed`: the project closed while a stage was under way. */
+  pause: 'stopped' | 'failed' | 'limit' | 'closed' | null;
   limit: ChatReached | null;
   limits: RunLimits;
   tokens: number;

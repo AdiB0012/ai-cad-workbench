@@ -16,7 +16,10 @@
 //! What was under way when the project closed is over once the conversation is
 //! read back: the reply says so, a call that waited did not run, and a
 //! build that was not accepted kept nothing, since the staged workspace is
-//! gone. Questions, a plan and a project plan that waited still wait.
+//! gone. Questions, a plan and a project plan that waited still wait. So does
+//! a run (F-215): the app keeps what its stages built in a file of its own
+//! ([`Conversation::unfinished`]) and stages it again
+//! ([`Conversation::restore_with`]).
 //!
 //! The marks on outside text come back with the messages, so a call that
 //! needed the user's click needs it still (NF-12). A file this app did not
@@ -28,6 +31,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Range;
 
 use acw_gateway::{GatewayError, MediaType, Part, Role, ToolCall, Usage};
 use acw_tools::log::{redact, redact_text};
@@ -35,7 +39,7 @@ use acw_tools::verify::{Check, Verdict};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::run::{Failure, Run, RunLimits, RunState, Stage, StageOf, StageState};
+use crate::run::{Asked, Failure, Pause, Run, RunLimits, RunState, Stage, StageOf, StageState};
 use crate::{
     Answer, Approval, Attached, Called, Conversation, Correction, Entry, Limit, Offer, OfferState,
     Phase, Plan, PlanInput, PlanState, Proposal, ProposalInput, ProposalState, Question, Ran,
@@ -75,6 +79,25 @@ pub enum Origin {
     /// Someone else, such as whoever shared the project. All of the
     /// conversation counts as outside text, also in every later session.
     Elsewhere,
+}
+
+/// What has to outlive the app of a run that has not ended (F-215): the calls
+/// of the staged workspace up to the last stage that is built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unfinished {
+    /// The run, by its plan's id in the conversation's file.
+    pub run: u64,
+    /// How many of the workspace's calls.
+    pub calls: usize,
+}
+
+/// Why a run does not come back with its conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gone {
+    /// What its stages built is not there any more.
+    Lost,
+    /// They were built on another model than the project holds now.
+    Outdated,
 }
 
 /// What a list of conversations shows of one, from the first and the last
@@ -395,8 +418,7 @@ enum SavedPlanState {
     Lost,
 }
 
-/// A run of several stages (F-215). What it built is in the staged workspace,
-/// which no file holds, so a run that had not ended is lost.
+/// A run of several stages (F-215). What it built is in a file of its own.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedRun {
@@ -410,7 +432,30 @@ struct SavedRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cost_usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pause: Option<SavedPause>,
+    /// The questions of the project plan that hold its stages (F-901).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    asked: Vec<SavedAsked>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     verdict: Option<Verdict>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SavedPause {
+    Stopped,
+    Limit(SavedReached),
+    Failed,
+    Closed,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedAsked {
+    stages: Vec<usize>,
+    question: SavedQuestion,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answer: Option<SavedAnswer>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -427,6 +472,9 @@ struct SavedStage {
     /// The reply that proposed its own plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plan: Option<u64>,
+    /// Its calls of the staged workspace.
+    #[serde(default, skip_serializing_if = "is_unset")]
+    calls: Range<usize>,
     #[serde(default, skip_serializing_if = "is_false")]
     sound: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -444,16 +492,66 @@ struct SavedQuestion {
     default: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     options: Vec<String>,
+    /// Its id in the project plan, when it is one of that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    planned: Option<String>,
 }
 
 impl SavedAnswer {
     fn all(answers: &[Answer]) -> Vec<Self> {
-        let saved = |a: &Answer| Self {
-            question: a.question.clone(),
-            answer: a.answer.clone(),
-            default: a.default,
-        };
-        answers.iter().map(saved).collect()
+        answers.iter().map(Self::from).collect()
+    }
+}
+
+impl From<&Answer> for SavedAnswer {
+    fn from(answer: &Answer) -> Self {
+        Self {
+            question: answer.question.clone(),
+            answer: answer.answer.clone(),
+            default: answer.default,
+        }
+    }
+}
+
+impl From<&Question> for SavedQuestion {
+    fn from(question: &Question) -> Self {
+        Self {
+            question: question.question.clone(),
+            default: question.default.clone(),
+            options: question.options.clone(),
+            planned: question.planned.clone(),
+        }
+    }
+}
+
+impl From<SavedQuestion> for Question {
+    fn from(saved: SavedQuestion) -> Self {
+        Self {
+            question: saved.question,
+            default: saved.default,
+            options: saved.options,
+            planned: saved.planned,
+        }
+    }
+}
+
+impl From<&Reached> for SavedReached {
+    fn from(reached: &Reached) -> Self {
+        Self {
+            limit: reached.limit.into(),
+            allowed: reached.allowed,
+            used: reached.used,
+        }
+    }
+}
+
+impl From<SavedReached> for Reached {
+    fn from(saved: SavedReached) -> Self {
+        Self {
+            limit: saved.limit.into(),
+            allowed: saved.allowed,
+            used: saved.used,
+        }
     }
 }
 
@@ -476,33 +574,47 @@ fn save_run(run: &Run, before: u64) -> SavedRun {
         needs: stage.needs.clone(),
         state: stage.state,
         plan: stage.plan.map(|id| id - before),
+        calls: stage.calls.clone(),
         sound: stage.sound,
-        questions: stage
-            .questions
-            .iter()
-            .map(|q| SavedQuestion {
-                question: q.question.clone(),
-                default: q.default.clone(),
-                options: q.options.clone(),
-            })
-            .collect(),
+        questions: stage.questions.iter().map(SavedQuestion::from).collect(),
         answers: SavedAnswer::all(&stage.answers),
         failure: stage.failure,
     };
+    let asked = |asked: &Asked| SavedAsked {
+        stages: asked.stages.clone(),
+        question: SavedQuestion::from(&asked.question),
+        answer: asked.answer.as_ref().map(SavedAnswer::from),
+    };
     SavedRun {
         plan: run.plan - before,
-        state: run.state,
+        state: match run.state {
+            // The conversation goes on without it.
+            RunState::Outdated => RunState::Lost,
+            state => state,
+        },
         stages: run.stages.iter().map(stage).collect(),
         approved: run.approved,
         limits: run.limits,
         tokens: run.tokens,
         cost_usd: run.cost_usd,
+        pause: run.pause.as_ref().map(|pause| match pause {
+            Pause::Stopped => SavedPause::Stopped,
+            Pause::Limit(reached) => SavedPause::Limit(SavedReached::from(reached)),
+            Pause::Failed => SavedPause::Failed,
+            Pause::Closed => SavedPause::Closed,
+        }),
+        asked: run.asked.iter().map(asked).collect(),
         verdict: run.verdict.clone(),
     }
 }
 
-/// A run read back. One that had not ended is lost, with what it built.
+/// A run read back, as the file says it stood.
 fn read_run(saved: SavedRun, ids: &Ids) -> Result<Run, Unreadable> {
+    let count = saved.stages.len();
+    let mut held = saved.asked.iter().flat_map(|asked| &asked.stages);
+    if held.any(|&at| at >= count) || !saved.approved.is_valid() {
+        return Err(Unreadable("its run does not hold together".into()));
+    }
     let stage = |(n, saved): (usize, SavedStage)| -> Result<Stage, Unreadable> {
         if saved.needs.iter().any(|&at| at >= n) {
             return Err(Unreadable(format!(
@@ -515,42 +627,36 @@ fn read_run(saved: SavedRun, ids: &Ids) -> Result<Run, Unreadable> {
             builds: saved.builds,
             parts: saved.parts,
             needs: saved.needs,
-            state: match saved.state {
-                StageState::Working => StageState::Waiting,
-                state => state,
-            },
+            state: saved.state,
             plan: saved.plan.map(|id| ids.of(id)).transpose()?,
-            calls: 0..0,
+            calls: saved.calls,
             sound: saved.sound,
-            questions: saved
-                .questions
-                .into_iter()
-                .map(|q| Question {
-                    question: q.question,
-                    default: q.default,
-                    options: q.options,
-                    // Of use only while the run can still ask it.
-                    planned: None,
-                })
-                .collect(),
+            questions: saved.questions.into_iter().map(Question::from).collect(),
             answers: saved.answers.into_iter().map(Answer::from).collect(),
             failure: saved.failure,
         })
     };
     let stages = saved.stages.into_iter().enumerate().map(stage);
+    let asked = |saved: SavedAsked| Asked {
+        stages: saved.stages,
+        question: saved.question.into(),
+        answer: saved.answer.map(Answer::from),
+    };
     Ok(Run {
         plan: ids.of(saved.plan)?,
         stages: stages.collect::<Result<_, _>>()?,
-        asked: Vec::new(),
+        asked: saved.asked.into_iter().map(asked).collect(),
         approved: saved.approved,
         limits: saved.limits,
         tokens: saved.tokens,
         cost_usd: saved.cost_usd,
-        state: match saved.state {
-            RunState::Decided => RunState::Decided,
-            RunState::Working | RunState::Waiting | RunState::Lost => RunState::Lost,
-        },
-        pause: None,
+        state: saved.state,
+        pause: saved.pause.map(|pause| match pause {
+            SavedPause::Stopped => Pause::Stopped,
+            SavedPause::Limit(reached) => Pause::Limit(reached.into()),
+            SavedPause::Failed => Pause::Failed,
+            SavedPause::Closed => Pause::Closed,
+        }),
         verdict: saved.verdict,
     })
 }
@@ -605,6 +711,10 @@ enum SavedOfferState {
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+fn is_unset(calls: &Range<usize>) -> bool {
+    *calls == (0..0)
 }
 
 /// Pairs of a type of the conversation and its name in the file, both ways.
@@ -803,11 +913,7 @@ fn save_entry(entry: &Entry, before: u64) -> Option<SavedEntry> {
         corrected: entry.corrected.clone(),
         looked: entry.looked.clone(),
         taken_back: entry.taken_back,
-        limit: entry.limit.map(|r| SavedReached {
-            limit: r.limit.into(),
-            allowed: r.allowed,
-            used: r.used,
-        }),
+        limit: entry.limit.as_ref().map(SavedReached::from),
         thought: entry.thought,
         model: entry.model.clone(),
         by: entry.by.clone(),
@@ -923,11 +1029,7 @@ fn read_entry(saved: SavedEntry, ids: &Ids) -> Result<Entry, Unreadable> {
     entry.corrected = saved.corrected;
     entry.looked = saved.looked;
     entry.taken_back = saved.taken_back;
-    entry.limit = saved.limit.map(|r| Reached {
-        limit: r.limit.into(),
-        allowed: r.allowed,
-        used: r.used,
-    });
+    entry.limit = saved.limit.map(Reached::from);
     entry.thought = saved.thought;
     entry.model = saved.model;
     // It comes from a file, and goes to a model in a note of the app's own.
@@ -1081,6 +1183,23 @@ impl Conversation {
     /// The file holds what [`Conversation::unsaved_step`] gave.
     pub fn step_saved(&mut self) {
         self.unsaved = Unsaved::default();
+        for run in &mut self.runs {
+            if run.state == RunState::Outdated {
+                run.state = RunState::Lost;
+            }
+        }
+    }
+
+    /// What the app has to keep beside the conversation's file while a run
+    /// has not ended: written before the line that tells of it, and handed to
+    /// [`Conversation::restore_with`] in a later session.
+    pub fn unfinished(&self) -> Option<Unfinished> {
+        let run = self.run()?;
+        let ends = run.built().map(|n| run.stages[n].calls.end);
+        Some(Unfinished {
+            run: run.plan - self.before,
+            calls: ends.max().unwrap_or(0),
+        })
     }
 
     /// The file is gone: the next line holds the whole conversation.
@@ -1106,9 +1225,22 @@ impl Conversation {
 
     /// Reads a conversation back from its file's complete lines. Its ids go
     /// on from `next_id`, as for [`Conversation::starting_at`]. What was
-    /// under way when the file was last written is over (see the module);
-    /// that change is unsaved until the conversation goes on.
+    /// under way when the file was last written is over (see the module), a
+    /// run too; that change is unsaved until the conversation goes on.
     pub fn restore(text: &str, next_id: u64) -> Result<Self, Unreadable> {
+        Self::restore_with(text, next_id, |_| Err(Gone::Lost))
+    }
+
+    /// As [`Conversation::restore`], for an app that kept what a run built.
+    /// `stage_again` opens the staged workspace with that, as it was, or says
+    /// why it cannot. It is asked once at most, when all else is read. Then
+    /// the run waits for the user, and a stage that was under way starts anew
+    /// once it goes on.
+    pub fn restore_with(
+        text: &str,
+        next_id: u64,
+        stage_again: impl FnOnce(Unfinished) -> Result<(), Gone>,
+    ) -> Result<Self, Unreadable> {
         let mut entries = BTreeMap::new();
         let mut plans = BTreeMap::new();
         let mut proposals = BTreeMap::new();
@@ -1184,12 +1316,7 @@ impl Conversation {
             });
         }
         for saved in runs.into_values() {
-            let open = matches!(saved.state, RunState::Working | RunState::Waiting);
-            let run = read_run(saved, &ids)?;
-            if open {
-                chat.run_changed(run.plan);
-            }
-            chat.runs.push(run);
+            chat.runs.push(read_run(saved, &ids)?);
         }
         chat.phase = state.phase;
         chat.waiting = state.waiting.map(Waiting::from);
@@ -1217,17 +1344,73 @@ impl Conversation {
             // It ran on the model of the last turn.
             let mut lost = Entry::reply(reply, &chat.model);
             lost.state = State::Interrupted;
+            lost.stage = chat.stage_under_way();
             chat.entries.push(lost);
             chat.entries.sort_by_key(|e| e.id);
             chat.entry_changed(reply);
         }
+        let back = chat
+            .unfinished()
+            .map(stage_again)
+            .is_some_and(|staged| chat.run_after_restart(staged));
         chat.end_what_was_under_way();
+        if back {
+            chat.waiting = Some(Waiting::Run);
+        }
         Ok(chat)
     }
 
+    /// The stage that worked when the file was last written.
+    fn stage_under_way(&self) -> Option<StageOf> {
+        let run = self.run()?;
+        let mut stages = run.stages.iter();
+        let stage = stages.position(|stage| stage.state == StageState::Working)?;
+        Some(StageOf {
+            run: run.plan,
+            stage,
+        })
+    }
+
+    /// The runs that had not ended: the last one waits for the user again if
+    /// what it built is `staged`, and is over otherwise, as an earlier one
+    /// always is. Answers whether one waits.
+    fn run_after_restart(&mut self, staged: Result<(), Gone>) -> bool {
+        let last = self.runs.last().map(|run| run.plan);
+        for at in 0..self.runs.len() {
+            let run = &mut self.runs[at];
+            let worked = run.state == RunState::Working;
+            if !worked && run.state != RunState::Waiting {
+                continue;
+            }
+            run.state = match staged {
+                Ok(()) if Some(run.plan) == last => RunState::Waiting,
+                Err(Gone::Outdated) if Some(run.plan) == last => RunState::Outdated,
+                _ => RunState::Lost,
+            };
+            run.pause = match run.state {
+                RunState::Waiting if worked => Some(Pause::Closed),
+                RunState::Waiting => run.pause,
+                _ => None,
+            };
+            for stage in &mut run.stages {
+                if stage.state == StageState::Working {
+                    stage.state = StageState::Waiting;
+                }
+            }
+            let plan = run.plan;
+            self.run_changed(plan);
+        }
+        staged.is_ok()
+    }
+
     /// The project closed while the conversation's turn ran or its change
-    /// waited: neither goes on, since the staged workspace is gone.
+    /// waited: neither goes on, since the staged workspace is gone. A run that
+    /// waits again keeps its card, and those of the stages it built.
     fn end_what_was_under_way(&mut self) {
+        let kept: Vec<u64> = self.run().map_or(Vec::new(), |run| {
+            let built = run.built().filter_map(|n| run.stages[n].plan);
+            built.chain([run.plan]).collect()
+        });
         let last_reply = self
             .entries
             .iter()
@@ -1252,7 +1435,8 @@ impl Conversation {
             if matches!(
                 plan.state,
                 PlanState::Building | PlanState::Running | PlanState::Review
-            ) {
+            ) && !kept.contains(&plan.reply)
+            {
                 // Only a build that ended left the corrections that hold.
                 if plan.state == PlanState::Building {
                     plan.corrections.clear();

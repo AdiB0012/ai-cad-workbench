@@ -414,7 +414,7 @@ my-f1-car/
   checks/               # latest print and fit check results
   logs/agent/           # tool-call log per session
   exports/              # STEP, STL, 3MF, bill of materials
-  .acw/                 # journal and project lock, not versioned
+  .acw/                 # journal, project lock and stages the user has not decided on, not versioned
   .cache/               # meshes and renders; safe to delete, not versioned
 ```
 
