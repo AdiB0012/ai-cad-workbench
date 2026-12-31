@@ -4,7 +4,9 @@
 //! a second after one of them moved. And what the window measures on the cut
 //! of its section view, on one part and between two (ACW-152, F-109). And two
 //! parts that share an interface: their holes and outlines meet on the real
-//! shapes, before and after what they hang on changes (ACW-121, F-118, AC-19).
+//! shapes, before and after what they hang on changes (ACW-121, F-118, AC-19),
+//! and so do the hooks of a lid and the catches of its box, a tail and its
+//! slot, a ridge and a tongue (ACW-234, F-503, F-507).
 //! And a car with three mistakes that nobody could put together: what the
 //! window shows of them (ACW-159), and what the assistant is told (ACW-232).
 //! And the bought parts of a suspension: placed, held by a printed part and
@@ -1767,6 +1769,166 @@ fn the_two_sides_of_an_interface_meet_on_the_real_shapes() {
     apart(30.0);
     meet("after undo");
     assert_eq!(car.compared()["findings"], json!([]));
+    car.run.stop();
+}
+
+/// ACW-234, "Done when": a lid and a box share a snap fit through an
+/// interface, and a wider hook in the interface changes both in one undo step.
+/// The barbs spring into the walls and leave the fit's play on each hand.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_lid_snaps_into_its_box_with_hooks_of_any_width() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = Assembly::new(dir.path());
+    let rim = json!({ "plane": "XY", "offset_mm": 40 });
+    car.edit("set_skeleton", json!({ "name": "rim", "plane": rim }));
+    let places = json!([{ "id": "left", "at_mm": [-37, 0], "toward_deg": 180 },
+                        { "id": "right", "at_mm": [37, 0] }]);
+    let hooks = |width: i32| {
+        json!({ "kind": "snap_fit", "length_mm": 15, "width_mm": width, "undercut_mm": 1.2,
+                "use": "repeated", "fit": "sliding" })
+    };
+    car.edit(
+        "set_interface",
+        json!({ "name": "lid_snap", "on": { "skeleton": "rim" }, "holes": places,
+                "joint": hooks(6) }),
+    );
+    let plate = |height: f64, part: &str| car.part(part, rect([0.0, 0.0], [80.0, 50.0]), height);
+    plate(40.0, "box");
+    car.edit(
+        "add_shell",
+        json!({ "part": "box", "id": "hollow", "intent": "Open at the top",
+                "open": [{ "face": "body.end" }], "thickness_mm": 3 }),
+    );
+    car.place("box", "box", [0.0; 3], [0.0; 3]);
+    plate(3.0, "lid");
+    for (part, side, id, face) in [
+        ("box", "base", "catches", "body.end"),
+        ("lid", "attached", "hooks", "body.start"),
+    ] {
+        car.edit(
+            "apply_interface",
+            json!({ "part": part, "interface": "lid_snap", "side": side, "id": id,
+                    "on": { "face": face }, "intent": "They hold the lid on the box" }),
+        );
+    }
+
+    let between = |a: [&str; 2], b: [&str; 2]| -> f64 {
+        let input = json!({ "part": a[0], "place": a[0], "to_part": b[0], "to_place": b[0],
+                            "what": "distance", "refs": [{ "face": a[1] }, { "face": b[1] }] });
+        let call = json!({ "tool": "measure", "input": input });
+        let answer = car.run.invoke("read_call", call).unwrap();
+        answer["measure"]["distance_mm"].as_f64().unwrap()
+    };
+    // A sliding fit leaves 0.2 mm between the arm and the catch.
+    let snaps = |width: f64| {
+        for id in ["left", "right"] {
+            let hook = |face: &str| format!("hooks[{id}].{face}");
+            let catch = |face: &str| format!("catches[{id}].{face}");
+            let near = |a: [&str; 2], b: [&str; 2], mm: f64| {
+                let is = between(a, b);
+                assert!((is - mm).abs() < 1e-6, "{a:?} to {b:?}: {is}, not {mm}");
+            };
+            let (left, right) = (hook("side[left]"), hook("side[right]"));
+            near(["lid", &left], ["lid", &right], width);
+            for (of_hook, of_catch) in [
+                (left, "side[left]"),
+                (right, "side[right]"),
+                (hook("under"), "side[back]"),
+            ] {
+                near(["lid", &of_hook], ["box", &catch(of_catch)], 0.2);
+            }
+        }
+        assert_eq!(car.compared()["findings"], json!([]), "{width} mm");
+        let order = car.put_together();
+        assert_eq!(order["findings"], json!([]), "{order}");
+        assert_eq!(order["not_looked_at"], json!([]), "{order}");
+    };
+    snaps(6.0);
+
+    let revision = || car.run.slices()["project"]["revision"].clone();
+    let steps = || {
+        car.run.slices()["history"]["undo"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let before = steps();
+    let input = json!({ "name": "lid_snap", "joint": hooks(9) });
+    let call = json!({ "tool": "set_interface", "input": input, "label": "Wider hooks",
+                       "based_on": revision() });
+    let wider = car.run.invoke("edit_call", call).unwrap()["result"].clone();
+    assert_eq!(wider["rebuilt"], json!(["box", "lid"]), "{wider}");
+    assert_eq!(steps(), before + 1);
+    snaps(9.0);
+    let undo = json!({ "based_on": revision() });
+    car.run.invoke("edit_undo", undo).unwrap();
+    snaps(6.0);
+    car.run.stop();
+}
+
+/// The other joints of parts that come apart again (ACW-234, F-507): each has
+/// room for its other side, and the upper part comes off a tail against the
+/// way it points, and off a tongue that only lines up straight upward.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_part_slides_on_along_its_interface_and_comes_off_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = Assembly::new(dir.path());
+    let top = json!({ "plane": "XY", "offset_mm": 20 });
+    car.edit("set_skeleton", json!({ "name": "top", "plane": top }));
+    let kinds = [
+        ("dovetail", json!({ "depth_mm": 4 }), [0.0, -1.0, 0.0]),
+        ("slide_catch", json!({ "depth_mm": 4 }), [0.0, -1.0, 0.0]),
+        ("v_guide", json!({ "width_mm": 6 }), [0.0, 0.0, 1.0]),
+    ];
+    // Three pairs beside each other.
+    for (i, (kind, size, _)) in kinds.iter().enumerate() {
+        let x = 200.0 * i as f64;
+        let mut joint = json!({ "kind": kind, "length_mm": 25, "fit": "sliding" });
+        let size = size.as_object().unwrap().clone();
+        joint.as_object_mut().unwrap().extend(size);
+        car.edit(
+            "set_interface",
+            json!({ "name": kind, "on": { "skeleton": "top" }, "at_mm": [x, 0], "joint": joint,
+                    "holes": [{ "id": "a", "at_mm": [5, 0], "toward_deg": 90 }] }),
+        );
+        for (half, side, face) in [
+            ("below", "base", "body.end"),
+            ("above", "attached", "body.start"),
+        ] {
+            let part = format!("{kind}_{half}");
+            car.part(&part, rect([0.0, 0.0], [60.0, 40.0]), 20.0);
+            if side == "base" {
+                car.place(&part, &part, [x, 0.0, 0.0], [0.0; 3]);
+            }
+            car.edit(
+                "apply_interface",
+                json!({ "part": part, "interface": kind, "side": side, "id": "joint",
+                        "on": { "face": face }, "intent": "They slide together" }),
+            );
+        }
+    }
+    let met = car.compared();
+    assert_eq!(met["findings"], json!([]));
+    assert_eq!(met["touching"].as_array().unwrap().len(), 3, "{met}");
+    let order = car.put_together();
+    assert_eq!(order["findings"], json!([]), "{order}");
+    assert_eq!(order["not_looked_at"], json!([]), "{order}");
+    for (kind, _, way) in kinds {
+        let half = |step: &Value, half: &str| step["parts"][0]["part"] == format!("{kind}_{half}");
+        let steps = order["steps"].as_array().unwrap();
+        let off = steps
+            .iter()
+            .find(|step| half(step, "below") || half(step, "above"))
+            .unwrap_or_else(|| panic!("{kind} never comes apart: {order}"));
+        // The lower part goes the other way.
+        let sign = if half(off, "above") { 1.0 } else { -1.0 };
+        for (i, along) in way.into_iter().enumerate() {
+            let is = off["way"][i].as_f64().unwrap() * sign;
+            assert!((is - along).abs() < 1e-6, "{kind}: {off}");
+        }
+    }
     car.run.stop();
 }
 

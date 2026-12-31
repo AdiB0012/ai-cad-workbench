@@ -131,10 +131,11 @@ GEARS: dict[str, set[tuple[str, ...]]] = {
     "add_gear": {("bore", "diameter_mm")},
     "gear_mesh": set(),
 }
-# The tools of interfaces (F-118), with the diameters each may take: a pin's
-# own, whose hole the rules engine sizes, and that of a round outline.
+# The tools of interfaces (F-118), with the diameters and depths each may take:
+# a pin's and a tail's own, whose hole and slot the rules engine sizes, and
+# the diameter of a round outline.
 INTERFACES: dict[str, set[tuple[str, ...]]] = {
-    "set_interface": {("joint", "diameter_mm"), ("outline", "d_mm")},
+    "set_interface": {("joint", "diameter_mm"), ("joint", "depth_mm"), ("outline", "d_mm")},
     "apply_interface": set(),
 }
 # The tool that builds a whole part from the app's own data. Its fields are

@@ -448,6 +448,7 @@ describe('what a change does to other parts (F-118, F-119)', () => {
           { field: 'holes.e', before: null, after: [0, 0] },
           { field: 'at_mm', before: null, after: [{ expr: 'wheelbase / 2' }, 0] },
           { field: 'turn_deg', before: null, after: 90 },
+          { field: 'toward_deg.a', before: 90, after: 180 },
         ],
       },
       { name: 'tail', change: 'removed', fields: [] },
@@ -457,6 +458,7 @@ describe('what a change does to other parts (F-118, F-119)', () => {
       { label: 'preview.interfaceHole(deck_mount,e)', before: null, after: '0, 0', note: 'preview.new' },
       { label: 'preview.interfaceMiddle(deck_mount)', before: '0, 0', after: 'wheelbase / 2, 0', note: null },
       { label: 'preview.interface(deck_mount): turn_deg', before: null, after: 'preview.deg(90.00)', note: 'preview.new' },
+      { label: 'preview.interfaceWay(deck_mount,a)', before: 'preview.deg(90.00)', after: 'preview.deg(180.00)', note: null },
       { label: 'preview.interface(tail)', before: null, after: null, note: 'preview.removed' },
     ]);
   });
