@@ -12,7 +12,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
   import { openPlateText } from '../lib/plate-actions';
-  import { leftOver, piecesOf, pickedPiece, pieceCount, pieceName, plateBareNote, plateNotes, platesBeside, plateSlicing, plateSupportNote } from '../lib/plates';
+  import { leftOver, piecesOf, pickedPiece, pieceCount, pieceName, plateBareNote, plateNotes, platesBeside, plateSlicing, plateSupportNote, slicerMoveNote } from '../lib/plates';
   import { partOnPlate, plateShown } from '../lib/print-prep';
   import { reasonText } from '../lib/refusal';
   import { mayWork, plateFacts, sliceState, sliceTitle, supportSettings, supportTitle, whyNotSliced } from '../lib/slicing';
@@ -28,6 +28,8 @@
   const piece = $derived(pickedPiece(core, view, plate));
   const notes = $derived(plate ? plateNotes(plate, core) : []);
   const supports = $derived(plate ? plateSupportNote(plate) : null);
+  /** Where the slicer moves what lies here (F-509). */
+  const moves = $derived(plate ? slicerMoveNote(plate, core) : null);
   const row = $derived(plate ? plateSlicing(core, plate.number) : null);
   const bare = $derived(plate ? plateBareNote(core, plate, row?.sliced ?? null) : null);
   const beside = $derived(plate && piece ? platesBeside(core, plate) : []);
@@ -78,6 +80,7 @@
     {#if supports}<p class="note" title={supportTitle(supports.how)}>{supports.text} {supportSettings(core.slicer)}</p>{/if}
     {#if bare}<p class="note warn" data-bare>{bare}</p>{/if}
     {#each notes as { text, stops } (text)}<p class={['note', stops ? 'bad' : 'warn']} data-plate-note={stops ? 'stops' : 'warns'}>{text}</p>{/each}
+    {#if moves}<p class={['note', moves.blocks && 'warn']} data-slicer-moves={moves.blocks ? 'blocks' : 'clear'} title={t('plates.slicerMovesHow')}>{moves.text}</p>{/if}
     {#if plate.printable === false}<div class="acts"><ActionButton id="prep.plate" variant="text" tone="secondary">{t('plates.again')}</ActionButton></div>{/if}
     {@render said()}
     {#if piece}

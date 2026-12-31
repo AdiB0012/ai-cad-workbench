@@ -147,6 +147,18 @@ test('a part that does not fit the plate still gets its file, and the row says s
   expect(errors).toEqual([]);
 });
 
+test('a part the slicer moves to where the printer cannot print says how to move it back (F-509)', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  await page.evaluate(() => window.__acwMockCore?.slicerMoves([0, -11]));
+  await trigger(page).click();
+  await menu(page).getByRole('menuitem', { name: /^For the slicer/ }).click();
+  await expect(panel(page).getByText(/^Saved exports\/Motor mount-.*-print\.3mf/)).toBeVisible();
+  await expect(panel(page).locator('[data-slicer-moves]')).toHaveText(
+    'The slicer moves it to the middle of the plate, where the printer cannot print all of it. Before you slice, move it 11 mm to the back there.',
+  );
+  expect(errors).toEqual([]);
+});
+
 test('a part made for no printer gets no file for the slicer, and the row says why', async ({ page }) => {
   const { errors } = await openGearbox(page, '/projects/no-target');
   await trigger(page).click();

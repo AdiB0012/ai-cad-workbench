@@ -10,7 +10,7 @@
   import type { BuildPlateView, ExportedOutline, SlicerSettings } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
-  import { piecesTooNear, plateKey, plateSupportNote, type SupportNote } from '../lib/plates';
+  import { piecesTooNear, plateKey, plateSupportNote, slicerMoveNote, type SupportNote, wayOnPlate } from '../lib/plates';
   import { supportSettings, supportTitle } from '../lib/slicing';
   import { madeForLine, targetLine } from '../lib/target';
   import ActionButton from './ActionButton.svelte';
@@ -84,6 +84,15 @@
   // tooltip (NF-19).
   const misfit = $derived(file ? (exported?.warnings.find((w) => w.code === 'DOES_NOT_FIT') ?? null) : null);
 
+  // F-509: the slicer moves what it opens to the middle of the plate, and
+  // the printer cannot print all of it there. The way back is as long.
+  const moved = $derived.by(() => {
+    if (!file || !exported?.warnings.some((w) => w.code === 'MOVED_INTO_THE_WAY')) return null;
+    if (plate) return slicerMoveNote(plate, core)?.text ?? null;
+    const by = exported.measure.slicer_move_mm as [number, number] | undefined;
+    return by ? t('export.slicerMoves', { way: wayOnPlate([-by[0], -by[1]]) }) : null;
+  });
+
   // F-511: the slicer may move two pieces of a plate apart, or warn.
   const near = $derived(file && exported ? piecesTooNear(exported.warnings) : null);
 
@@ -156,6 +165,9 @@
     {/if}
     {#if misfit}
       <p class="said warns" title={misfit.message ?? undefined}>{t('export.doesNotFit')}</p>
+    {/if}
+    {#if moved}
+      <p class="said warns" data-slicer-moves>{moved}</p>
     {/if}
     {#if near}
       <p class="said warns" title={near.message ?? undefined}>{t('plates.tooNear')}</p>

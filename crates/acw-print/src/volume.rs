@@ -271,12 +271,14 @@ impl Usable {
 impl Usable {
     /// Where a box of `width_mm` by `depth_mm`, as given, goes on the
     /// plate for the slicer (F-509): the middle of its footprint, in plate
-    /// coordinates. It is the middle of the printable area when the box
-    /// lies there inside the margins and clear of every exclusion zone, and
+    /// coordinates. It is the middle of the bed when the box lies there
+    /// inside the margins and clear of every exclusion zone, and
     /// otherwise the free place nearest it, so a part that fits the plate
     /// goes where the printer can print it. It stays [`ZONE_APART_MM`] off
     /// a zone, or a hair where that leaves no place, since a slicer refuses
-    /// a part that touches one ([`crate::packing`]). The box is not turned.
+    /// a part that touches one ([`crate::packing`]). The middle with a hair
+    /// goes before another place with more, since a slicer moves the part to
+    /// the middle anyway ([`Usable::slicer_move`]). The box is not turned.
     /// `None` when it finds no such place: too wide or deep for the area
     /// inside the margins, or in the way of a zone wherever it goes.
     ///
@@ -288,10 +290,18 @@ impl Usable {
     /// near, the one further left, then further to the front, wins, so the
     /// same box always goes to the same place (NF-09).
     pub fn spot_on_plate(&self, width_mm: f64, depth_mm: f64) -> Option<[f64; 2]> {
-        let mut spots = [ZONE_APART_MM, HAIR_MM]
-            .into_iter()
-            .map(|apart| self.spot_off_zones(width_mm, depth_mm, apart));
-        spots.find_map(|spot| spot)
+        let spots =
+            [ZONE_APART_MM, HAIR_MM].map(|apart| self.spot_off_zones(width_mm, depth_mm, apart));
+        let middle = self.middle_mm();
+        let is_middle = |spot: &[f64; 2]| {
+            let off = |i: usize| (spot[i] - middle[i]).abs();
+            off(0) < SLACK_MM && off(1) < SLACK_MM
+        };
+        let found = || spots.iter().flatten();
+        found()
+            .find(|spot| is_middle(spot))
+            .or(found().next())
+            .copied()
     }
 
     /// The spot with `apart` mm between the box and every zone.
@@ -306,10 +316,11 @@ impl Usable {
             return None;
         }
         let (x_max, y_max) = (x_max.max(margin), y_max.max(margin));
-        // The box's front-left corner when its middle is the plate's.
+        // The box's front-left corner when its middle is the bed's.
+        let [middle_x, middle_y] = self.middle_mm();
         let centre = [
-            ((self.x_mm - width_mm) / 2.0).clamp(margin, x_max),
-            ((self.y_mm - depth_mm) / 2.0).clamp(margin, y_max),
+            (middle_x - width_mm / 2.0).clamp(margin, x_max),
+            (middle_y - depth_mm / 2.0).clamp(margin, y_max),
         ];
         let zones: Vec<ExclusionZone> = self
             .exclusion_zones
@@ -402,6 +413,7 @@ mod tests {
             height_mm,
             edge_margin_mm,
             corner_mm: [0.0; 2],
+            bed_middle_mm: None,
             cite: vec!["s".into()],
             exclusion_zones: Vec::new(),
         }
@@ -425,6 +437,9 @@ mod tests {
         // stopper's back edge, which a slicer refuses: it goes 1 mm back. A
         // deeper one has less room there, and one still deeper none.
         assert_eq!(p1s().spot_on_plate(256.0, 200.0), Some([128.0, 129.0]));
+        // Half a millimetre off it, the middle is clear, and a slicer would
+        // move the part there anyway (ACW-265).
+        assert_eq!(p1s().spot_on_plate(256.0, 199.0), Some([128.0, 128.0]));
         assert_eq!(p1s().spot_on_plate(256.0, 227.5), Some([128.0, 141.76]));
         assert_eq!(p1s().spot_on_plate(256.0, 228.0), None);
         assert_eq!(p1s().spot_on_plate(256.0, 240.0), None);

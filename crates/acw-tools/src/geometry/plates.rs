@@ -58,6 +58,20 @@ pub struct PlateNow {
     /// resolve.
     pub version: Option<String>,
     pub pieces: Vec<PieceNow>,
+    /// Where a slicer moves all of it. `None` when it leaves it as it is,
+    /// and while the size of a piece is not known.
+    pub in_slicer: Option<InSlicer>,
+}
+
+/// What a slicer does with a plate it opens: it moves everything on it to the
+/// middle, as one ([`acw_print::Usable::slicer_move`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct InSlicer {
+    /// To the right along X and to the back along Y.
+    pub move_mm: [f64; 2],
+    /// The pieces that then reach past the usable area or into an exclusion
+    /// zone. The slicer refuses the plate like that.
+    pub in_the_way: Vec<PieceId>,
 }
 
 /// A piece on it.
@@ -217,6 +231,18 @@ impl Gate {
             .iter()
             .filter_map(|piece| Some((piece.id(), lying(piece, &of(&piece.part)?))))
             .collect();
+        let boxes: Vec<Lying> = known.iter().map(|(_, lying)| *lying).collect();
+        let moved = usable
+            .slicer_move(&boxes)
+            .filter(|_| known.len() == plate.pieces.len());
+        let in_slicer = moved.map(|move_mm| InSlicer {
+            move_mm,
+            in_the_way: usable
+                .in_the_slicers_way(&boxes)
+                .into_iter()
+                .map(|i| known[i].0.clone())
+                .collect(),
+        });
         let pieces = plate
             .pieces
             .iter()
@@ -254,6 +280,7 @@ impl Gate {
             target,
             version: plates::version(state, plate, &state.params().evaluate()),
             pieces,
+            in_slicer,
         })
     }
 
@@ -360,7 +387,14 @@ impl Gate {
             settings: export_slicer_3mf::settings(&plate.target),
             supports,
             support_angle_deg: export_slicer_3mf::support_angle_deg(supports),
+            slicer_move_mm: plate.in_slicer.as_ref().map(|there| there.move_mm),
         });
+        for id in plate.in_slicer.iter().flat_map(|there| &there.in_the_way) {
+            outcome.warnings.push(export_slicer_3mf::moved_into_the_way(
+                &id.part,
+                &called(id, &plate),
+            ));
+        }
         let mut said: Vec<PieceId> = Vec::new();
         for now in &plate.pieces {
             for why in &now.in_the_way {

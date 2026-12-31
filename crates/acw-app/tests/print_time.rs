@@ -432,8 +432,11 @@ fn a_real_slicer_prints_each_piece_where_the_app_put_it() {
         "{grams} g for {sum} g"
     );
 
-    let shown = run.slices()["build_plates"]["plates"][0]["pieces"].clone();
-    let shown = shown.as_array().unwrap();
+    // In its window the slicer would move them all to the middle of the bed.
+    // On the command line it leaves each where it is.
+    let shown = run.slices()["build_plates"]["plates"][0].clone();
+    assert!(shown["in_slicer"]["move_mm"].is_array(), "{shown}");
+    let shown = shown["pieces"].as_array().unwrap();
     let mut printed = printed_at(&dir.path().join("last.gcode"));
     println!("F-511 printed at {printed:.1?}");
     for piece in shown {

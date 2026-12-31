@@ -19,6 +19,10 @@
 //!   with supports keeps its reach from the edge and the zones too. Where no
 //!   place is left that way, a hair from the zone will do: OrcaSlicer refuses
 //!   a plate where a part touches one.
+//! - **In the middle**: a slicer moves everything it opens to the middle of
+//!   its bed, as one ([`Usable::slicer_move`]). So a piece goes on a plate
+//!   only if all on it stay clear there, and the plate then lies there. One
+//!   that is too large for that lies alone, as near to the middle as it goes.
 //! - **As few plates as it finds**: the pieces go down one after the other,
 //!   each on the first plate with room, as far to the front as it goes. That
 //!   is tried with the pieces in several orders, and the pieces that needed
@@ -48,6 +52,9 @@ pub(crate) const HAIR_MM: f64 = 0.01;
 /// How much less than its distance a piece may keep before anyone says so, in
 /// mm. A part that grew by a hair need not be laid out again.
 const PLAY_MM: f64 = 0.5;
+
+/// How far a slicer may move a plate before anyone says so, in mm.
+const MOVED_MM: f64 = 0.1;
 
 /// How often the pieces that needed one more plate are tried first.
 const RETRIES: usize = 24;
@@ -167,6 +174,8 @@ struct Put {
 struct Area {
     low: [Units; 2],
     high: [Units; 2],
+    /// Twice the middle of the bed, so that it is a whole number.
+    twice_middle: [Units; 2],
     zones: Vec<Rect>,
 }
 
@@ -203,6 +212,7 @@ impl Area {
         Self {
             low: [margin; 2],
             high: [down(usable.x_mm) - margin, down(usable.y_mm) - margin],
+            twice_middle: usable.middle_mm().map(|v| down(2.0 * v)),
             zones: usable
                 .exclusion_zones
                 .iter()
@@ -223,6 +233,7 @@ impl Area {
         Self {
             low: swap(self.low),
             high: swap(self.high),
+            twice_middle: swap(self.twice_middle),
             zones: self
                 .zones
                 .iter()
@@ -284,9 +295,9 @@ impl Area {
             .min_by_key(|[x, y]| (*y, *x))
     }
 
-    /// `piece` on this area beside `others`, turned or not: the way that
-    /// ends nearest to the front.
-    fn add(&self, index: usize, piece: &Sized, others: &[Put]) -> Option<Put> {
+    /// `piece` on this area beside `others`, as it is and turned, each as far
+    /// to the front as it goes.
+    fn ways(&self, index: usize, piece: &Sized, others: &[Put]) -> Vec<Put> {
         [(false, *piece), (true, piece.turned())]
             .into_iter()
             .filter_map(|(turned, piece)| {
@@ -303,7 +314,24 @@ impl Area {
                     zone: piece.zone,
                 })
             })
-            .min_by_key(|put| (put.rect.end(1), put.rect.end(0), put.turned))
+            .collect()
+    }
+
+    /// `piece` on this area beside `others`: the way that ends nearest to the
+    /// front, among those that leave all of them clear in the middle.
+    fn add(&self, index: usize, piece: &Sized, others: &[Put]) -> Option<Put> {
+        let mut ways = self.ways(index, piece, others);
+        ways.retain(|put| {
+            let all: Vec<Put> = others.iter().chain([put]).copied().collect();
+            self.in_the_middle(&all).is_some()
+        });
+        nearest_to_the_front(ways)
+    }
+
+    /// `piece` alone on this area: clear in the middle if it can be.
+    fn alone(&self, index: usize, piece: &Sized) -> Option<Put> {
+        self.add(index, piece, &[])
+            .or_else(|| nearest_to_the_front(self.ways(index, piece, &[])))
     }
 
     /// The free corner nearest `wish` for `piece` beside `others`. Of two
@@ -350,73 +378,69 @@ impl Area {
         best
     }
 
-    /// Moves the pieces of a plate together to its middle, or as near to it
-    /// as the zones let them.
-    fn centre(&self, puts: &mut [Put]) {
-        let ends = [0, 1].map(|i| {
+    /// The pieces of a plate moved together to the middle of the bed, where
+    /// each keeps its distance to the edge and the zones. Where they do not as
+    /// they lie, the whole layout is mirrored, which keeps every distance
+    /// between them: a box is the same from both sides. `None` when no way
+    /// is clear.
+    fn in_the_middle(&self, puts: &[Put]) -> Option<Vec<Put>> {
+        let [across, along] = [0, 1].map(|i| {
             let low = puts.iter().map(|p| p.rect.at[i]).min().unwrap_or_default();
             let high = puts.iter().map(|p| p.rect.end(i)).max().unwrap_or_default();
             [low, high]
         });
-        // How far they can go together, each keeping its edge.
-        let room = [0, 1].map(|i| {
-            let back = puts
-                .iter()
-                .map(|p| p.rect.at[i] - p.edge - self.low[i])
-                .min();
-            let on = puts
-                .iter()
-                .map(|p| self.high[i] - p.edge - p.rect.end(i))
-                .min();
-            [-back.unwrap_or_default(), on.unwrap_or_default()]
-        });
-        let wish = [0, 1].map(|i| {
-            let [low, high] = ends[i];
-            ((self.low[i] + self.high[i] - low - high) / 2).clamp(room[i][0], room[i][1])
-        });
-        // Every move that puts a piece into a zone is in one of these.
-        let blocked: Vec<[[Units; 2]; 2]> = puts
-            .iter()
-            .flat_map(|put| {
-                self.zones.iter().map(|zone| {
-                    let taken = zone.blocks(put.rect.size, put.zone);
-                    [0, 1].map(|i| taken[i].map(|v| v - put.rect.at[i]))
-                })
+        let ends = [across, along];
+        let shift = [0, 1].map(|i| (self.twice_middle[i] - ends[i][0] - ends[i][1]) / 2);
+        [[false, false], [true, false], [false, true], [true, true]]
+            .into_iter()
+            .map(|mirrored| {
+                let mut puts = puts.to_vec();
+                for put in &mut puts {
+                    let [x, y] = [0, 1].map(|i| {
+                        let [low, high] = ends[i];
+                        let at = if mirrored[i] {
+                            low + high - put.rect.end(i)
+                        } else {
+                            put.rect.at[i]
+                        };
+                        at + shift[i]
+                    });
+                    put.rect.at = [x, y];
+                }
+                puts
             })
-            .collect();
-        let [xs, ys] = [0, 1].map(|i| {
-            let mut at: Vec<Units> = blocked
-                .iter()
-                .flat_map(|b| b[i])
-                .chain([wish[i], 0])
-                .filter(|v| (room[i][0]..=room[i][1]).contains(v))
-                .collect();
-            at.sort_unstable();
-            at.dedup();
-            at
-        });
-        let far = |x: Units, y: Units| {
-            let (dx, dy) = (i128::from(x - wish[0]), i128::from(y - wish[1]));
-            dx * dx + dy * dy
-        };
-        let mut moves: Vec<(i128, Units, Units)> = xs
-            .iter()
-            .flat_map(|x| ys.iter().map(move |y| (far(*x, *y), *x, *y)))
-            .collect();
-        moves.sort_unstable();
-        // Not to move at all is among them, and always free.
-        let free = moves.into_iter().find(|(_, x, y)| {
-            !blocked
-                .iter()
-                .any(|[[x0, x1], [y0, y1]]| x0 < x && x < x1 && y0 < y && y < y1)
-        });
-        if let Some((_, x, y)) = free {
-            for put in puts {
-                put.rect.at[0] += x;
-                put.rect.at[1] += y;
-            }
-        }
+            .find(|puts| puts.iter().all(|put| self.is_clear(put)))
     }
+
+    /// Whether `put` keeps its distance to the edge and to every zone.
+    fn is_clear(&self, put: &Put) -> bool {
+        let rect = &put.rect;
+        let inside = [0, 1].iter().all(|&i| {
+            rect.at[i] >= self.low[i] + put.edge && rect.end(i) <= self.high[i] - put.edge
+        });
+        inside && !self.zones.iter().any(|zone| meet(zone, rect, put.zone))
+    }
+
+    /// `put`, which lies alone and is not clear in the middle, as near to it
+    /// as it goes.
+    fn near_the_middle(&self, put: &Put) -> Put {
+        let piece = Sized {
+            size: put.rect.size,
+            reach: put.reach,
+            edge: put.edge,
+            zone: put.zone,
+        };
+        let wish = [0, 1].map(|i| (self.twice_middle[i] - piece.size[i]) / 2);
+        let mut put = *put;
+        put.rect.at = self.nearest(&piece, &[], wish).unwrap_or(put.rect.at);
+        put
+    }
+}
+
+/// Of the ways a piece can lie, the one that ends nearest to the front.
+fn nearest_to_the_front(ways: Vec<Put>) -> Option<Put> {
+    ways.into_iter()
+        .min_by_key(|put| (put.rect.end(1), put.rect.end(0), put.turned))
 }
 
 /// How well the pieces were laid out: fewer plates first, then the less room
@@ -441,7 +465,7 @@ fn lay(area: &Area, pieces: &[Sized], order: &[usize]) -> Try {
         match found {
             Some((at, put)) => plates[at].push(put),
             // Whoever calls has seen that it fits an empty plate.
-            None => plates.extend(area.add(index, piece, &[]).map(|put| vec![put])),
+            None => plates.extend(area.alone(index, piece).map(|put| vec![put])),
         }
     }
     let taken = |plate: &Vec<Put>| {
@@ -475,7 +499,8 @@ fn at_least(area: &Area, pieces: &[Sized], order: &[usize]) -> usize {
 impl Usable {
     /// Lays `pieces` out on as few plates of this kind as it finds
     /// ([module](self)). A piece may be turned a quarter turn about Z. The
-    /// pieces of a plate lie together in its middle.
+    /// pieces of a plate lie together in its middle, where a slicer leaves
+    /// them, but for one that is alone on its plate and too large for that.
     pub fn pack(&self, pieces: &[Piece]) -> Packed {
         let area = Area::of(self);
         let mut left = Vec::new();
@@ -569,7 +594,11 @@ impl Usable {
                             put.rect.size.reverse();
                         }
                     }
-                    area.centre(&mut puts);
+                    if let Some(there) = area.in_the_middle(&puts) {
+                        puts = there;
+                    } else if let [alone] = puts.as_mut_slice() {
+                        *alone = area.near_the_middle(alone);
+                    }
                     puts.sort_by_key(|put| put.piece);
                     puts.iter()
                         .map(|put| Spot {
@@ -649,17 +678,67 @@ impl Usable {
         found
     }
 
-    /// `piece` with the distance to the plate's edge and zones it can keep.
-    /// `None` when it fits the plate neither way round.
-    fn sized(&self, area: &Area, piece: &Piece) -> Option<Sized> {
-        let mut piece = as_sized(piece)?;
-        for (edge, zone) in margins(&piece) {
-            (piece.edge, piece.zone) = (edge, zone);
-            if area.add(0, &piece, &[]).is_some() {
-                return Some(piece);
-            }
+    /// How far a slicer moves everything on a plate as one when it opens the
+    /// plate's file, in mm: to the right along X and to the back along Y.
+    /// `None` when it leaves it where it is, to within a tenth of a
+    /// millimetre.
+    ///
+    /// A slicer keeps the places of its own project files alone. What it
+    /// reads from any other 3MF it moves so that the middle of the box round
+    /// all of it is the middle of its bed (`Plater.cpp`,
+    /// `center_instances_around_point`: Bambu Studio 2.8.2 and 2.9.2.65,
+    /// OrcaSlicer 2.5.4, PrusaSlicer 2.9.4). On the command line, as the app
+    /// slices, none of them does.
+    pub fn slicer_move(&self, lying: &[Lying]) -> Option<[f64; 2]> {
+        let known = |l: &Lying| {
+            l.center_mm
+                .iter()
+                .chain(&l.piece.size_mm)
+                .all(|v| v.is_finite())
+        };
+        if lying.is_empty() || !lying.iter().all(known) {
+            return None;
         }
-        None
+        let middle = self.middle_mm();
+        let by = [0, 1].map(|i| {
+            let half = |l: &Lying| l.piece.size_mm[i] / 2.0;
+            let low = lying.iter().map(|l| l.center_mm[i] - half(l));
+            let high = lying.iter().map(|l| l.center_mm[i] + half(l));
+            let ends = low.fold(f64::MAX, f64::min) + high.fold(f64::MIN, f64::max);
+            ((middle[i] - ends / 2.0) * UNITS_PER_MM).round() / UNITS_PER_MM
+        });
+        by.iter().any(|v| v.abs() >= MOVED_MM).then_some(by)
+    }
+
+    /// The pieces of a plate, by their place in the list, that reach past the
+    /// usable area or into an exclusion zone once a slicer moved them all
+    /// ([`Usable::slicer_move`]). It refuses to slice them there.
+    pub fn in_the_slicers_way(&self, lying: &[Lying]) -> Vec<usize> {
+        let [dx, dy] = self.slicer_move(lying).unwrap_or_default();
+        let there = lying.iter().map(|l| Lying {
+            center_mm: [l.center_mm[0] + dx, l.center_mm[1] + dy],
+            ..*l
+        });
+        there
+            .enumerate()
+            .filter(|(_, l)| self.in_the_way(l, &[]).contains(&InTheWay::Plate))
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    /// `piece` with the distance to the plate's edge and zones it can keep,
+    /// in the middle of the plate if it is clear there at all. `None` when it
+    /// fits the plate neither way round.
+    fn sized(&self, area: &Area, piece: &Piece) -> Option<Sized> {
+        let piece = as_sized(piece)?;
+        let tries = margins(&piece).map(|(edge, zone)| Sized {
+            edge,
+            zone,
+            ..piece
+        });
+        let middle = tries.iter().find(|p| area.add(0, p, &[]).is_some());
+        let anywhere = || tries.iter().find(|p| area.alone(0, p).is_some());
+        middle.or_else(anywhere).copied()
     }
 }
 
@@ -671,9 +750,16 @@ fn meet(a: &Rect, b: &Rect, apart: Units) -> bool {
 }
 
 /// What a piece keeps to the plate's edge and to a zone, the best first: room
-/// for its supports, then none for them, then as near as a slicer takes it.
-fn margins(piece: &Sized) -> [(Units, Units); 3] {
-    [(piece.edge, piece.zone), (0, up(ZONE_APART_MM)), (0, HAIR)]
+/// for its supports, then none for them at a zone, then none at all, then as
+/// near as a slicer takes it.
+fn margins(piece: &Sized) -> [(Units, Units); 4] {
+    let zone = up(ZONE_APART_MM);
+    [
+        (piece.edge, piece.zone),
+        (piece.edge, zone),
+        (0, zone),
+        (0, HAIR),
+    ]
 }
 
 fn as_sized(piece: &Piece) -> Option<Sized> {
@@ -767,12 +853,34 @@ mod tests {
             .collect()
     }
 
+    /// How far off the bed's middle the box round the pieces lies.
+    fn off_the_middle(usable: &Usable, plate: &[Lying]) -> [f64; 2] {
+        [0, 1].map(|i| {
+            let ends = |sign: f64| {
+                let end = move |l: &Lying| l.center_mm[i] + sign * l.piece.size_mm[i] / 2.0;
+                plate.iter().map(end)
+            };
+            let (low, high) = (ends(-1.0), ends(1.0));
+            (low.fold(f64::MAX, f64::min) + high.fold(f64::MIN, f64::max)) / 2.0
+                - usable.middle_mm()[i]
+        })
+    }
+
     /// Checks every rule of a layout from its numbers alone, apart from the
     /// packer's own arithmetic.
     fn assert_sound(usable: &Usable, pieces: &[Piece], packed: &Packed) {
         let mut seen: Vec<usize> = packed.left.clone();
         for plate in &packed.plates {
             assert!(!plate.is_empty(), "an empty plate");
+            // A slicer leaves it where it is. A piece that is too large to be
+            // clear in the middle lies alone.
+            let there = lying(pieces, plate);
+            let off = off_the_middle(usable, &there);
+            if there.len() > 1 || usable.slicer_move(&there).is_none() {
+                assert!(off.iter().all(|v| v.abs() < 0.011), "{off:?}");
+                assert_eq!(usable.slicer_move(&there), None);
+                assert!(usable.in_the_slicers_way(&there).is_empty());
+            }
             seen.extend(plate.iter().map(|s| s.piece));
             let boxes: Vec<([f64; 4], bool)> = lying(pieces, plate)
                 .iter()
@@ -835,17 +943,6 @@ mod tests {
         assert_sound(&usable, &pieces, &packed);
         assert_eq!(packed.plates.len(), 1);
         let plate = lying(&pieces, &packed.plates[0]);
-        for i in [0, 1] {
-            let low = plate
-                .iter()
-                .map(|l| l.center_mm[i] - l.piece.size_mm[i] / 2.0)
-                .fold(f64::MAX, f64::min);
-            let high = plate
-                .iter()
-                .map(|l| l.center_mm[i] + l.piece.size_mm[i] / 2.0)
-                .fold(f64::MIN, f64::max);
-            assert!(((low + high) / 2.0 - 128.0).abs() < 0.02, "{low} to {high}");
-        }
         // Exactly 6 mm between neighbours, not more.
         let gaps = plate.iter().flat_map(|a| plate.iter().map(move |b| (a, b)));
         assert!(gaps.into_iter().any(|(a, b)| {
@@ -978,6 +1075,115 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_slicer_moves_everything_to_the_middle_as_one() {
+        let usable = p1s();
+        let at = |size: [f64; 2], center_mm| Lying {
+            piece: plain(size[0], size[1]),
+            center_mm,
+        };
+        // As in Bambu Studio 2.9.2.65 on the plate of ACW-265: the box round
+        // both goes from 60 to 160 and from 20 to 140.
+        let plate = [
+            at([20.0, 40.0], [70.0, 40.0]),
+            at([30.0, 10.0], [145.0, 135.0]),
+        ];
+        assert_eq!(usable.slicer_move(&plate), Some([18.0, 48.0]));
+        assert!(usable.in_the_slicers_way(&plate).is_empty());
+        // One in the middle stays, also within what nobody sees.
+        let near = [at([20.0, 40.0], [128.05, 128.0])];
+        assert_eq!(usable.slicer_move(&near), None);
+        assert_eq!(usable.slicer_move(&[]), None);
+        assert_eq!(
+            usable.slicer_move(&[at([20.0, 40.0], [f64::NAN, 9.0])]),
+            None
+        );
+        // Both are clear here, but the slicer moves the first one 10 mm to
+        // the left, into the cutter's corner.
+        let plate = [
+            at([20.0, 20.0], [30.0, 12.0]),
+            at([40.0, 232.0], [236.0, 118.0]),
+        ];
+        assert_eq!(usable.in_the_way(&plate[0], &plate[1..]), []);
+        assert_eq!(usable.slicer_move(&plate), Some([-10.0, 10.0]));
+        assert_eq!(usable.in_the_slicers_way(&plate), [0]);
+    }
+
+    /// ACW-265: these layouts fill a plate from the corner opposite the
+    /// cutter's, or need the whole length of it, so the middle is what decides.
+    #[test]
+    fn a_plate_is_clear_where_the_slicer_moves_it() {
+        // Zones in every corner in turn, and one in the middle of an edge.
+        let zones = [
+            [0.0, 0.0, 18.0, 28.0],
+            [238.0, 0.0, 256.0, 28.0],
+            [0.0, 228.0, 18.0, 256.0],
+            [238.0, 228.0, 256.0, 256.0],
+            [110.0, 246.0, 146.0, 256.0],
+        ];
+        for [x_min_mm, y_min_mm, x_max_mm, y_max_mm] in zones {
+            let mut usable = p1s();
+            let zone = &mut usable.exclusion_zones[0];
+            (zone.x_min_mm, zone.y_min_mm) = (x_min_mm, y_min_mm);
+            (zone.x_max_mm, zone.y_max_mm) = (x_max_mm, y_max_mm);
+            for seed in 1..=6 {
+                let mut pieces = sizes(16, seed);
+                for piece in &mut pieces {
+                    piece.size_mm = piece.size_mm.map(|s| (s * 1.6).min(200.0));
+                }
+                let packed = usable.pack(&pieces);
+                assert_sound(&usable, &pieces, &packed);
+                assert!(packed.left.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_piece_too_large_for_the_middle_lies_alone_and_beside_it() {
+        let usable = p1s();
+        // Clear in the middle once it is turned, so it is.
+        let turned = usable.pack(&[plain(230.0, 205.0)]);
+        assert!(turned.plates[0][0].turned);
+        assert_eq!(turned.plates[0][0].center_mm, [128.0, 128.0]);
+        // In the middle this one reaches into the cutter's corner both ways.
+        let pieces = [plain(40.0, 40.0), plain(230.0, 220.0)];
+        let packed = usable.pack(&pieces);
+        assert_sound(&usable, &pieces, &packed);
+        let large = packed.plates.iter().find(|p| p[0].piece == 1).unwrap();
+        assert_eq!(large.len(), 1);
+        let there = lying(&pieces, large);
+        assert_eq!(usable.in_the_way(&there[0], &[]), []);
+        assert_eq!(usable.slicer_move(&there), Some([-6.0, 0.0]));
+        assert_eq!(usable.in_the_slicers_way(&there), [0]);
+        // A smaller one finds room on its left, and the two are clear.
+        let pieces = [plain(20.0, 20.0), plain(230.0, 220.0)];
+        let packed = usable.pack(&pieces);
+        assert_sound(&usable, &pieces, &packed);
+        assert_eq!(packed.plates.len(), 1);
+    }
+
+    #[test]
+    fn the_middle_is_that_of_the_whole_bed() {
+        // The Bambu Lab X2D: both extruders reach the plate from 20.5 mm on.
+        let mut usable = p1s();
+        usable.exclusion_zones.clear();
+        usable.x_mm = 235.5;
+        usable.corner_mm = [20.5, 0.0];
+        usable.bed_middle_mm = Some([107.5, 128.0]);
+        let pieces = sizes(12, 3);
+        let packed = usable.pack(&pieces);
+        assert_sound(&usable, &pieces, &packed);
+        assert_eq!(usable.spot_on_plate(100.0, 50.0), Some([107.5, 128.0]));
+        // One wider than what is left on both sides of it lies beside it.
+        assert_eq!(usable.spot_on_plate(230.0, 50.0), Some([115.0, 128.0]));
+        let wide = Lying {
+            piece: plain(230.0, 50.0),
+            center_mm: [115.0, 128.0],
+        };
+        assert_eq!(usable.slicer_move(&[wide]), Some([-7.5, 0.0]));
+        assert_eq!(usable.in_the_slicers_way(&[wide]), [0]);
     }
 
     #[test]
