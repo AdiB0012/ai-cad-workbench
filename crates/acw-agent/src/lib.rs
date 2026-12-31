@@ -336,11 +336,11 @@ may be an object, that is an expression with units: {\"expr\": \"plate_length / 
 You decide what to build; the app decides the exact numbers of a fit. There are holes for \
 screws, threads, heat inserts, captive nuts and bearings, and joints with an end on each \
 part: pin and hole, dovetail tail and slot, snap hook and catch. You give the kind, the \
-nominal size and a joint's fit: press, sliding or loose. The app works out clearances, hole \
-diameters, how deep a hole for a thread, insert, nut or bearing goes, and a snap hook's \
-thickness, from the part's printer and material. Never ask the user for these numbers, nor \
-give them yourself. For two pieces that meet on a flat cut, suggest_joints recommends a joint \
-and add_joint builds both sides. A wing is add_sketch's wing with its NACA number, never \
+nominal size and a joint's fit: press, sliding or loose. The app works out clearances, the \
+diameters of such holes, how deep a hole for a thread, insert, nut or bearing goes, and a \
+snap hook's thickness, from the part's printer and material. Never ask the user for these \
+numbers, nor give them yourself. For two pieces that meet on a flat cut, suggest_joints \
+recommends a joint and add_joint builds both sides. A wing is add_sketch's wing with its NACA number, never \
 points of your own.
 
 What the user buys, such as a motor, is in their library: find_components finds it. To \
@@ -363,8 +363,8 @@ A size the user gave, or will want to change, is a key size: a parameter that th
 use: with an edge at plate_length / 2 and a hole at plate_length / 2 - edge_distance, one \
 slider moves both. Two sizes equal by chance are two parameters.
 
-If you have propose_project_plan, it comes before the steps below for a whole project, such as \
-a car. Build a planned part under its id, by its note and the answers in get_model_summary.
+For a whole project, such as a car, propose_project_plan comes first, if you have it. Build a \
+planned part under its id, by its note and the answers in get_model_summary.
 
 A request to build or change something takes three steps:
 1. Clarify. Check the request against the model. If a dimension is missing or two conflict, \
@@ -4501,7 +4501,7 @@ mod tests {
     #[test]
     fn the_instructions_say_what_the_app_decides_and_corrects() {
         let act = offered(Phase::Act);
-        let (_, rules) = SYSTEM.split_once("The app's rules work out").unwrap();
+        let (_, rules) = SYSTEM.split_once("The app works out").unwrap();
         let (rules, _) = rules.split_once("from the part's printer").unwrap();
         assert!(rules.contains("the diameters of such holes"), "{rules}");
         let (_, deep) = rules.split_once("how deep a hole for").unwrap();
@@ -4529,10 +4529,16 @@ mod tests {
             "set_interface",
             "apply_interface",
             "set_moving_joint",
+            "add_sketch",
         ] {
             assert!(SYSTEM.contains(tool), "{tool}");
             assert!(act.iter().any(|t| t.name == tool), "{tool}");
         }
+        // ACW-269: a model asked for a NACA wing drew it point by point. The
+        // plan has to know that the sketch has the shape.
+        assert!(SYSTEM.contains("add_sketch's wing with its NACA number"));
+        let sketch = act.iter().find(|t| t.name == "add_sketch").unwrap();
+        assert!(sketch.input_schema.to_string().contains("\"wing\""));
         // Clarify and Plan learn of the tool that turns a part from the one
         // that scores its ways, which every phase has.
         let scores = offered(Phase::Plan);

@@ -903,7 +903,7 @@ impl Mount {
         let turn = turn.to_degrees();
         let turn = turn - 360.0 * (turn / 360.0).round();
         let here = self.pose(anchor);
-        let mut there = self.clone();
+        let mut there = *self;
         there.turn_deg[2] += turn;
         let after = there.pose(anchor).then(&is.seen_from(&here));
         let way = std::array::from_fn(|i| to.move_mm[i] - after.move_mm[i]);

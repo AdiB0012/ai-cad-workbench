@@ -1486,7 +1486,7 @@ pub struct EditMeasure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::add_hole::Depth;
+    use crate::tools::Depth;
     use serde_json::json;
 
     fn read<T: for<'de> Deserialize<'de>>(value: serde_json::Value) -> Result<T, String> {
