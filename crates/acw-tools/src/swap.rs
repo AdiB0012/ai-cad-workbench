@@ -292,12 +292,6 @@ impl Swap<'_> {
     /// The new one's ends stand as far apart as the old one's did, where it
     /// can be pushed together so far.
     fn length(&mut self) -> Result<(), ToolError> {
-        let Some([_, longest]) = self.old.lengths_mm() else {
-            return Ok(());
-        };
-        let Some([least, most]) = self.new.lengths_mm() else {
-            return Ok(());
-        };
         let given = |state: &ProjectState| {
             let feature = feature(state, self.part, &self.feature)?;
             feature["length"].as_str().map(str::to_string)
@@ -307,6 +301,18 @@ impl Swap<'_> {
         if is != was {
             return Ok(());
         }
+        let ends = self.old.lengths_mm().zip(self.new.lengths_mm());
+        let Some(([_, longest], [least, most])) = ends else {
+            // It says how long the case is of a differential that nobody has
+            // measured, or how far a shock is pushed together. For what has
+            // one length of its own, it says nothing.
+            let still = self.old.hides_its_case() && self.new.hides_its_case();
+            return if still {
+                Ok(())
+            } else {
+                self.as_long_as(was, None)
+            };
+        };
         let values = self.after.params().evaluate();
         let resolved = was
             .as_deref()
@@ -348,6 +354,11 @@ impl Swap<'_> {
                 None => (has < most - SAME_MM).then(|| mm(has)),
             }
         };
+        self.as_long_as(was, length)
+    }
+
+    /// Gives the component the `length` it has at its place, which was `was`.
+    fn as_long_as(&mut self, was: Option<String>, length: Option<String>) -> Result<(), ToolError> {
         if length == was {
             return Ok(());
         }
@@ -890,9 +901,35 @@ fn mm(length: f64) -> String {
 }
 
 /// What of the project no longer fits the component that took a place at
-/// `at` between `before` and `after`, each once. What was wrong with the old
-/// one in the same way is left out.
+/// `at` between `before` and `after`, each once. One that took new sizes did
+/// so in every part that holds it.
 pub(crate) fn misfits(
+    before: &ProjectState,
+    after: &ProjectState,
+    at: &SwapAt,
+    gate: &mut Gate,
+) -> Vec<Warning> {
+    let mut found = misfits_at(before, after, at, gate);
+    if at.was == at.is {
+        for (part, feature) in holding(after, &at.is, (&at.part, &at.feature)) {
+            let at = SwapAt {
+                part,
+                feature,
+                ..at.clone()
+            };
+            for one in misfits_at(before, after, &at, gate) {
+                if !found.contains(&one) {
+                    found.push(one);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// As [`misfits`], for the one place `at`. What was wrong with the old one in
+/// the same way is left out.
+fn misfits_at(
     before: &ProjectState,
     after: &ProjectState,
     at: &SwapAt,

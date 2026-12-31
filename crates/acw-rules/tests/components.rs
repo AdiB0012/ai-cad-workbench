@@ -859,6 +859,11 @@ fn a_differential_nobody_measured_is_its_case_where_a_part_holds_it() {
         let why = whole.at_length(wrong).unwrap_err();
         assert!(why.contains("47 mm long over both outputs"), "{why}");
     }
+    // One without a word on its outputs has them all the same.
+    let from = DIFFERENTIAL.find("[shaft]").unwrap();
+    let to = DIFFERENTIAL.find("[bearings]").unwrap();
+    let silent = spec(&[&DIFFERENTIAL[..from], &DIFFERENTIAL[to..]].concat());
+    assert!(silent.hides_its_case());
     // A measured one has its length, and no other.
     let measured = spec(DIFFERENTIAL);
     assert!(!measured.hides_its_case() && measured.is_alike_both_ways());

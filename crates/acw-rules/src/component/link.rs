@@ -192,11 +192,11 @@ impl Component {
         self.span.as_ref().map(Span::range_mm)
     }
 
-    /// Whether it is a differential whose outputs nobody has measured. Its
-    /// length goes over them too, so how long the case is between them is
-    /// known only where a part was made for it.
+    /// Whether it is a differential whose spec does not give its outputs,
+    /// though every one has two. Its length goes over them too, so how long
+    /// the case is between them is known only where a part was made for it.
     pub fn hides_its_case(&self) -> bool {
-        self.category == Category::Differential && self.unknown.contains(&Feature::Shaft)
+        self.category == Category::Differential && self.shaft.is_none()
     }
 
     /// Whether it is the same the other way round, in the same room: one whose

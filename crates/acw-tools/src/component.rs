@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 pub use acw_core::component::Spec;
 use acw_core::component::at_length;
 use acw_core::gist::Named;
-use acw_core::{ChangeSet, ProjectState};
+use acw_core::{ChangeSet, ProjectState, carried};
 use acw_rules::component::{Basis, Category, MountingHole, ShaftSide, Shape, Side, Unmeasured};
 use serde_json::{Value, json};
 
@@ -224,7 +224,10 @@ pub fn add(
     let mut added = added("component", input, ctx, model)?;
     let (change, spec) = chosen(added.change, model, library, id)?;
     if let Some(length) = &input.length_mm {
-        can_be(&spec, &to_graph("length_mm", &json!(length)), model)?;
+        let part = input.part.as_str();
+        let graph = change.parts.get(part).and_then(Option::as_ref);
+        let alone = graph.is_some_and(|graph| carried::of_graph(part, graph).is_some());
+        long_enough(&spec, &to_graph("length_mm", &json!(length)), alone, model)?;
     }
     added.change = change;
     let mut outcome = rebuilt(added, false);
@@ -336,29 +339,27 @@ pub(crate) fn chosen(
     Ok((change.set_component(id, written(spec)?), spec.clone()))
 }
 
-/// Refuse a length that `spec` cannot have where it stands by itself, in the
-/// form the graph stores. How long the case of a differential is that nobody
-/// has measured is only for the part that is made for it.
+/// Refuse a length that `spec` cannot have, in the form the graph stores: in a
+/// part, or `alone` where it stands by itself. How long the case of a
+/// differential is that nobody has measured is only for the part that is made
+/// for it.
 pub(crate) fn long_enough(
     spec: &Spec,
     length: &Value,
+    alone: bool,
     model: &ProjectState,
 ) -> Result<(), ToolError> {
-    if spec.hides_its_case() {
+    if alone && spec.hides_its_case() {
         return Err(ToolError::invalid(
             "length_mm",
             format!(
-                "nobody has measured how long the case of {} is, so it stands here as long as it \
-                 is over both outputs; leave length_mm out",
+                "nobody has measured how long the case of {} is, so by itself it is as long as \
+                 it is over both outputs: length_mm is for a part that is made for it, once that \
+                 has a body",
                 spec.id
             ),
         ));
     }
-    can_be(spec, length, model)
-}
-
-/// Refuse a length that `spec` cannot have in a part.
-fn can_be(spec: &Spec, length: &Value, model: &ProjectState) -> Result<(), ToolError> {
     at_length(spec.clone(), length.as_str(), &model.params().evaluate())
         .map(drop)
         .map_err(|why| ToolError::invalid("length_mm", why))

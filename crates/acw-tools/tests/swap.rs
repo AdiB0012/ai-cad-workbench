@@ -962,9 +962,123 @@ fn a_differential_by_itself_has_no_length_to_set() {
     let err = bench.hand("place_part", json!(input)).error.unwrap();
     assert_eq!(err.field.as_deref(), Some("length_mm"));
     assert!(err.message.contains("over both outputs"), "{}", err.message);
+    // Nor once it stands there, nor as the first thing in a part.
+    input.remove("length_mm");
+    bench.does("place_part", json!(input));
+    let shorter =
+        json!({ "part": "differential", "id": "differential", "set": { "length_mm": 30 } });
+    let err = bench.hand("set_feature", shorter).error.unwrap();
+    assert_eq!(err.field.as_deref(), Some("length_mm"));
+    assert!(err.message.contains("over both outputs"), "{}", err.message);
+    bench.does("create_part", json!({ "part": "bare" }));
+    let bare = json!({ "part": "bare", "id": "it", "component": "hsp-02024-differential",
+                       "on": { "plane": "XY" }, "length_mm": 30, "intent": "It turns" });
+    let err = bench.hand("add_component", bare).error.unwrap();
+    assert_eq!(err.field.as_deref(), Some("length_mm"));
     // A housing for a case longer than all of it is refused where it was typed.
     let made = json!({ "ready_part": "differential_housing", "part": "gearbox",
                        "values": { "case_l": 48 } });
     let err = bench.hand("add_ready_part", made).error.unwrap();
     assert_eq!(err.field.as_deref(), Some("values.case_l"));
+}
+
+/// The sizes of a differential are taken also where the part it is in cannot
+/// be made for them: how long the case was assumed to be goes with the
+/// unmeasured one, and does not hold the change up.
+#[test]
+fn measured_sizes_are_taken_where_nothing_can_follow() {
+    const DIFFERENTIAL: &str = "hsp-02024-differential";
+    let measured = |case: f64, bearing: &str| {
+        json!({
+            "envelope": { "shape": "cylinder", "diameter_mm": 38.0, "length_mm": case,
+                          "measured": true },
+            "shaft": { "diameter_mm": 10.0, "length_mm": 9.0, "side": "both", "measured": true },
+            "bearings": { "size": bearing, "measured": true },
+            "unknown": [], "sources": {}
+        })
+    };
+    // A bearing the housing is not made for, and a case too short for it.
+    for (case, bearing) in [(28.0, "6801ZZ"), (12.0, "6800ZZ")] {
+        let mut bench = Bench::new(Vec::new());
+        let made = json!({ "ready_part": "differential_housing", "part": "gearbox" });
+        bench.does("add_ready_part", made);
+        bench.measured(DIFFERENTIAL, measured(case, bearing));
+        let took = bench.swap("gearbox", "differential", DIFFERENTIAL);
+        assert!(took.ok, "{case}, {bearing}: {:?}", took.error);
+        let codes: Vec<&str> = took.warnings.iter().map(|one| one.code.as_str()).collect();
+        assert!(codes.contains(&"SWAP_NOT_REMADE"), "{codes:?}");
+        assert_eq!(bench.feature("gearbox", "differential").get("length"), None);
+        assert_eq!(bench.source("gearbox_case_l"), "30 mm");
+    }
+
+    // A part somebody drew around it, with a post beside it.
+    let other = made_up(
+        "other-differential",
+        "differential",
+        round(38.0, 26.0),
+        json!({ "shaft": { "diameter_mm": 10.0, "length_mm": 8.0, "side": "both" } }),
+    );
+    for to in [DIFFERENTIAL, "other-differential"] {
+        let mut bench = Bench::new(vec![other.clone()]);
+        bench.does("create_part", json!({ "part": "box" }));
+        let rect = json!({ "centre_mm": [40, 0], "length_mm": 20, "width_mm": 40 });
+        bench.does(
+            "add_sketch",
+            json!({ "part": "box", "id": "outline", "intent": "Beside it", "on": { "plane": "XY" },
+                    "entities": [{ "id": "r", "rect": rect }] }),
+        );
+        bench.does(
+            "add_extrude",
+            json!({ "part": "box", "id": "post", "intent": "A post", "profile": "outline",
+                    "distance_mm": 30, "operation": "new" }),
+        );
+        bench.does(
+            "add_component",
+            json!({ "part": "box", "id": "it", "component": DIFFERENTIAL, "on": { "plane": "XY" },
+                    "length_mm": 30, "intent": "The box is made around it" }),
+        );
+        assert_eq!(bench.feature("box", "it")["length"], "30 mm");
+        bench.measured(DIFFERENTIAL, measured(28.0, "6800ZZ"));
+        let took = bench.swap("box", "it", to);
+        assert!(took.ok, "{to}: {:?}", took.error);
+        assert_eq!(bench.feature("box", "it").get("length"), None);
+    }
+}
+
+/// A differential whose spec says that it has no shaft has two outputs all the
+/// same, so a housing holds it as one that nobody has measured. And one made
+/// for a measured differential takes such a one in its place.
+#[test]
+fn a_housing_holds_a_differential_without_a_word_on_its_outputs() {
+    let bare = made_up(
+        "bare-differential",
+        "differential",
+        round(38.0, 46.0),
+        json!({}),
+    );
+    let known = made_up(
+        "known-differential",
+        "differential",
+        round(38.0, 28.0),
+        json!({
+            "shaft": { "diameter_mm": 10.0, "length_mm": 9.0, "side": "both" },
+            "bearings": { "size": "6800ZZ" }
+        }),
+    );
+    let mut bench = Bench::new(vec![bare, known]);
+    let made = json!({ "ready_part": "differential_housing", "part": "one",
+                       "values": { "differential": "bare-differential" } });
+    bench.does("add_ready_part", made);
+    let holds = |bench: &Bench, part: &str| {
+        let feature = bench.feature(part, "differential");
+        assert_eq!(feature["component"], "bare-differential");
+        assert_eq!(feature["length"], format!("{part}_case_l"));
+    };
+    holds(&bench, "one");
+    let made = json!({ "ready_part": "differential_housing", "part": "two",
+                       "values": { "differential": "known-differential" } });
+    bench.does("add_ready_part", made);
+    let swapped = bench.swap("two", "differential", "bare-differential");
+    assert!(swapped.ok, "{:?}", swapped.error);
+    holds(&bench, "two");
 }
