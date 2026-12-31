@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use acw_agent::language::{self, Language};
+use acw_app::evaluation::estimate::Needs;
 use acw_eval::hidden;
 use acw_eval::task::{Check, Group, Questions, Suite};
 
@@ -776,4 +777,40 @@ fn each_plan_of_a_reference_names_the_tools_its_build_calls() {
             }
         }
     }
+}
+
+/// F-312: the app names the cost of a test from what each task takes.
+#[test]
+fn the_app_knows_what_each_task_takes() {
+    let suite = suite();
+    let needs = Needs::read(&suite.root).unwrap();
+    let known: Vec<&str> = needs.0.keys().map(String::as_str).collect();
+    let mut tasks: Vec<&str> = suite.tasks.iter().map(|t| t.id.as_str()).collect();
+    tasks.sort_unstable();
+    assert_eq!(
+        known, tasks,
+        "record the new ones: acw-eval estimate --record --task <id>"
+    );
+    for (id, need) in &needs.0 {
+        assert!(need.replies > 0 && need.output_tokens > 0, "{id}: {need:?}");
+        let cached = need.cache_read_tokens + need.cache_write_tokens;
+        assert!(cached <= need.input_tokens, "{id}: {need:?}");
+    }
+}
+
+/// F-312: a short test is a sample of the suite: five tasks of the kinds
+/// that say most, one of them with the assembly tools.
+#[test]
+fn a_short_test_has_five_tasks_of_the_suite() {
+    let suite = suite();
+    let short = suite.short().unwrap();
+    let groups: Vec<Group> = short.iter().map(|t| t.group).collect();
+    let expected = [
+        Group::Simple,
+        Group::Simple,
+        Group::Fits,
+        Group::PrintFix,
+        Group::Assembly,
+    ];
+    assert_eq!(groups, expected);
 }

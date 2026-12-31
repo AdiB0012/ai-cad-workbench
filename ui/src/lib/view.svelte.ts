@@ -3,7 +3,7 @@
 import { SvelteSet } from 'svelte/reactivity';
 import type { Pushed } from './balance';
 import type { Piece } from './calibration';
-import type { Asked, CheckName, EditResult, Failure, PanelId, PieceId, PrintOf, TreeSection, WentWrong } from './core';
+import type { Asked, CheckName, EditResult, Failure, ModelProvider, PanelId, PieceId, PrintOf, TreeSection, WentWrong } from './core';
 import type { HistoryFilter } from './history';
 import type { ModeId } from './modes';
 import { Player } from './play.svelte';
@@ -329,6 +329,8 @@ export class View {
   optimized = $state<{ part: string; revision: number } | null>(null);
   /** The material whose price Print prep asks for (F-510). The materials section takes it and clears it. */
   priceOf = $state<string | null>(null);
+  /** Whose model the settings show the test of, until they do (F-312): `in_use` for the one the assistant talks to. */
+  testOf = $state<ModelProvider | 'in_use' | null>(null);
 
   constructor(theme: Theme = 'light') {
     this.theme = theme;
@@ -601,6 +603,12 @@ export class View {
   openPrice(material: string): void {
     this.priceOf = material;
     this.openSettings('materials');
+  }
+
+  /** Opens the settings at the test of a model (F-312). */
+  openModelTest(provider: ModelProvider | 'in_use' = 'in_use'): void {
+    this.testOf = provider;
+    this.openSettings('providers');
   }
 
   /** Opens the command palette, or closes it when it is open. */

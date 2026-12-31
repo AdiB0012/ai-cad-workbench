@@ -144,6 +144,9 @@ pub struct Bench {
     /// The folders of the recent projects a thread looks at now, so a drive
     /// that does not answer keeps one thread and not one for each look.
     looking: Arc<Mutex<BTreeSet<String>>>,
+    /// The thread that tests a model, with a worker and a workbench of its
+    /// own (F-312).
+    tester: Arc<Mutex<crate::benchmark::Tester>>,
 }
 
 /// Clears the flag of an ask of Claude Code when the ask ends, even when
@@ -226,6 +229,7 @@ impl Default for Bench {
             clients,
             timeline,
             looking: Arc::default(),
+            tester: Arc::default(),
         }
     }
 }
@@ -349,6 +353,58 @@ impl Bench {
             });
             bench.look_for_recent(&app);
         });
+    }
+
+    /// Reads the evaluation tasks in the app's `resources` on a blocking
+    /// thread, and remembers where a test of a model runs: with the worker's
+    /// `python`, in the app's `cache` folder (F-312).
+    pub fn start_benchmark<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        resources: PathBuf,
+        python: PathBuf,
+        cache: PathBuf,
+    ) {
+        self.tester().set_place(python, cache);
+        let (bench, app) = (self.clone(), app.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            let installed = crate::benchmark::Installed::read(&resources);
+            if let Err(failure) = &installed {
+                crate::report!("no model can be tested: {}", failure.detail);
+            }
+            let _ = bench.change(&app, move |wb, _| {
+                wb.set_benchmark_tasks(installed);
+                Ok(())
+            });
+        });
+    }
+
+    fn tester(&self) -> MutexGuard<'_, crate::benchmark::Tester> {
+        self.tester.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts the test of a model that the user's click asks for (F-312).
+    /// What it tells changes the workbench in the background's turn, so it
+    /// never holds up the window.
+    pub fn benchmark<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        asked: &crate::benchmark::Asked,
+    ) -> Result<Applied, Failure> {
+        let (order, applied) = self.change_with(app, |wb, at| wb.benchmark_begin(asked, at))?;
+        let (bench, handle, id) = (self.clone(), app.clone(), order.id);
+        let tell = move |heard| {
+            let _ = bench.change_in_turn(Turn::Background, &handle, |wb, at| {
+                wb.benchmark_heard(id, heard, at);
+                Ok(())
+            });
+        };
+        let started = self.tester().start(order, tell.clone());
+        if let Err(why) = started {
+            tell(crate::benchmark::Heard::Over(Err(why.clone())));
+            return Err(why);
+        }
+        Ok(applied)
     }
 
     /// Looks whether the folders of the recent projects still hold them, and
@@ -1094,6 +1150,8 @@ impl Bench {
         self.checker.end();
         // And the slicer, for the same reason.
         self.slicing.end();
+        // And the test of a model, which keeps the tasks that ended.
+        self.tester().end();
         let mut streaming = None;
         let closed = self.change(app, |wb, _| {
             streaming = self
@@ -1117,6 +1175,9 @@ impl Bench {
         }
         if !self.slicing.gone(LAST_CHECK_WAIT) {
             crate::report!("the slicer under way did not stop on exit");
+        }
+        if !self.tester().gone(LAST_CHECK_WAIT) {
+            crate::report!("the model test under way did not stop on exit");
         }
         closed.map(|_| ())
     }
@@ -2994,6 +3055,53 @@ pub async fn budget_set<R: Runtime>(
     usd: Option<f64>,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.set_budget(&provider, usd)).await
+}
+
+/// Starts a test of `provider`'s model `model` with the tasks of `set`
+/// (F-312). `about_usd` and `stop_at_usd` are the costs the window named on
+/// the button: the core starts nothing that costs more.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn benchmark_start<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    provider: String,
+    model: String,
+    set: crate::benchmark::TaskSet,
+    about_usd: f64,
+    stop_at_usd: Option<f64>,
+) -> Result<Applied, Failure> {
+    let asked = crate::benchmark::Asked {
+        provider,
+        model,
+        set,
+        about_usd,
+        stop_at_usd,
+    };
+    let bench = bench.inner().clone();
+    blocking(move || bench.benchmark(&app, &asked)).await?
+}
+
+/// Stops the test of a model: it keeps the tasks that ended (F-312).
+#[tauri::command]
+pub async fn benchmark_stop<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, |wb, _| {
+        wb.benchmark_stop();
+        Ok(())
+    })
+    .await
+}
+
+/// Removes what the test `id` of a model gave (F-312).
+#[tauri::command]
+pub async fn benchmark_remove<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    id: i64,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.benchmark_remove(id)).await
 }
 
 /// The system's file picker for an image, over the window. The core reads

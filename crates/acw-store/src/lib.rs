@@ -45,8 +45,9 @@
 //!
 //! The [`library`] is the app's own SQLite database, apart from any
 //! project: the materials the user edited or added, the calibrated fit
-//! tables, the cost ledger (F-305), the projects opened last (ACW-96), and
-//! later the other catalogues of the architecture's "Library database".
+//! tables, the cost ledger (F-305), the projects opened last (ACW-96), how
+//! good each model was at the evaluation tasks (F-312), and later the other
+//! catalogues of the architecture's "Library database".
 //!
 //! The files a project brings in lie in [`references`] (F-700), and the
 //! versions the user keeps in [`versions`] (F-114).
@@ -73,6 +74,7 @@ pub mod waiting;
 
 pub use chats::{ChatFile, Listed};
 pub use error::Error;
+pub use library::benchmarks::BenchmarkRow;
 pub use library::ledger::{LedgerRow, LedgerTotal};
 pub use library::recent::RecentRow;
 pub use library::{CalibrationRow, ComponentRow, Library, MaterialRow, PrinterRow};

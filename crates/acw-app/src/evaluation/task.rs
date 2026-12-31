@@ -18,7 +18,7 @@ use acw_rules::component::edit::Draft;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Error;
+use super::Error;
 
 /// One task.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -1051,6 +1051,18 @@ pub struct Reference {
     pub replies: Vec<ReferenceReply>,
 }
 
+/// The tasks of a short run, the easy ones first: a part whose sizes are all
+/// given, a request that leaves every size open, holes that the fit table
+/// sizes, a finding of the print checks, and a car that is put together. A
+/// model that cannot do these does no better in the whole suite.
+pub const SHORT: [&str; 5] = [
+    "plate-two-holes",
+    "missing-dimensions",
+    "insert-block",
+    "holes-near-edge",
+    "car-on-its-wheels",
+];
+
 /// The suite's folder: `tasks/`, `reference/`, `setup/`, `files/` and
 /// `library/`.
 #[derive(Debug, Clone)]
@@ -1064,6 +1076,16 @@ impl Suite {
     /// checks that each one is complete: its id, its setup and reference
     /// files, and its rounds.
     pub fn load(root: &Path) -> Result<Self, Error> {
+        let suite = Self::installed(root)?;
+        for task in &suite.tasks {
+            suite.reference(&task.id)?;
+        }
+        Ok(suite)
+    }
+
+    /// The suite as the installed app holds it: no reference solution is
+    /// with it, since only the command line plays them.
+    pub fn installed(root: &Path) -> Result<Self, Error> {
         let folder = root.join("tasks");
         let entries = std::fs::read_dir(&folder).map_err(|e| Error::io(&folder, &e))?;
         let mut tasks = Vec::new();
@@ -1198,7 +1220,6 @@ impl Suite {
         for name in &task.library {
             self.component(name)?;
         }
-        self.reference(&task.id)?;
         Ok(())
     }
 
@@ -1248,6 +1269,11 @@ impl Suite {
                     .ok_or_else(|| Error::Usage(format!("there is no task {id:?}")))
             })
             .collect()
+    }
+
+    /// The tasks of a short run ([`SHORT`]), in that order.
+    pub fn short(&self) -> Result<Vec<&Task>, Error> {
+        self.select(&SHORT.map(str::to_string))
     }
 
     /// The tasks of `groups`. When it is empty, every task but those of a
@@ -1350,15 +1376,12 @@ mod tests {
                  [[round.check]]\nkind = \"slot\"\nwidth_mm = 4\nbetween_mm = 8\n{volume}"
             ))
             .unwrap();
-            suite
-                .validate(&task, Path::new("t.toml"))
-                .unwrap_err()
-                .to_string()
+            let wrong = suite.validate(&task, Path::new("t.toml")).err();
+            wrong.map_or_else(String::new, |wrong| wrong.to_string())
         };
         assert!(validated("").contains("needs a volume check"));
         let of_another = "[[round.check]]\nkind = \"volume\"\npart = \"lid\"\nmm3 = 9\n";
         assert!(validated(of_another).contains("needs a volume check"));
-        // With it, the next thing missing is the reference solution.
         let beside = "[[round.check]]\nkind = \"volume\"\nmm3 = 9\n";
         assert!(!validated(beside).contains("volume"));
     }
@@ -1374,8 +1397,8 @@ mod tests {
                 "id = \"t\"\ngroup = \"planning\"\ntitle = \"t\"\n[[round]]\nsay = \"x\"\n{round}"
             ))
             .unwrap();
-            let wrong = suite.validate(&task, Path::new("t.toml")).unwrap_err();
-            wrong.to_string()
+            let wrong = suite.validate(&task, Path::new("t.toml")).err();
+            wrong.map_or_else(String::new, |wrong| wrong.to_string())
         };
         let check = "[[round.check]]\nkind = \"project_plan\"\nparts = [[\"nose\"]]\n";
         assert!(said(check).contains("go together"));
@@ -1385,8 +1408,7 @@ mod tests {
         for parts in ["parts = []", "parts = [[]]", "parts = [[\" \"]]"] {
             assert!(said(&format!("{empty}{parts}\n")).contains("names its parts"));
         }
-        // With both, the next thing missing is the reference solution.
-        assert!(said(&format!("plans_project = true\n{check}")).contains("no_such_suite"));
+        assert_eq!(said(&format!("plans_project = true\n{check}")), "");
     }
 
     #[test]
@@ -1400,8 +1422,8 @@ mod tests {
                 "id = \"t\"\ngroup = \"memory\"\ntitle = \"t\"\n[[round]]\nsay = \"x\"\n{round}"
             ))
             .unwrap();
-            let wrong = suite.validate(&task, Path::new("t.toml")).unwrap_err();
-            wrong.to_string()
+            let wrong = suite.validate(&task, Path::new("t.toml")).err();
+            wrong.map_or_else(String::new, |wrong| wrong.to_string())
         };
         let parts = "[[round.check]]\nkind = \"parts\"\ncount = 1\n";
         let kept = "[[round.check]]\nkind = \"decisions\"\nsays = [[\"M3\"]]\n";
@@ -1416,12 +1438,11 @@ mod tests {
         ] {
             assert!(said(&wrong).contains("and asked for"), "{wrong}");
         }
-        // With all of it, the next thing missing is the reference solution.
         for right in [
             format!("keeps = true\n{kept}"),
             format!("questions = \"asked\"\n{open}{parts}"),
         ] {
-            assert!(said(&right).contains("no_such_suite"), "{right}");
+            assert_eq!(said(&right), "", "{right}");
         }
     }
 
