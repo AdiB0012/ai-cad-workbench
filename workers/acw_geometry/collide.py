@@ -98,6 +98,7 @@ from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.bounds import box_of
+from acw_geometry.closer import mesh_closely, rough_mm
 from acw_geometry.component import pieces
 from acw_geometry.errors import RebuildError
 from acw_geometry.freeform import volume_of
@@ -119,8 +120,8 @@ ROUNDING_MM = 1e-6
 
 # How far a mesh that only sorts out may stray from the surface: this share
 # of the item's size, within these limits (mm), and by this angle (rad). The
-# search takes in twice as much, since the kernel does not hold a free-form
-# face to it exactly.
+# search takes in twice as much, since a mesh is measured at some points of its
+# triangles only, and what the edges of the item are off by themselves.
 SORT_SHARE = 0.001
 SORT_MM = (0.02, 0.1)
 SORT_RAD = 0.35
@@ -361,11 +362,11 @@ def _item(name: str | None, body: str | None, shape: TopoDS_Shape, called: _Call
     box = box_of([shape])
     across = 0.0 if box.IsVoid() else box.CornerMin().Distance(box.CornerMax())
     strays = min(max(SORT_SHARE * across, SORT_MM[0]), SORT_MM[1])
-    BRepMesh_IncrementalMesh(shape, strays, False, SORT_RAD, False)
+    mesh_closely(shape, strays, SORT_RAD)
     faces = faces_of(shape)
     meshed = all(BRep_Tool.Triangulation_s(face, TopLoc_Location()) is not None for face in faces)
     return Item(name, body, shape, faces, [called.best(face) for face in faces], box,
-                strays * SORT_ROOM if meshed else None)
+                strays * SORT_ROOM + rough_mm(shape) if meshed else None)
 
 
 def _bought(state: Replay, feature: str, held: Body, fits: dict[str, dict[str, float]]) -> list[Item]:

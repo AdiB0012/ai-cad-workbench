@@ -1,5 +1,5 @@
 """How far a face's triangles lie from its surface, and more triangles where
-that is too far (F-702, ACW-198, ACW-205).
+that is too far (F-109, F-112, F-702, ACW-198, ACW-205, ACW-262).
 
 The kernel's mesher looks at its own mesh of a face eleven times, adds points
 where it strays, and then stops, however far it still strays: 0.9 mm on a
@@ -19,6 +19,11 @@ faces that do not quite meet, as beside some fillets, that is not on both of
 them, and no closed mesh can be nearer to both than they are to each other. So
 the way from the surface to such a point does not count as straying here, or
 the triangles beside it would be split for ever. `stray` counts it.
+
+`mesh_closely` is the kernel's mesher with `refine` after it, for every mesh
+that stands for the true surfaces: the view, the print checks, and what sorts
+out or measures how parts lie to each other. The export looks at more
+(`facets.py`).
 """
 
 from __future__ import annotations
@@ -38,10 +43,14 @@ from OCP.GeomAbs import (
     GeomAbs_Sphere,
     GeomAbs_Torus,
 )
+from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.gp import gp_Ax3, gp_Pnt, gp_Pnt2d, gp_Trsf, gp_Vec
 from OCP.Poly import Poly_Triangle, Poly_Triangulation
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
 from OCP.TopLoc import TopLoc_Location
-from OCP.TopoDS import TopoDS_Face
+from OCP.TopoDS import TopoDS_Face, TopoDS_Shape
+
+from acw_geometry.naming import faces_of
 
 # Mesh points closer than this are one point: OpenCascade meshes a shared
 # edge once, but each face holds its own copy of the edge's points.
@@ -88,6 +97,28 @@ def _carried(face: TopoDS_Face) -> _Mesh | None:
         np.array([(p.X(), p.Y()) for p in (kept.UVNode(i) for i in numbers)]),
         np.array([kept.Triangle(i).Get() for i in range(1, kept.NbTriangles() + 1)],
                  dtype=np.int64) - 1)
+
+
+# ---- A mesh for a whole shape ----------------------------------------------
+
+
+def mesh_closely(shape: TopoDS_Shape, most_mm: float, turn_rad: float) -> None:
+    """Meshes `shape` within `most_mm` of its surfaces, and `rough_mm` more
+    beside its edges. Facets of a round face that lie beside each other turn by
+    at most `turn_rad`. A mesh the shape carries may stay if it is as close."""
+    BRepMesh_IncrementalMesh(shape, most_mm, False, turn_rad, False)
+    for face in faces_of(shape):
+        kept = BRep_Tool.Triangulation_s(face, TopLoc_Location())
+        # The kernel notes how far it last found its mesh of a face to stray.
+        # So a face that needs nothing costs nothing.
+        if kept is not None and kept.Deflection() > most_mm:
+            refine(face, most_mm)
+
+
+def rough_mm(shape: TopoDS_Shape) -> float:
+    """How far an edge or a corner of `shape` may lie from the faces it
+    joins, by the kernel's own tolerance for the worst of them."""
+    return max(BRep_Tool.MaxTolerance_s(shape, kind) for kind in (TopAbs_EDGE, TopAbs_VERTEX))
 
 
 # ---- How far a mesh strays -------------------------------------------------
