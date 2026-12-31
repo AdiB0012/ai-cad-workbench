@@ -8,6 +8,13 @@ both. On a 6 mm hole the angle decides: 144 facets, whose flats lie 0.0007 mm
 inside the circle. Any triangulation a shape carries is dropped first, so the
 mesh depends on the body alone.
 
+The kernel takes the distance as a wish. It stops refining a free-form face
+after eleven rounds, however far it still strays, and strays by about twice as
+much on a rounding of a round rim. So `refine` (`closer.py`) splits the
+triangles that stray until they keep to it. Only the points along the edges
+stay the kernel's: beside an edge it made roughly, as at some fillets, a facet
+can stray by as much as that edge's own tolerance.
+
 Where a fillet runs out into a point, its two borders lie closer together
 than the mesh's points, and the kernel fills the gap between them with
 triangles that lie flat on each other. `triangles` leaves such pairs out.
@@ -32,11 +39,10 @@ mesher copes with even where a face is a strip a ten-thousandth of a
 millimetre wide.
 
 These tolerances are the export at its finest. A project may ask for fewer
-triangles (`Resolution`, `followed`). The kernel takes the distance as a
-wish: on a rounding of a round rim it strays by about twice as much. So a
-coarser mesh is measured (`stray_mm`), and made again with finer tolerances
-until it keeps to what was asked for and closes. The finest one is the last
-resort, as `open_faces` has found that it closes.
+triangles (`Resolution`, `followed`). A coarser mesh is measured (`stray_mm`),
+and made again with finer tolerances where its edges stray too far or it does
+not close. The finest one is the last resort, as `open_faces` has found that
+it closes.
 """
 
 from __future__ import annotations
@@ -44,11 +50,9 @@ from __future__ import annotations
 import itertools
 import math
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from contextlib import suppress
 
-import numpy as np
-from numpy.typing import NDArray
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -60,13 +64,14 @@ from OCP.GeomAbs import (
     GeomAbs_Sphere,
     GeomAbs_Torus,
 )
-from OCP.gp import gp_Ax3, gp_Pnt, gp_Vec
+from OCP.gp import gp_Pnt
 from OCP.IMeshTools import IMeshTools_Parameters
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_REVERSED
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
+from acw_geometry.closer import WELD_DIGITS, refine, stray
 from acw_geometry.errors import RebuildError
 from acw_geometry.naming import ShapeSet, edges_of, faces_of
 from acw_geometry.resolution import FINEST, Resolution
@@ -74,9 +79,6 @@ from acw_geometry.resolution import FINEST, Resolution
 # Fixed export tolerances (NF-09).
 LINEAR_MM = FINEST.max_error_mm
 ANGULAR_DEG = FINEST.max_turn_deg
-# Mesh points closer than this are one point: OpenCascade meshes a shared
-# edge once, but each face holds its own copy of the edge's points.
-WELD_DIGITS = 6
 # Surfaces that are no free-form ones.
 EXACT = (GeomAbs_Plane, GeomAbs_Cylinder, GeomAbs_Cone, GeomAbs_Sphere, GeomAbs_Torus)
 
@@ -84,17 +86,12 @@ EXACT = (GeomAbs_Plane, GeomAbs_Cylinder, GeomAbs_Cone, GeomAbs_Sphere, GeomAbs_
 # further try takes the second share of the last one's tolerances.
 FIRST_SHARE = 0.9
 NEXT_SHARE = 0.7
-# `stray_mm` looks at four points of each triangle, so the farthest one can
+# `stray` looks at four points of each triangle, so the farthest one can
 # lie between them. A mesh passes with this much room.
 MEASURED_SHARE = 0.95
-# The steps from a point of the mesh to the nearest one of a free-form face.
-NEAREST_STEPS = 4
-# Where `stray_mm` looks at a triangle: its middle and those of its sides.
-LOOKED_AT = ((1 / 3, 1 / 3, 1 / 3), (0.5, 0.5, 0.0), (0.0, 0.5, 0.5), (0.5, 0.0, 0.5))
 
 Point = tuple[float, float, float]
 Triangle = tuple[int, int, int]
-Floats = NDArray[np.float64]
 
 
 def followed(shape: TopoDS_Shape,
@@ -115,20 +112,38 @@ def followed(shape: TopoDS_Shape,
 
 
 def triangles(shape: TopoDS_Shape) -> tuple[list[Point], list[Triangle]]:
-    """The export mesh of `shape`: welded points, and triangles that wind
-    counter-clockwise seen from outside."""
+    """The export mesh of `shape` at its finest: welded points, and triangles
+    that wind counter-clockwise seen from outside."""
     points, tris, _ = _mesh(shape)
     return points, tris
 
 
 def _mesh(shape: TopoDS_Shape, resolution: Resolution = FINEST,
           ) -> tuple[list[Point], list[Triangle], list[TopoDS_Face]]:
-    """`triangles`, with these tolerances for the kernel, and the face each
-    triangle belongs to."""
+    """`triangles` at `resolution`, and the face each triangle belongs to.
+    `shape` carries the same mesh afterwards."""
+    faces = faces_of(shape)
+    _lay(shape, resolution)
+    most_mm = resolution.max_error_mm * MEASURED_SHARE
+    refined = [face for face in faces if refine(face, most_mm)]
+    mesh = _sound(faces)
+    if refined and not _closed(mesh[1]):
+        # The kernel's own may still close.
+        _lay(shape, resolution)
+        mesh = _sound(faces)
+    return mesh
+
+
+def _lay(shape: TopoDS_Shape, resolution: Resolution) -> None:
+    """Has the kernel mesh `shape` anew."""
     BRepTools.Clean_s(shape)
     BRepMesh_IncrementalMesh(shape, resolution.max_error_mm, False,
                              math.radians(resolution.max_turn_deg), False)
-    points, tris, owners = read(faces_of(shape))
+
+
+def _sound(faces: list[TopoDS_Face]) -> tuple[list[Point], list[Triangle], list[TopoDS_Face]]:
+    """`read`, without the triangles that lie flat on each other."""
+    points, tris, owners = read(faces)
     flaps = _flaps(tris)
     if flaps:
         kept = [i for i in range(len(tris)) if i not in flaps]
@@ -196,116 +211,9 @@ def _closed(tris: list[Triangle]) -> bool:
 
 
 def stray_mm(shape: TopoDS_Shape) -> float:
-    """How far the mesh that `shape` carries lies from its surfaces, at the
-    worst of the points looked at. Never less than it is there: a point the
-    nearest one is not found for counts as far as the one tried."""
-    return max((_stray(face) for face in faces_of(shape)), default=0.0)
-
-
-def _stray(face: TopoDS_Face) -> float:
-    surface = BRepAdaptor_Surface(face, False)
-    location = TopLoc_Location()
-    triangulation = BRep_Tool.Triangulation_s(face, location)
-    # The points of a flat face lie in it.
-    if surface.GetType() == GeomAbs_Plane or triangulation is None:
-        return 0.0
-    transform = location.Transformation()
-    count = triangulation.NbNodes()
-    corners = np.array([
-        (p.X(), p.Y(), p.Z())
-        for p in (triangulation.Node(i).Transformed(transform) for i in range(1, count + 1))])
-    tris = np.array([triangulation.Triangle(i).Get()
-                     for i in range(1, triangulation.NbTriangles() + 1)]).reshape(-1, 3) - 1
-    if not len(tris):
-        return 0.0
-
-    def looked_at(of_corners: Floats) -> Floats:
-        return np.concatenate([np.einsum("i,tij->tj", np.array(share), of_corners[tris])
-                               for share in LOOKED_AT])
-
-    points = looked_at(corners)
-    from_exact = _from_exact(surface)
-    if from_exact is not None:
-        return float(from_exact(points).max())
-    places = np.array([(p.X(), p.Y())
-                       for p in (triangulation.UVNode(i) for i in range(1, count + 1))])
-    return _from_free_form(surface, points, looked_at(places))
-
-
-def _from_exact(surface: BRepAdaptor_Surface) -> Callable[[Floats], Floats] | None:
-    """How far points lie from a cylinder, a cone, a sphere or a torus. None
-    for any other surface."""
-    kind = surface.GetType()
-    if kind == GeomAbs_Cylinder:
-        cylinder = surface.Cylinder()
-        radius = cylinder.Radius()
-        return lambda points: np.abs(_around(cylinder.Position(), points)[0] - radius)
-    if kind == GeomAbs_Sphere:
-        sphere = surface.Sphere()
-        radius = sphere.Radius()
-        return lambda points: np.abs(np.hypot(*_around(sphere.Position(), points)) - radius)
-    if kind == GeomAbs_Torus:
-        torus = surface.Torus()
-        major, minor = torus.MajorRadius(), torus.MinorRadius()
-
-        def from_torus(points: Floats) -> Floats:
-            out, up = _around(torus.Position(), points)
-            return np.abs(np.hypot(out - major, up) - minor)
-
-        return from_torus
-    if kind == GeomAbs_Cone:
-        cone = surface.Cone()
-        radius, half = cone.RefRadius(), cone.SemiAngle()
-
-        def from_cone(points: Floats) -> Floats:
-            out, up = _around(cone.Position(), points)
-            return np.abs(out - radius - up * math.tan(half)) * math.cos(half)
-
-        return from_cone
-    return None
-
-
-def _around(axes: gp_Ax3, points: Floats) -> tuple[Floats, Floats]:
-    """How far `points` lie from the main axis of `axes`, and how far up it."""
-    origin, axis = axes.Location(), axes.Direction()
-    beside = points - np.array([origin.X(), origin.Y(), origin.Z()])
-    way = np.array([axis.X(), axis.Y(), axis.Z()])
-    up = beside @ way
-    return np.linalg.norm(beside - np.outer(up, way), axis=1), up
-
-
-def _from_free_form(surface: BRepAdaptor_Surface, points: Floats, places: Floats) -> float:
-    """How far the worst of `points` lies from `surface`. `places` are the
-    parameters they were laid at. The surface there is near a point, and not
-    the nearest: from there the way goes along the tangents. Only the points
-    that could still be the worst take it."""
-    def lies(at: Floats) -> Floats:
-        return np.array([(p.X(), p.Y(), p.Z()) for p in (surface.Value(u, v) for u, v in at.tolist())])
-
-    far = np.linalg.norm(points - lies(places), axis=1)
-    low = (surface.FirstUParameter(), surface.FirstVParameter())
-    high = (surface.LastUParameter(), surface.LastVParameter())
-    worst = 0.0
-    foot, along_u, along_v = gp_Pnt(), gp_Vec(), gp_Vec()
-    for i in np.argsort(-far, kind="stable"):
-        if far[i] <= worst:
-            break
-        nearest = float(far[i])
-        u, v = places[i].tolist()
-        for _ in range(NEAREST_STEPS):
-            surface.D1(u, v, foot, along_u, along_v)
-            off = gp_Vec(foot, gp_Pnt(*points[i].tolist()))
-            nearest = min(nearest, off.Magnitude())
-            uu, uv, vv = along_u.Dot(along_u), along_u.Dot(along_v), along_v.Dot(along_v)
-            whole = uu * vv - uv * uv
-            if whole <= 1e-12 * uu * vv or whole == 0.0:
-                break  # At the tip of a surface there is no way along it.
-            to_u, to_v = off.Dot(along_u), off.Dot(along_v)
-            # Beyond the face there is no surface to lie near.
-            u = min(max(u + (to_u * vv - to_v * uv) / whole, low[0]), high[0])
-            v = min(max(v + (to_v * uu - to_u * uv) / whole, low[1]), high[1])
-        worst = max(worst, nearest)
-    return worst
+    """How far the mesh that `shape` carries lies from its surfaces, as `stray`
+    measures it."""
+    return max((stray(face) for face in faces_of(shape)), default=0.0)
 
 
 def open_faces(shape: TopoDS_Shape, refined: Iterable[TopoDS_Face] = ()) -> list[TopoDS_Face]:
