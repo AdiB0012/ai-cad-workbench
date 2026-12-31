@@ -517,7 +517,7 @@ impl Run {
     /// `calls` calls from the text of their file.
     fn after_restart(&self, model: ProjectState, calls: usize) -> Result<Self, ToolError> {
         let text = kept::text(5, "base", &self.path.staged_calls()[..calls]);
-        let kept = kept::read(&text).unwrap();
+        let kept = kept::read(text.as_bytes()).unwrap();
         assert_eq!((kept.run, kept.base.as_str()), (5, "base"));
         let mut run = Self {
             path: start_from(model),
@@ -680,6 +680,7 @@ fn a_secret_in_a_kept_call_stays_out_of_its_words() {
     let text = kept::text(1, "base", &[call]);
     assert!(!text.contains(secret), "{text}");
     for bad in ["", "{}", "{\"schema_version\":2}", &text[..text.len() / 2]] {
-        assert!(kept::read(bad).is_err(), "{bad}");
+        assert!(kept::read(bad.as_bytes()).is_err(), "{bad}");
     }
+    assert!(kept::read(&[text.as_bytes(), &[0xff]].concat()).is_err());
 }

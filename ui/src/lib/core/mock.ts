@@ -5117,6 +5117,9 @@ export function createMockCore(
       return applied();
     },
     chat_open: ({ id, drop_unsaved }) => {
+      // A run that waits in it needs the staged workspace (F-215).
+      const held = !chats.isCurrent(id) && keptRuns.has(id) ? heldBack() : null;
+      if (held) return held;
       const unsaved = drop_unsaved ? null : chats.unsaved(state.chat);
       const failure = chatBusy() ?? (chats.isCurrent(id) ? null : (unsaved ?? showChat(id)));
       return failure ? Promise.reject(failure) : applied();

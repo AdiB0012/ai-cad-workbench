@@ -125,6 +125,13 @@ impl Chats {
         self.items.first().map(|item| item.id.clone())
     }
 
+    /// Whether what a run of the conversation `id` built is kept, so that
+    /// opening it needs the staged workspace.
+    pub fn keeps_run(&self, id: &str) -> bool {
+        let root = self.root.as_ref();
+        root.is_some_and(|root| !matches!(runs::read(root, id), Ok(None)))
+    }
+
     /// The conversation the panel shows, by its file.
     pub fn current(&self) -> Option<&str> {
         self.file.as_ref().map(ChatFile::id)
@@ -153,12 +160,29 @@ impl Chats {
         let read = ChatFile::open(root, id)
             .map_err(|err| err.to_string())
             .and_then(|(file, text)| {
-                let chat = Conversation::restore_with(&text, next_id, |unfinished| {
-                    let (there, staged) = stage_again(root, id, unfinished, path, log, now);
-                    run = there;
-                    staged
-                });
-                Ok((file, chat.map_err(|err| err.to_string())?))
+                let mut unread = None;
+                let chat =
+                    Conversation::restore_with(&text, next_id, |unfinished| {
+                        match runs::read(root, id) {
+                            Ok(None) => Err(Gone::Lost),
+                            Ok(Some(kept)) => {
+                                let (there, staged) =
+                                    stage_again(id, &kept, unfinished, path, log, now);
+                                run = Some(there);
+                                staged
+                            }
+                            Err(err) => {
+                                unread = Some(err.to_string());
+                                Err(Gone::Lost)
+                            }
+                        }
+                    });
+                // What the run built may be read the next time. Without it the
+                // conversation would go on as if it were gone.
+                match unread {
+                    Some(why) => Err(why),
+                    None => Ok((file, chat.map_err(|err| err.to_string())?)),
+                }
             });
         let (file, mut chat) = match read {
             Ok(read) => read,
@@ -417,26 +441,24 @@ impl Chats {
 }
 
 /// Stages what the run `run` of the conversation `id` had built, as its file
-/// has it, on `path`. Answers what the file holds, if there is one, and why
-/// the run does not come back, if it does not. It is only for the very model
-/// it was built on: on another one its changes could undo what came since.
+/// has it, on `path`, where nothing may be staged. Answers what the file
+/// holds, and why the run does not come back, if it does not. It is only for
+/// the very model it was built on: on another one its changes could undo what
+/// came since.
 fn stage_again(
-    root: &Path,
     id: &str,
+    kept: &[u8],
     run: Unfinished,
     path: &mut CommandPath,
     log: &mut dyn ActionLog,
     at: &str,
-) -> (Option<RunFile>, Result<(), Gone>) {
-    let Ok(Some(text)) = runs::read(root, id) else {
-        return (None, Err(Gone::Lost));
-    };
+) -> (RunFile, Result<(), Gone>) {
     let mut file = RunFile {
         chat: id.to_string(),
         ..RunFile::default()
     };
-    let Ok(kept) = kept::read(&text) else {
-        return (Some(file), Err(Gone::Lost));
+    let Ok(kept) = kept::read(kept) else {
+        return (file, Err(Gone::Lost));
     };
     file.run = kept.run;
     file.base = kept.base;
@@ -444,8 +466,7 @@ fn stage_again(
     let staged = match kept.calls.get(..run.calls) {
         Some(calls) if file.run == run.run => {
             let tx = path.transactions();
-            // A fix or a kept version the user looks at holds the workspace.
-            if !tx.is_staging() && file.base == kept::digest(tx.state()) {
+            if file.base == kept::digest(tx.state()) {
                 let revision = tx.revision();
                 path.resume(&Context::agent(Phase::Act), revision, calls, at, log)
                     .map_err(|_| Gone::Lost)
@@ -455,7 +476,7 @@ fn stage_again(
         }
         _ => Err(Gone::Lost),
     };
-    (Some(file), staged)
+    (file, staged)
 }
 
 /// The start of a message, as the list shows it: with its secrets replaced,

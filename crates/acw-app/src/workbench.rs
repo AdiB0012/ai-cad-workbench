@@ -2718,13 +2718,16 @@ impl Workbench {
     /// Shows the conversation `id` of the project's list, to read it again
     /// and go on with it (D-11). One that cannot be read leaves the panel
     /// as it is. `drop_unsaved` leaves a conversation that cannot be
-    /// written. A run that waits in it needs the staged workspace, so nothing
-    /// else may hold that.
+    /// written. A run that waits in it needs the staged workspace, so no fix
+    /// and no kept version may hold that.
     pub fn chat_open(&mut self, id: &str, drop_unsaved: bool, at: &str) -> Result<(), Failure> {
         self.open_mut()?;
         self.conversation_is_free()?;
         if self.chats.current() == Some(id) {
             return Ok(());
+        }
+        if self.chats.keeps_run(id) {
+            self.nothing_waits()?;
         }
         self.save_or_drop(drop_unsaved)?;
         let mut chat = self.read_conversation(id, at)?;

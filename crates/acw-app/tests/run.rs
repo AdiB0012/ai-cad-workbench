@@ -766,6 +766,88 @@ fn a_run_does_not_go_onto_a_changed_project() {
     assert_eq!(s.slices()["chat"]["runs"][0]["state"], "lost");
 }
 
+/// A kept version that is held against the project has the staged workspace,
+/// which a run needs. So its conversation waits until that is closed, and the
+/// run is not taken for one that does not fit any more.
+#[test]
+fn a_run_comes_back_once_a_comparison_is_closed() {
+    let s = in_the_third_stage();
+    s.model.push(Script::reply(&["Something else."]));
+    let id = s.slices()["chats"]["current"].clone();
+    s.close();
+    let params = s.folder().join("params.toml");
+    let before = std::fs::read_to_string(&params).unwrap();
+    std::fs::write(&params, format!("{before}frame_length = \"250 mm\"\n")).unwrap();
+    s.open();
+    s.invoke("chat_new", json!({ "drop_unsaved": false }))
+        .unwrap();
+    while s.chats.try_recv().is_ok() {}
+    s.invoke("chat_send", json!({ "text": "Hello." })).unwrap();
+    s.until(|chat| chat["turn"].is_null() && chat["messages"][1]["text"] == "Something else.");
+    s.close();
+    std::fs::write(&params, &before).unwrap();
+    s.open();
+    assert_ne!(s.slices()["chats"]["current"], id);
+
+    s.invoke("version_keep", json!({ "name": "As it was" }))
+        .unwrap();
+    let version = s.slices()["versions"]["versions"][0]["id"].clone();
+    s.invoke("version_compare", json!({ "id": version }))
+        .unwrap();
+    let open = || s.invoke("chat_open", json!({ "id": id, "drop_unsaved": false }));
+    assert_eq!(open().unwrap_err()["code"], "version_waiting");
+    s.invoke("version_back", json!({})).unwrap();
+    open().unwrap();
+    waits_again(&s);
+}
+
+/// Another program holds the file of a run for a moment, or a disk is away.
+/// The conversation does not open without what the run built, and says why.
+/// Unix says that a file in the place of a folder is no missing one.
+#[cfg(unix)]
+#[test]
+fn a_run_that_cannot_be_read_is_tried_again() {
+    let s = in_the_third_stage();
+    let id = s.slices()["chats"]["current"].clone();
+    s.close();
+    let runs = s.folder().join(".acw").join("runs");
+    let aside = s.folder().join(".acw").join("aside");
+    std::fs::rename(&runs, &aside).unwrap();
+    std::fs::write(&runs, "").unwrap();
+    s.open();
+    let slices = s.slices();
+    assert_eq!(slices["chat"]["messages"], json!([]));
+    assert_eq!(slices["chats"]["items"][0]["id"], id);
+    let error = slices["chats"]["items"][0]["error"].as_str().unwrap();
+    assert!(error.contains("runs"), "{error}");
+
+    std::fs::remove_file(&runs).unwrap();
+    std::fs::rename(&aside, &runs).unwrap();
+    s.invoke("chat_open", json!({ "id": id, "drop_unsaved": false }))
+        .unwrap();
+    waits_again(&s);
+}
+
+/// A damaged file is no missing one: it stays until the conversation goes on
+/// without the run, so whoever has a good copy can put it back.
+#[test]
+fn a_damaged_file_of_a_run_stays_there() {
+    let s = in_the_third_stage();
+    s.close();
+    let runs = s.folder().join(".acw").join("runs");
+    let file = std::fs::read_dir(runs).unwrap().next().unwrap();
+    let file = file.unwrap().path();
+    let good = std::fs::read(&file).unwrap();
+    std::fs::write(&file, [good.as_slice(), &[0xff]].concat()).unwrap();
+    s.open();
+    assert_eq!(s.slices()["chat"]["runs"][0]["state"], "lost");
+    s.close();
+    assert_eq!(s.kept_runs(), 1);
+    std::fs::write(&file, good).unwrap();
+    s.open();
+    waits_again(&s);
+}
+
 /// The finished stages cannot be written. The panel says so, the conversation
 /// is kept all the same, and the next try writes what is missing (NF-08).
 #[test]

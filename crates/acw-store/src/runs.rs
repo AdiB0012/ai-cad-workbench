@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 
 use crate::chats::is_id;
 use crate::error::{Error, io};
-use crate::files::{read_text, write_atomic};
+use crate::files::write_atomic;
 use crate::layout;
-use crate::references::{is_file, own_folder};
+use crate::references::own_folder;
 
 /// The file of the conversation `chat` in the project folder `root`.
 fn path(root: &Path, chat: &str) -> Result<PathBuf, Error> {
@@ -36,13 +36,16 @@ pub fn write(root: &Path, chat: &str, text: &str) -> Result<(), Error> {
     write_atomic(&path, text)
 }
 
-/// What is kept for the conversation `chat`, if anything is.
-pub fn read(root: &Path, chat: &str) -> Result<Option<String>, Error> {
+/// What is kept for the conversation `chat`, if anything is. A file that is
+/// there and cannot be read, such as one another program holds, is an error:
+/// it may be read the next time.
+pub fn read(root: &Path, chat: &str) -> Result<Option<Vec<u8>>, Error> {
     let path = path(root, chat)?;
-    if !is_file(&path) {
-        return Ok(None);
+    match fs::symlink_metadata(&path) {
+        Ok(there) if there.is_file() => fs::read(&path).map(Some).map_err(io(path)),
+        Err(err) if err.kind() != ErrorKind::NotFound => Err(io(path)(err)),
+        _ => Ok(None),
     }
-    read_text(&path).map(Some)
 }
 
 /// Nothing waits in the conversation `chat` any more.
@@ -69,10 +72,10 @@ mod tests {
         write(root, CHAT, "one").unwrap();
         write(root, CHAT, "two").unwrap();
         write(root, "other", "three").unwrap();
-        assert_eq!(read(root, CHAT).unwrap().as_deref(), Some("two"));
+        assert_eq!(read(root, CHAT).unwrap().as_deref(), Some(&b"two"[..]));
         remove(root, CHAT).unwrap();
         assert_eq!(read(root, CHAT).unwrap(), None);
-        assert_eq!(read(root, "other").unwrap().as_deref(), Some("three"));
+        assert_eq!(read(root, "other").unwrap().as_deref(), Some(&b"three"[..]));
     }
 
     #[test]

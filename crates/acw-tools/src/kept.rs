@@ -84,21 +84,21 @@ pub fn text(run: u64, base: &str, calls: &[Event]) -> String {
     text
 }
 
-/// Reads the file's text, or says why it cannot be read.
-pub fn read(text: &str) -> Result<Kept, String> {
+/// Reads what the file holds, or says why it cannot be read.
+pub fn read(file: &[u8]) -> Result<Kept, String> {
     /// The version comes first, so a file of a newer app is named as such.
     #[derive(Deserialize)]
     struct Version {
         schema_version: u32,
     }
-    let version: Version = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let version: Version = serde_json::from_slice(file).map_err(|e| e.to_string())?;
     if version.schema_version != KEPT_SCHEMA_VERSION {
         return Err(format!(
             "schema version {} is not {KEPT_SCHEMA_VERSION}, the version this app reads",
             version.schema_version
         ));
     }
-    let file: File = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let file: File = serde_json::from_slice(file).map_err(|e| e.to_string())?;
     let calls = file.calls.into_iter().map(|mut line| {
         let change = change_in(&mut line.call).ok_or("it holds a call without a change")?;
         *change = line.change;
