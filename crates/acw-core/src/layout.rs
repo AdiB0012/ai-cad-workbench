@@ -1349,8 +1349,8 @@ mod tests {
             .set_component(MOTOR, bought(MOTOR))
             .set_component("camera", other);
         state.apply(&change).unwrap();
-        // The mount `part` with `component` 20 mm up on `face`, its wall in
-        // the plane `held` of the axis of the motor, and what the slots say.
+        // A mount, the part `part`, holds `component` 20 mm up on its `face`.
+        // It stands with that on the axis of the motor, but for `place`.
         let mount = |part: &str, component: &str, face: &str, place: serde_json::Value| {
             let graph = json!({ "schema_version": 1, "part": part, "bodies": [], "features": [
                 { "id": "s", "type": "sketch", "intent": "why", "on": { "plane": "XZ" },
