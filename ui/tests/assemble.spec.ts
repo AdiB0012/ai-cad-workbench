@@ -397,5 +397,13 @@ test('the whole assembly goes out as one glTF file, and what stands nowhere is n
   expect(await calls('export_call')).toEqual([{ tool: 'export', input: { format: 'glb' }, label: 'Export the whole assembly as glTF' }]);
   await answer.getByRole('button', { name: 'Show in folder' }).click();
   await expect.poll(() => calls('export_show')).toEqual([{ file: expect.stringMatching(/^exports\/assembly-[0-9a-f]{8}\.glb$/) }]);
+
+  // The project's menu has it too. The panel is long, so the answer comes into view.
+  await skeleton(page).getByRole('heading').first().scrollIntoViewIfNeeded();
+  await expect(answer).not.toBeInViewport();
+  await page.getByTestId('project-menu').click();
+  await page.getByRole('menuitem', { name: 'Export the whole assembly as glTF' }).click();
+  await expect.poll(async () => (await calls('export_call')).length).toBe(2);
+  await expect(answer.getByText(/^Saved exports/)).toBeInViewport({ ratio: 1 });
   expect(errors).toEqual([]);
 });

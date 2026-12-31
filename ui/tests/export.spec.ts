@@ -230,10 +230,15 @@ test('a picked flat face goes out as its outline, and the row says what it measu
   await expect(panel(page).getByText(/^Saved exports\/Motor mount-[0-9a-f]{8}-base-end\.dxf/)).toBeVisible();
   await expect(panel(page).getByText('Outline: 60 × 40 mm, holes: 1. The part is 4 mm thick.')).toBeVisible();
 
-  // The face's own menu has it too.
+  // The face's own menu has it too. The answer comes into view where the
+  // panel stands somewhere else.
+  const saved = panel(page).getByText(/^Saved exports\/Motor mount-[0-9a-f]{8}-base-end\.dxf/);
+  await panel(page).getByRole('slider').last().scrollIntoViewIfNeeded();
+  await expect(saved).not.toBeInViewport();
   await clickAt(page, TOP, 'right');
   await page.getByRole('menuitem', { name: 'Export its outline as DXF' }).click();
   await expect.poll(async () => (await exports(page)).length).toBe(2);
+  await expect(saved).toBeInViewport({ ratio: 1 });
 
   // A side is no plate's, and that is said.
   await page.evaluate(async () => {
@@ -242,6 +247,9 @@ test('a picked flat face goes out as its outline, and the row says what it measu
     const { handle, faces } = meshes.find((m) => m.part === 'motor_mount')!.bodies[0]!;
     await core.invoke('selection_set', { target: { face: { handle, face: faces.findIndex((names) => names.includes('base.side[front]')) } }, add: false });
   });
+  // A panel that scrolls closes the menu, so the row comes into view first.
+  await trigger(page).scrollIntoViewIfNeeded();
+  await expect(trigger(page)).toBeInViewport({ ratio: 1 });
   await trigger(page).click();
   await menu(page).getByRole('menuitem', { name: /^SVG/ }).click();
   await expect(panel(page).getByText('Outline: 60 × 4 mm, holes: 0.')).toBeVisible();

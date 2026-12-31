@@ -2164,7 +2164,7 @@
   "layout.addPlaceTitle": "Ein Teil oder eine gekaufte Komponente am Skelett platzieren",
   "layout.addPlaceText": "Ein Teil platzieren…",
   "layout.export": "Ganze Baugruppe als glTF exportieren",
-  "layout.exportTitle": "Jedes Teil an seinem Platz in einer Datei mit Farben speichern, für ein Programm, das Bilder macht",
+  "layout.exportTitle": "Ganze Baugruppe als glTF exportieren: jedes Teil an seinem Platz, mit Farben, für ein Programm, das Bilder macht",
   "layout.exportText": "Alles als glTF exportieren",
   "layout.exportWhy": "Geben Sie erst einem Teil seinen Platz.",
   "layout.exportShow": "Die Datei der ganzen Baugruppe in ihrem Ordner zeigen",

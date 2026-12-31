@@ -2164,7 +2164,7 @@
   "layout.addPlaceTitle": "Place a part or a bought component on the skeleton",
   "layout.addPlaceText": "Place a part…",
   "layout.export": "Export the whole assembly as glTF",
-  "layout.exportTitle": "Save every part where it stands in one file with colours, for a program that makes pictures",
+  "layout.exportTitle": "Export the whole assembly as glTF: every part where it stands, with colours, for a program that makes pictures",
   "layout.exportText": "Export everything as glTF",
   "layout.exportWhy": "Give a part its place first.",
   "layout.exportShow": "Show the file of the whole assembly in its folder",
