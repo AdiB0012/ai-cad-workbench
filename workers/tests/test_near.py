@@ -78,15 +78,15 @@ def test_what_is_nearest_to_a_leaning_loft_is_found_over_a_dent_of_the_mesh() ->
 def test_what_is_nearest_to_a_rough_corner_is_found() -> None:
     # The kernel joins this chamfer to the faces beside it with a gap of 2 mm at
     # one corner, and lays its mesh across it. No split mends that, so one point
-    # 0.2 mm beside the corner seemed farther than one 0.9 mm over the top.
-    oval = [line("s", [-4, -8], [4, -8]), arc("e", [4, -8], [12, 0], [4, 8]),
-            line("n", [4, 8], [-4, 8]), arc("w", [-4, 8], [-12, 0], [-4, -8])]
+    # 0.1 mm beside the corner seemed farther than one 0.9 mm over the top.
+    oval = [line("s", [-5, -5], [5, -5]), arc("e", [5, -5], [10, 0], [5, 5]),
+            line("n", [5, 5], [-5, 5]), arc("w", [-5, 5], [-10, 0], [-5, -5])]
     shape = built([
-        *through([square(20), [circle("c", [0, 0], 20)], oval], 10.0, ruled=True),
-        chamfer("r", [edge("a", ["l.end", "l.side[e_front]"], "all"),
-                      edge("c", ["l.side[e_front]", "l.side[e_right]"], "all")], 2.0)]).shape
+        *through([oval, [circle("c", [0, 0], 10)], square(12)], 30.0, ruled=True),
+        chamfer("r", [edge("a", ["l.end", "l.side[w]"], "all"),
+                      edge("c", ["l.side[w]", "l.side[s]"], "all")], 1.5)]).shape
     assert near.rough_mm(shape) > 1.0
-    points = np.array([[7.03, -9.95, 11.54], [0.0, 0.0, 20.9]])
+    points = np.array([[-5.26, -4.72, 28.99], [0.0, 0.0, 60.9]])
     alone = np.repeat(points[:, None], 3, axis=1)
     exact = [BRepExtrema_DistShapeShape(near._shape_of(point), shape).Value() for point in alone]
     assert exact[0] < 0.3 and exact[1] == pytest.approx(0.9)

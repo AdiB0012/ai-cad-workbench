@@ -1,5 +1,6 @@
 """Which point of a loft's profile goes to which point of the next one (F-101,
-ACW-226): flat profiles, which the kernel cannot match, and unlike ones."""
+ACW-226): flat profiles, which the kernel cannot match, round ones, whose seam
+it takes for a corner (ACW-229), and unlike ones."""
 
 from __future__ import annotations
 
@@ -12,13 +13,19 @@ import pytest
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.BRepGProp import BRepGProp
+from OCP.GProp import GProp_GProps
+from test_curves import ring
+from test_facets import mesh_volume
+from test_hollow import rounded
 from test_loft import built, through
 from test_profiles import arc, circle, line, loft
 from test_rebuild import centre, main, part, sketch, stops
 
 from acw_geometry.facets import open_faces
 from acw_geometry.match import _places
-from acw_geometry.rebuild import rebuild_part, replay
+from acw_geometry.naming import edges_of
+from acw_geometry.rebuild import Body, rebuild_part, replay
 
 Entities = list[dict[str, Any]]
 ROUND = [circle("c", [0, 0], 20)]
@@ -82,7 +89,7 @@ def halfway(width: float) -> float:
 
 
 @pytest.mark.parametrize("ruled", [False, True])
-@pytest.mark.parametrize("width", [10.0, 8.0, 5.0, 2.0, 0.4])
+@pytest.mark.parametrize("width", [40.0, 20.0, 12.0, 10.0, 8.0, 5.0, 2.0, 0.4])
 def test_a_loft_goes_through_a_flat_rectangle_between_two_round_ones(
         width: float, ruled: bool) -> None:
     features = through([ROUND, flat(40, width), ROUND], ruled=ruled)
@@ -95,21 +102,24 @@ def test_a_loft_goes_through_a_flat_rectangle_between_two_round_ones(
     # It is as even as its profiles are.
     low, high = result["bbox_mm"]["min"], result["bbox_mm"]["max"]
     assert [a + b for a, b in zip(low, high, strict=True)] == pytest.approx([0, 0, 60], abs=1e-3)
-    ends = math.pi * 100 + 40 * width
+    round_mm2, flat_mm2 = math.pi * 100, 40 * width
     if ruled:
         # A straight loft follows Simpson's rule exactly.
-        assert result["volume_mm3"] == pytest.approx(
-            2 * 30 / 6 * (ends + 4 * halfway(width)), rel=1e-4)
+        mm3 = 2 * 30 / 6 * (round_mm2 + 4 * halfway(width) + flat_mm2)
     else:
-        assert 0.7 * 30 * ends < result["volume_mm3"] < 1.1 * 30 * ends
+        # Each point runs along a parabola, so a cut at the share u of the way
+        # from the middle has u^2 of the circle and 1 - u^2 of the rectangle.
+        both = 4 * halfway(width) - round_mm2 - flat_mm2
+        mm3 = 60 * (round_mm2 / 5 + both * 2 / 15 + flat_mm2 * 8 / 15)
+    assert result["volume_mm3"] == pytest.approx(mm3, rel=1e-4)
 
 
 @pytest.mark.parametrize("ruled", [False, True])
 def test_a_loft_hardly_jumps_where_the_kernel_gives_up(ruled: bool) -> None:
-    # The kernel matches the profiles down to a width of 11.75 mm.
-    kernel, own = (volume(through([ROUND, flat(40, width), ROUND], ruled=ruled))
-                   for width in (11.75, 11.7))
-    assert own == pytest.approx(kernel, rel=0.01)
+    # The kernel can match the profiles down to a width of 11.75 mm.
+    wide, narrow = (volume(through([ROUND, flat(40, width), ROUND], ruled=ruled))
+                    for width in (11.75, 11.7))
+    assert narrow == pytest.approx(wide, rel=0.01)
 
 
 @pytest.mark.parametrize("ruled", [False, True])
@@ -185,6 +195,104 @@ def test_a_straight_loft_can_run_back_as_the_wall_of_a_cup() -> None:
         loft("l", ["a", "b", "c", "d"], ruled=True),
     )))
     assert result["volume_mm3"] == pytest.approx(math.pi * (15**2 * 30 - 13**2 * 28))
+
+
+# ---- Round profiles --------------------------------------------------------
+
+
+def corners(body: Body, z: float) -> np.ndarray[Any, Any]:
+    """Where the edges that run along a loft meet its flat end at the height `z`."""
+    out = []
+    for curve in map(BRepAdaptor_Curve, edges_of(body.shape)):
+        a, b = (curve.Value(t) for t in (curve.FirstParameter(), curve.LastParameter()))
+        if abs(a.Z() - b.Z()) > 1:
+            out += [(p.X(), p.Y()) for p in (a, b) if abs(p.Z() - z) < 1e-6]
+    return np.array(out)
+
+
+def off_even(points: np.ndarray[Any, Any]) -> float:
+    """How far points lie from being even about both axes: from the image of
+    one in an axis to the nearest of them, at most."""
+    images = np.concatenate([points * (-1, 1), points * (1, -1)])
+    return float(np.linalg.norm(images[:, None] - points[None], axis=2).min(axis=1).max())
+
+
+EVEN = {
+    "a square": flat(20, 20),
+    "a rectangle": flat(40, 10),
+    "a rectangle that stands": flat(10, 40),
+    "a wide rectangle": flat(60, 20),
+    "a slot": slot(40, 10),
+    "a rounded rectangle": rounded(40, 20, 4),
+    "a hexagon": polygon(6, 12),
+}
+
+
+def oval(a: float, b: float, x: float = 0.0) -> Entities:
+    """A closed curve drawn by eight points, with no corner either."""
+    return [ring("c", [[x + a * math.cos(math.pi * k / 4), b * math.sin(math.pi * k / 4)]
+                       for k in range(8)])]
+
+
+OVAL = oval(14, 9)
+
+
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("smooth", [ROUND, OVAL], ids=["circle", "spline"])
+@pytest.mark.parametrize("name", EVEN)
+def test_a_loft_from_a_round_profile_is_as_even_as_its_profiles(
+        name: str, smooth: Entities, first: bool) -> None:
+    features = through([smooth, EVEN[name]] if first else [EVEN[name], smooth])
+    body = built(features)
+    # One side for each edge of the profile with corners: the seam makes none.
+    assert main(rebuild_part(part(*features)))["faces"] == len(EVEN[name]) + 2
+    for z in (0.0, 30.0):
+        points = corners(body, z)
+        assert len(points) == len(EVEN[name])
+        assert off_even(points) < 1e-3
+    # What lies between leans to no side either.
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(body.shape, props)
+    centre_of_mass, turn = props.CentreOfMass(), props.MatrixOfInertia()
+    assert (centre_of_mass.X(), centre_of_mass.Y()) == pytest.approx((0, 0), abs=1e-3)
+    assert turn.Value(1, 2) == pytest.approx(0, abs=1e-4 * turn.Value(3, 3))
+
+
+@pytest.mark.parametrize("ruled", [False, True])
+@pytest.mark.parametrize("sections", [
+    [oval(12, 6), oval(14, 9)], [oval(12, 6), oval(8, 10)], [ROUND, oval(12, 6)],
+    [oval(12, 6), ROUND], [flat(30, 12), oval(12, 6)], [oval(12, 6), ROUND, oval(8, 10)],
+])
+def test_the_volume_of_a_loft_with_a_closed_curve_is_that_of_its_mesh(
+        sections: list[Entities], ruled: bool) -> None:
+    # A curve that started anew ran past its own seam. Its faces looked right,
+    # and the kernel measured up to a fifth too little.
+    features = through(sections, ruled=ruled)
+    assert volume(features) == pytest.approx(mesh_volume(built(features).shape), rel=4e-3)
+
+
+@pytest.mark.parametrize("ruled", [False, True])
+def test_a_curve_goes_to_the_same_one_aside(ruled: bool) -> None:
+    # Rounding puts the start of the second a last digit before itself.
+    upright, leaning = (volume(through([oval(12, 6), oval(12, 6, x)], ruled=ruled))
+                        for x in (0, 3))
+    assert leaning == pytest.approx(upright)
+
+
+@pytest.mark.parametrize("ruled", [False, True])
+def test_a_blade_on_a_round_root_has_as_many_sides_as_its_profile(ruled: bool) -> None:
+    # On the kernel's match these came to 12 sides, and to 36 with straight ones.
+    sections = [ROUND, *(flat(40 - 3 * i, 13 - i, 6.0 * i) for i in range(3))]
+    result = main(rebuild_part(part(*through(sections, ruled=ruled))))
+    assert result["faces"] == (4 * 3 if ruled else 4) + 2
+
+
+def test_a_rectangle_that_lies_goes_to_one_that_stands_corner_to_corner() -> None:
+    # The corners lie too far apart, by length, to be joined by the worker.
+    result = main(rebuild_part(part(*through([flat(40, 10), flat(10, 40)]))))
+    assert result["faces"] == 6
+    # Halfway it is a square of 25 mm.
+    assert result["volume_mm3"] == pytest.approx(30 / 6 * (400 + 4 * 625 + 400))
 
 
 # ---- Profiles that are too unlike -----------------------------------------

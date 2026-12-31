@@ -176,9 +176,20 @@ def test_a_blend_of_a_helper_body_is_checked_after_the_body_is_used_up() -> None
 # ---- What is not ---------------------------------------------------------
 
 
+RIM = [edge(side, ["l.end", f"l.side[e_{side}]"], "all")
+       for side in ("front", "right", "back", "left")]
+
+
 @pytest.mark.parametrize("radius_mm", [0.5, 1.0, 2.0])
-def test_the_same_fillet_on_the_side_that_meshes_is_built(radius_mm: float) -> None:
-    exports(neck(fillet("rim", [edge("top", ["l.end", "l.side[e_right]"], "all")], radius_mm)))
+def test_the_same_fillet_where_it_meshes_is_built(radius_mm: float) -> None:
+    # At the other end of the same side, and all the way round the round one.
+    exports(neck(fillet("foot", [edge("low", ["l.start", "l.side[e_front]"], "all")], radius_mm)))
+    exports(neck(fillet("rim", RIM, radius_mm)))
+
+
+def test_the_round_rim_of_a_loft_takes_a_chamfer() -> None:
+    # The kernel failed at the seam while that was a corner of the loft.
+    exports(neck(chamfer("rim", RIM, 1.0)))
 
 
 def test_a_corner_with_a_gap_is_refused_only_if_the_export_would_fail() -> None:
@@ -256,7 +267,7 @@ def test_a_fillet_that_runs_out_into_a_point_can_be_exported(
     slot = [line("s", [-4, -5], [4, -5]), arc("e", [4, -5], [9, 0], [4, 5]),
             line("n", [4, 5], [-4, 5]), arc("w", [-4, 5], [-9, 0], [-4, -5])]
     features = [*through([slot, [circle("c", [0, 0], 28)], square(12)], 10.0, ruled=True),
-                fillet("r", [edge("up", ["l.side[s]", "l.side[w]"], "all")], 2.0)]
+                fillet("r", [edge("up", ["l.side[s]", "l.side[w]"], "all")], 1.0)]
     shape = exports(features)
     # The flaps are what kept it from closing.
     monkeypatch.setattr(facets, "_flaps", lambda tris: set())
