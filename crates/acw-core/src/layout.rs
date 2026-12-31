@@ -342,14 +342,18 @@ impl Slot {
     /// place, but for what the element leaves free, or `None` where it is.
     fn moved(&self, state: &ProjectState, values: &Evaluation) -> Option<Beside> {
         let held = carried::at(state, &self.id).ok()?;
-        let spec = carried::spec_of(state, held.component).ok()?;
+        // One the project no longer knows stands as it does, one way round.
+        let spec = carried::spec_of(state, held.component).ok();
         let mut place = self.place.clone();
         place.part.clone_from(&state.placement(&self.id)?.part);
         let (mount, anchor) = seat(&place.part, &self.id, &place, state, values)?;
         let Some(pose) = standing(state, values, &self.id) else {
             return Some(Beside::Unseen);
         };
-        let there = closest(pose, &spec, &mount, &anchor)?;
+        let there = match &spec {
+            Some(spec) => closest(pose, spec, &mount, &anchor)?,
+            None => mount.from(&anchor, &pose),
+        };
         (!there.fits()).then(|| there.into())
     }
 
