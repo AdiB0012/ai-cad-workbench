@@ -363,6 +363,14 @@ fn as_planned(
         if brought.is_some_and(|(it, _)| it.component == id) {
             return Ok(());
         }
+        if let Some((it, why)) = state.layout().beside(state, &values).get(part)
+            && it.component == id
+        {
+            return Err(format!(
+                "{} holds {id}, but not at {part}: {why}. Put {} where its {id} stands there",
+                it.part, it.part
+            ));
+        }
         return Err(format!(
             "{id} does not stand at a place {part} yet: put it there with place_part"
         ));

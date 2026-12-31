@@ -10,7 +10,8 @@
 //! **A slot** says where one component goes, by the name of its place. It is
 //! filled while a component stands at that place ([`Slot::holds`]), or while a
 //! part that was made for one brings it along to there ([`Layout::brings`]),
-//! as a housing does its differential.
+//! as a housing does its differential. While such a part stands beside the
+//! slot instead, the slot says so ([`Layout::beside`]).
 //!
 //! **A parameter can be a size of what is in a slot** ([`SlotSize`]), such as
 //! how wide the tyres are. `acw_tools::slots` sets it again when another
@@ -29,7 +30,7 @@ use acw_rules::component::{Category, ShaftSide};
 use acw_rules::gear::{self, GearSpec};
 use serde::{Deserialize, Serialize};
 
-use crate::assembly::{Placement, Pose, about};
+use crate::assembly::{Mount, Placement, Pose, about};
 use crate::carried::{self, Brought};
 use crate::component;
 use crate::display;
@@ -37,7 +38,7 @@ use crate::error::Error;
 use crate::graph::{BaseAxis, Quantity};
 use crate::names::{is_identifier, part_id_problem};
 use crate::params::Evaluation;
-use crate::skeleton::{Element, FrameKind};
+use crate::skeleton::{Element, Frame, FrameKind};
 use crate::state::ProjectState;
 use crate::units::Dimension;
 
@@ -217,6 +218,35 @@ pub enum Miss {
     Unreadable { message: String },
 }
 
+/// What keeps the component that a part holds from filling a slot.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum Beside {
+    /// It stands this far beside the slot's place, in mm.
+    Off { off_mm: f64 },
+    /// It is turned another way than the slot has it.
+    Turned,
+    /// Where it stands shows only once its part is built.
+    Unseen,
+}
+
+impl fmt::Display for Beside {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Off { off_mm } => {
+                let off_mm = shown(*off_mm).max(0.01);
+                write!(f, "it stands {off_mm} mm beside the slot")
+            }
+            Self::Turned => write!(f, "it is turned another way than the slot has it"),
+            Self::Unseen => write!(
+                f,
+                "it lies on a face, or a face holds the part, whose place shows only once the \
+                 part is built"
+            ),
+        }
+    }
+}
+
 impl fmt::Display for Miss {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -287,26 +317,59 @@ impl Slot {
     /// How far along its axis `it` stands from the slot's place, in mm, when
     /// that is where it stands.
     fn takes(&self, it: &Brought, state: &ProjectState, values: &Evaluation) -> Option<f64> {
+        let spec = self.wants(it, state)?;
+        let (mount, anchor) = self.seat(it, state, values)?;
+        let mut ways = ways(it.pose?, &spec);
+        ways.find_map(|pose| mount.stands_at(&anchor, &pose))
+    }
+
+    /// The spec of the component `it`, when the slot is for one of its kind.
+    fn wants(&self, it: &Brought, state: &ProjectState) -> Option<component::Spec> {
         let spec = carried::spec_of(state, &it.component).ok()?;
-        if !self.kinds.contains(&spec.category) {
-            return None;
-        }
+        self.kinds.contains(&spec.category).then_some(spec)
+    }
+
+    /// The slot's place as numbers, and what `it` would be held by there.
+    fn seat(
+        &self,
+        it: &Brought,
+        state: &ProjectState,
+        values: &Evaluation,
+    ) -> Option<(Mount, Frame)> {
         // Only a part has a place, and the one that brings it is there.
         let mut place = self.place.clone();
         place.part = it.part.to_string();
         let mount = place.mount(&self.id, state, values).ok()?;
-        let anchor = place.anchored(&self.id, state, None).ok()?;
-        let through = spec.shaft.as_ref();
-        let through = through.is_some_and(|shaft| shaft.side == ShaftSide::Both);
-        let [low, high] = spec.envelope.span_mm();
-        let round = through.then(|| {
-            it.pose.then(&Pose {
-                rotation: about(0, 180.0),
-                move_mm: [0.0, 0.0, low + high],
-            })
-        });
-        let mut ways = std::iter::once(it.pose).chain(round);
-        ways.find_map(|pose| mount.stands_at(&anchor, &pose))
+        Some((mount, place.anchored(&self.id, state, None).ok()?))
+    }
+
+    /// Why `it`, a component that the slot does not take, may be meant for it
+    /// all the same, and how far away it is, in mm. That is so for one of a
+    /// kind that the slot is for. A gear and what has no kind of its own are
+    /// in many a part, so they count only in the one that the layout has hold
+    /// this slot.
+    fn beside(
+        &self,
+        it: &Brought,
+        state: &ProjectState,
+        values: &Evaluation,
+    ) -> Option<(Beside, f64)> {
+        let spec = self.wants(it, state)?;
+        let common = matches!(spec.category, Category::Gear | Category::Other);
+        if common && self.held_by.as_deref() != Some(it.part) {
+            return None;
+        }
+        let Some(pose) = it.pose else {
+            return Some((Beside::Unseen, f64::INFINITY));
+        };
+        let (mount, anchor) = self.seat(it, state, values)?;
+        let all = ways(pose, &spec).map(|pose| mount.beside(&anchor, &pose));
+        let (off_mm, alike) = all.reduce(|one, other| if other.1 { other } else { one })?;
+        let why = match alike {
+            true => Beside::Off { off_mm },
+            false => Beside::Turned,
+        };
+        Some((why, off_mm))
     }
 
     /// Every expression of the slot, with the field it is in.
@@ -315,6 +378,22 @@ impl Slot {
         let length = length.map(|length| ("length".to_string(), length));
         self.place.quantities().into_iter().chain(length).collect()
     }
+}
+
+/// The ways a component that stands at `pose` may be said to stand: one whose
+/// shaft comes out on both sides is the same the other way round, in the same
+/// room.
+fn ways(pose: Pose, spec: &component::Spec) -> impl Iterator<Item = Pose> {
+    let through = spec.shaft.as_ref();
+    let through = through.is_some_and(|shaft| shaft.side == ShaftSide::Both);
+    let [low, high] = spec.envelope.span_mm();
+    let round = through.then(|| {
+        pose.then(&Pose {
+            rotation: about(0, 180.0),
+            move_mm: [0.0, 0.0, low + high],
+        })
+    });
+    std::iter::once(pose).chain(round)
 }
 
 impl Layout {
@@ -351,14 +430,67 @@ impl Layout {
     ) -> Option<(Brought<'s>, f64)> {
         let brought = carried::brought(state, values).into_iter();
         let here = brought.filter_map(|it| {
-            // On an axis with two slots it is in the nearer one.
-            let slots = self.slots.iter();
-            let (slot, past) = slots
-                .filter_map(|slot| Some((slot, slot.takes(&it, state, values)?)))
-                .min_by(|(_, one), (_, other)| one.total_cmp(other))?;
+            let (slot, past) = self.taking(&it, state, values)?;
             (slot.id == id).then_some((it, past))
         });
         here.min_by(|(_, one), (_, other)| one.total_cmp(other))
+    }
+
+    /// The slot that `it` stands in, and how far along that one's axis. On an
+    /// axis with two slots it is in the nearer one.
+    fn taking(
+        &self,
+        it: &Brought,
+        state: &ProjectState,
+        values: &Evaluation,
+    ) -> Option<(&Slot, f64)> {
+        let slots = self.slots.iter();
+        slots
+            .filter_map(|slot| Some((slot, slot.takes(it, state, values)?)))
+            .min_by(|(_, one), (_, other)| one.total_cmp(other))
+    }
+
+    /// The empty slots that a part holds a component for, which stands
+    /// elsewhere or nobody knows where, by their ids. Each such component is
+    /// said of one slot: the one that its part is to hold, or else the
+    /// nearest.
+    pub fn beside<'s>(
+        &self,
+        state: &'s ProjectState,
+        values: &Evaluation,
+    ) -> BTreeMap<&str, (Brought<'s>, Beside)> {
+        let (inside, outside): (Vec<_>, Vec<_>) = carried::brought(state, values)
+            .into_iter()
+            .map(|it| (self.taking(&it, state, values).map(|(slot, _)| slot), it))
+            .partition(|(slot, _)| slot.is_some());
+        let full = |slot: &Slot| {
+            let brought = inside.iter().filter_map(|(there, _)| *there);
+            slot.holds(state).is_some() || brought.map(|there| &there.id).any(|id| *id == slot.id)
+        };
+        let mut found: BTreeMap<&str, (Brought<'s>, Beside, [f64; 2])> = BTreeMap::new();
+        for (_, it) in outside {
+            let empty = self.slots.iter().filter(|slot| !full(slot));
+            let near = empty.filter_map(|slot| {
+                let (why, away) = slot.beside(&it, state, values)?;
+                let meant = slot.held_by.as_deref() == Some(it.part);
+                Some((slot, why, [f64::from(!meant), away]))
+            });
+            let closer = |one: &[f64; 2], other: &[f64; 2]| {
+                let [first, second] = [0, 1].map(|i| one[i].total_cmp(&other[i]));
+                first.then(second)
+            };
+            let Some((slot, why, away)) = near.min_by(|(.., a), (.., b)| closer(a, b)) else {
+                continue;
+            };
+            let there = found.get(slot.id.as_str());
+            if there.is_none_or(|(.., other)| closer(&away, other).is_lt()) {
+                found.insert(&slot.id, (it, why, away));
+            }
+        }
+        let found = found.into_iter();
+        found
+            .map(|(slot, (it, why, _))| (slot, (it, why)))
+            .collect()
     }
 
     /// The slots with a component in them that stands there by itself, and
@@ -1184,6 +1316,167 @@ mod tests {
             .apply(&ChangeSet::default().set_placement("differential", aside))
             .unwrap();
         assert_eq!(state.layout().doubled(&state, &values), []);
+    }
+
+    /// A mount holds its motor on the front of its wall. Beside the slot, or
+    /// where nobody knows, the slot stays empty and says why.
+    #[test]
+    fn an_empty_slot_says_what_a_part_holds_beside_it() {
+        let bought = |id: &str| {
+            let spec = acw_rules::component::builtin_component(id).unwrap();
+            serde_json::to_value(spec.unwrap()).unwrap()
+        };
+        const MOTOR: &str = "hobbywing-quicrun-3652sl-g2";
+        let mut other = bought(MOTOR);
+        other["id"] = json!("camera");
+        other["category"] = json!("other");
+        let mut layout = layout();
+        // Two more slots that would take it, and one of them a camera too.
+        for (id, on, held_by) in [
+            ("spare", "bay", None),
+            ("camera", "front_axle", Some("lookout")),
+        ] {
+            let mut slot = json!({ "id": id, "name": id, "kinds": ["motor_brushless", "other"],
+                "place": { "part": id, "on": { "skeleton": on } } });
+            if let Some(held_by) = held_by {
+                slot["held_by"] = json!(held_by);
+            }
+            layout.slots.push(serde_json::from_value(slot).unwrap());
+        }
+        let mut state = state();
+        let change = ChangeSet::default()
+            .set_layout(layout)
+            .set_component(MOTOR, bought(MOTOR))
+            .set_component("camera", other);
+        state.apply(&change).unwrap();
+        // The mount `part` with `component` 20 mm up on `face`, its wall in
+        // the plane `held` of the axis of the motor, and what the slots say.
+        let mount = |part: &str, component: &str, face: &str, place: serde_json::Value| {
+            let graph = json!({ "schema_version": 1, "part": part, "bodies": [], "features": [
+                { "id": "s", "type": "sketch", "intent": "why", "on": { "plane": "XZ" },
+                  "entities": [{ "id": "c", "circle": { "d": "50 mm" } }] },
+                { "id": "wall", "type": "extrude", "intent": "why", "profile": "s",
+                  "distance": "gap", "direction": "reverse", "operation": "new" },
+                { "id": "held", "type": "component", "intent": "why", "component": component,
+                  "on": { "face": face }, "at": ["0 mm", "20 mm"] }] });
+            let mut stands = json!({ "part": part, "on": { "skeleton": "motor_axis" },
+                "offset": ["0 mm", "0 mm", "-20 mm"], "turn": ["0 deg", "0 deg", "180 deg"] });
+            for (field, value) in place.as_object().unwrap() {
+                stands[field] = value.clone();
+            }
+            ChangeSet::default()
+                .set_part(part, graph)
+                .set_placement(part, serde_json::from_value(stands).unwrap())
+        };
+        let said = |state: &ProjectState| -> Vec<(String, String, String)> {
+            let values = state.params().evaluate();
+            let beside = state.layout().beside(state, &values);
+            let lines = beside.into_iter().map(|(slot, (it, why))| {
+                assert_eq!(state.layout().holds(slot, state, &values), None);
+                (slot.to_string(), it.part.to_string(), why.to_string())
+            });
+            lines.collect()
+        };
+        let mut with = |place: serde_json::Value| {
+            let change = mount("motor_mount", MOTOR, "wall.start", place);
+            state.apply(&change).unwrap();
+            let values = state.params().evaluate();
+            let held = state.layout().holds("motor", &state, &values);
+            (held, said(&state))
+        };
+        let line = |why: &str| {
+            vec![(
+                "motor".to_string(),
+                "motor_mount".to_string(),
+                why.to_string(),
+            )]
+        };
+        // The wall is upright, and the motor's shaft goes through it along the
+        // axis, wherever along it the mount stands.
+        let filled = (Some(MOTOR.to_string()), vec![]);
+        assert_eq!(with(json!({})), filled);
+        assert_eq!(
+            with(json!({ "offset": ["0 mm", "4 mm", "-20 mm"] })),
+            filled
+        );
+        // Upside down, the motor looks the same way, on the same axis.
+        let over = json!({ "offset": ["0 mm", "0 mm", "20 mm"],
+                           "turn": ["180 deg", "0 deg", "0 deg"] });
+        assert_eq!(with(over), filled);
+        let turned = "it is turned another way than the slot has it";
+        for (place, why) in [
+            (
+                json!({ "offset": ["0 mm", "4 mm", "-16 mm"] }),
+                "it stands 4 mm beside the slot",
+            ),
+            (
+                json!({ "offset": ["3 mm", "0 mm", "-24 mm"] }),
+                "it stands 5 mm beside the slot",
+            ),
+            (
+                json!({ "offset": ["1e-5 mm", "0 mm", "-20 mm"] }),
+                "it stands 0.01 mm beside the slot",
+            ),
+            (json!({ "turn": ["0 deg", "0 deg", "90 deg"] }), turned),
+            (json!({ "turn": ["0 deg", "0 deg", "0 deg"] }), turned),
+        ] {
+            assert_eq!(with(place.clone()), (None, line(why)), "{place}");
+        }
+        // The back of its wall can hold it there as well, the right way round.
+        let by_face = |flip: bool| {
+            json!({ "anchor": { "face": "wall.end" }, "turn": ["0 deg", "0 deg", "0 deg"],
+                    "flip": flip })
+        };
+        assert_eq!(with(by_face(true)), filled);
+        assert_eq!(with(by_face(false)), (None, line(turned)));
+
+        // On a side of the wall only the kernel knows where it is.
+        let hidden = mount("motor_mount", MOTOR, "wall.side[c]", json!({}));
+        state.apply(&hidden).unwrap();
+        let [(slot, _, why)] = &said(&state)[..] else {
+            panic!("one slot says so");
+        };
+        assert_eq!(slot, "motor");
+        assert!(why.contains("once the part is built"), "{why}");
+        // The part that is to hold a slot is said there, though another slot
+        // is nearer. Anything else is said at the nearest.
+        let away = json!({ "offset": ["0 mm", "0 mm", "30 mm"] });
+        let named = mount("lookout", MOTOR, "wall.start", away.clone());
+        state.apply(&named).unwrap();
+        let slots = |state: &ProjectState| -> Vec<(String, String)> {
+            let lines = said(state).into_iter();
+            lines.map(|(slot, part, _)| (slot, part)).collect()
+        };
+        let pair = |slot: &str, part: &str| (slot.to_string(), part.to_string());
+        assert_eq!(
+            slots(&state),
+            [pair("camera", "lookout"), pair("motor", "motor_mount")]
+        );
+        let nobody = mount(
+            "bracket",
+            MOTOR,
+            "wall.start",
+            json!({ "on": { "skeleton": "bay" } }),
+        );
+        state.apply(&nobody).unwrap();
+        assert!(slots(&state).contains(&pair("spare", "bracket")));
+        // What has no kind of its own is said only of the part that is to
+        // hold the slot.
+        for (part, there) in [("lookout", true), ("bracket", false)] {
+            let camera = mount(part, "camera", "wall.start", away.clone());
+            state.apply(&camera).unwrap();
+            assert_eq!(
+                slots(&state).iter().any(|(_, by)| by == part),
+                there,
+                "{part}"
+            );
+        }
+        // Once the slot is full it says nothing.
+        let alone = carried::graph("motor", MOTOR, "slot.why");
+        let stands = state.layout().slot("motor").unwrap().place.clone();
+        let change = ChangeSet::default().set_part("motor", alone);
+        state.apply(&change.set_placement("motor", stands)).unwrap();
+        assert!(!slots(&state).iter().any(|(slot, _)| slot == "motor"));
     }
 
     #[test]

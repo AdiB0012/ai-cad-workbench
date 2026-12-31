@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use acw_core::layout::{Miss, Published};
+use acw_core::layout::{Beside, Miss, Published};
 use acw_core::{Evaluation, ProjectState};
 use acw_rules::component::Category;
 use acw_tools::assembly::slot_input;
@@ -34,10 +34,22 @@ pub struct SlotView {
     pub component: Option<String>,
     /// The part that brings it along, when it does not stand there by itself.
     pub brought_by: Option<String>,
+    /// What a part holds for it beside it, while it waits for one.
+    pub beside: Option<BesideView>,
     /// The component of the library that suits it, by its id.
     pub proposed: Option<String>,
     /// Its place as `place_part@1` takes it, without the component.
     pub input: Map<String, Value>,
+}
+
+/// A component that a part holds, and why it does not fill the slot it may be
+/// meant for.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BesideView {
+    pub component: String,
+    pub part: String,
+    #[serde(flatten)]
+    pub why: Beside,
 }
 
 /// A rule of the layout.
@@ -66,6 +78,7 @@ pub fn view(state: &ProjectState, evaluation: &Evaluation) -> Option<LayoutView>
     if layout.is_empty() {
         return None;
     }
+    let mut beside = layout.beside(state, evaluation);
     let slots = layout.slots.iter().map(|slot| {
         let alone = slot.holds(state).map(str::to_string);
         let brought = match alone {
@@ -82,6 +95,11 @@ pub fn view(state: &ProjectState, evaluation: &Evaluation) -> Option<LayoutView>
             kinds: slot.kinds.clone(),
             component,
             brought_by,
+            beside: beside.remove(slot.id.as_str()).map(|(it, why)| BesideView {
+                component: it.component,
+                part: it.part.to_string(),
+                why,
+            }),
             proposed: slot.proposed.clone(),
             input: slot_input(slot),
         }

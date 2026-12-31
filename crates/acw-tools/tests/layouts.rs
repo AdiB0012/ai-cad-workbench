@@ -1237,6 +1237,101 @@ fn a_housing_brings_the_differential_of_its_slot() {
     assert_eq!(slot_notes(&bench.done("place_part", moved)), []);
 }
 
+/// ACW-253: the ready-made mount holds its motor on a face. It fills the slot
+/// as the housing does, whichever of the two comes first.
+#[test]
+fn a_motor_mount_brings_the_motor_of_its_slot() {
+    const MOTOR: &str = "mabuchi-rs-540sh";
+    let held = |bench: &Bench, slot: &str| {
+        let state = bench.state();
+        let values = state.params().evaluate();
+        state.layout().holds(slot, state, &values)
+    };
+    let slot = |bench: &mut Bench, slot: &str| {
+        let summary = bench.done("get_model_summary", json!({}));
+        summary.measure["layout"]["slots"][slot].clone()
+    };
+    let make = |bench: &mut Bench, kind: &str, values: Value| {
+        let input = json!({ "ready_part": kind, "part": kind, "values": values });
+        bench.done("add_ready_part", input);
+    };
+    let started = || Bench::measured(Bench::started().state().clone());
+    // Its foot stands on the plate, and its wall as high as the axle.
+    let gap = json!({ "expr": "axle_h - ride_height - plate_t - 4 mm - motor_d / 2" });
+    let motor = json!({ "motor": MOTOR, "gap": gap });
+    let stands = |aside: f64| {
+        json!({ "part": "motor_mount", "on": { "skeleton": "deck" }, "intent": "On the plate",
+                "offset_mm": [{ "expr": format!("-wheelbase / 2 + drive_centre + {aside} mm") },
+                              { "expr": "motor_l / 2" }, 0] })
+    };
+
+    let mut bench = started();
+    make(&mut bench, "motor_mount", motor.clone());
+    assert_eq!(held(&bench, "motor"), None);
+    // Nowhere yet, so the layout still proposes one.
+    assert_eq!(slot(&mut bench, "motor")["proposed"], MOTOR);
+    bench.done("place_part", stands(0.0));
+    assert_eq!(held(&bench, "motor").as_deref(), Some(MOTOR));
+    assert_eq!(bench.broken(), Vec::<String>::new());
+    let full = slot(&mut bench, "motor");
+    assert_eq!(
+        (&full["component"], &full["in"]),
+        (&json!(MOTOR), &json!("motor_mount"))
+    );
+    // No second one goes in beside it.
+    let mut second = slot_input(bench.state().layout().slot("motor").unwrap());
+    second.insert("component".into(), json!(MOTOR));
+    let err = bench.refused("place_part", json!(second));
+    assert!(
+        err.message.contains("motor_mount brings"),
+        "{}",
+        err.message
+    );
+    // The slot follows a longer wheelbase, and the mount with it.
+    bench.done(
+        "set_parameter",
+        json!({ "name": "wheelbase", "value": "257 mm" }),
+    );
+    assert_eq!(held(&bench, "motor").as_deref(), Some(MOTOR));
+
+    // Beside it the slot is empty, says why and proposes no other one.
+    bench.done("place_part", stands(3.0));
+    assert_eq!(held(&bench, "motor"), None);
+    let empty = slot(&mut bench, "motor");
+    assert_eq!(
+        empty["beside"],
+        format!("{MOTOR} in motor_mount: it stands 3 mm beside the slot")
+    );
+    assert_eq!(
+        (empty.get("component"), empty.get("proposed")),
+        (None, None)
+    );
+
+    // The servo of a servo mount lies on its side, and the layout has it
+    // upright.
+    make(&mut bench, "servo_mount", json!({}));
+    bench.done(
+        "place_part",
+        json!({ "part": "servo_mount", "on": { "skeleton": "servo_bay" }, "intent": "In its room" }),
+    );
+    let servo = slot(&mut bench, "servo");
+    let beside = servo["beside"].as_str().unwrap();
+    assert!(
+        beside.ends_with("in servo_mount: it is turned another way than the slot has it"),
+        "{beside}"
+    );
+    assert_eq!(servo.get("proposed"), None);
+
+    // The one that stood there by itself goes out as the mount comes.
+    let mut bench = started();
+    bench.filled(&["motor"]);
+    make(&mut bench, "motor_mount", motor);
+    let put = bench.done("place_part", stands(0.0));
+    assert_eq!(slot_notes(&put), [("SLOT_BROUGHT", "motor")]);
+    assert!(bench.state().part("motor").is_none());
+    assert_eq!(held(&bench, "motor").as_deref(), Some(MOTOR));
+}
+
 /// F-413, "the assistant reads the layout by tool".
 #[test]
 fn the_summary_shows_the_slots_and_the_rules() {
