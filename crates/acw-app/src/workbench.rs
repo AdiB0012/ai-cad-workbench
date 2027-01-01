@@ -6862,10 +6862,10 @@ fn written_parts(before: &ProjectState, after: &ProjectState) -> BTreeSet<String
 
 /// The pictures of the parts the changes in `pieces` altered (F-206): those
 /// they wrote themselves first, then those that only follow, such as every
-/// part that uses a parameter, each in the model's order. A part whose rebuild the gate let go of is
-/// built again. One without a rebuild has no picture, and is named. A stage of
-/// a run looks at what it changed itself, also before others were built
-/// (F-215).
+/// part that uses a parameter, each in the model's order. A part whose rebuild
+/// the gate let go of is built again. One without a rebuild has no picture,
+/// and is named. A stage of a run looks at what it changed itself, also before
+/// others were built (F-215).
 fn pictured(
     path: &mut CommandPath,
     project: &Path,
@@ -11486,6 +11486,8 @@ mod tests {
             ),
         ];
         let mut wb = reviewing_with(&dir, Meshes::default(), &calls);
+        while wb.build_view() {}
+        wb.publish();
         let order = |meshes: Vec<PartMesh>| -> Vec<String> {
             meshes.into_iter().map(|mesh| mesh.part).collect()
         };
