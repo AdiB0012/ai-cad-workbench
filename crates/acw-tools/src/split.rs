@@ -1035,7 +1035,11 @@ fn lay(
         if fits {
             let ways = gate.part_orientations(after, part, true)?.ways()?;
             let now = ways.iter().find(|way| way.chosen);
-            if ways.first().zip(now).is_none_or(|(best, now)| !best.beats(now)) {
+            if ways
+                .first()
+                .zip(now)
+                .is_none_or(|(best, now)| !best.beats(now))
+            {
                 return Ok(());
             }
         }

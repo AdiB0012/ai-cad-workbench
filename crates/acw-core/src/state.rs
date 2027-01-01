@@ -1794,7 +1794,10 @@ mod tests {
         let mut state = ProjectState::new();
         let image = json!({ "of": "rod", "plane": "YZ", "intent": "i-1" });
         let parts = ChangeSet::default()
-            .set_part("rod", json!({ "features": [], "bodies": [], "bought": true }))
+            .set_part(
+                "rod",
+                json!({ "features": [], "bodies": [], "bought": true }),
+            )
             .set_part("rod_right", json!({ "features": [], "mirrored": image }))
             .set_part("lid", json!({ "features": [], "bought": "yes" }))
             .set_part("arm", json!({ "features": [], "bought": false }));

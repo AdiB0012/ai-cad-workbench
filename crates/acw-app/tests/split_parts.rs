@@ -751,7 +751,10 @@ fn a_piece_lies_the_way_that_prints_best_with_its_joint() {
     };
     let found = ways(&mut app);
     assert_eq!(found[0]["chosen"], json!(true), "{found:#?}");
-    assert!(found[0]["size_mm"][2].as_f64().unwrap() < 60.0, "{found:#?}");
+    assert!(
+        found[0]["size_mm"][2].as_f64().unwrap() < 60.0,
+        "{found:#?}"
+    );
 
     app.make(&[(
         "set_orientation",

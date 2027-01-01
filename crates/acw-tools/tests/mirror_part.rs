@@ -634,7 +634,10 @@ fn the_image_of_a_bought_part_is_bought_too() {
     assert_eq!(bought.measure["parts"], json!(["pod_left", "pod_right"]));
     assert!(car.state().is_bought("pod_right"));
     // One is printed in place of the bought one, and then not.
-    car.done("set_target", json!({ "part": "pod_right", "bought": false }));
+    car.done(
+        "set_target",
+        json!({ "part": "pod_right", "bought": false }),
+    );
     assert!(car.state().is_bought("pod_left") && !car.state().is_bought("pod_right"));
     car.done("set_target", json!({ "part": "pod_right", "bought": true }));
     assert_eq!(car.state().part("pod_right"), was.part("pod_right"));

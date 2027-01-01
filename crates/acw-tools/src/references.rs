@@ -238,9 +238,7 @@ pub fn is_reference(model: &ProjectState, part: &str) -> bool {
 /// ([`ProjectState::is_bought`]). Only such a part is printed, weighed as a
 /// print, laid on a plate or missing from the project's plan.
 pub fn is_made(model: &ProjectState, part: &str) -> bool {
-    !is_reference(model, part)
-        && carried::carried(model, part).is_none()
-        && !model.is_bought(part)
+    !is_reference(model, part) && carried::carried(model, part).is_none() && !model.is_bought(part)
 }
 
 /// Refuses what is about printing `part`, when the user marked it as bought.

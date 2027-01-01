@@ -293,7 +293,10 @@ fn a_part_that_is_bought_is_no_print() {
     assert!(hand(&mut path, "set_prices", noted).ok);
     let list = list(&mut path);
     let printed = list["printed"].as_array().unwrap();
-    assert!(!printed.iter().any(|row| row["part"] == "wheel"), "{list:#}");
+    assert!(
+        !printed.iter().any(|row| row["part"] == "wheel"),
+        "{list:#}"
+    );
     let to_buy = list["to_buy"].as_array().unwrap();
     let of = |item: &str| to_buy.iter().find(|row| row["item"] == item).unwrap();
     assert_eq!(

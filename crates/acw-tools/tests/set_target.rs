@@ -397,7 +397,11 @@ fn a_bought_part_is_made_for_nothing_and_prints_again_as_before() {
             "part",
             "set_target with bought false",
         ),
-        (json!({ "part": "tyre", "follow_default": true }), "part", ""),
+        (
+            json!({ "part": "tyre", "follow_default": true }),
+            "part",
+            "",
+        ),
         (
             json!({ "part": "lid", "bought": false }),
             "bought",

@@ -593,11 +593,7 @@ fn free_name(model: &ProjectState, target: &Target) -> String {
 }
 
 /// The part's graph with `target` as its own, or with none.
-fn retargeted(
-    model: &ProjectState,
-    part: &str,
-    target: Option<&str>,
-) -> Result<Value, ToolError> {
+fn retargeted(model: &ProjectState, part: &str, target: Option<&str>) -> Result<Value, ToolError> {
     let mut graph = model.part(part).cloned().unwrap_or_default();
     let fields = graph
         .as_object_mut()

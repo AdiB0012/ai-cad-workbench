@@ -937,7 +937,8 @@ fn a_length_written_as_a_word_is_its_number_or_its_expression() {
         assert_eq!(field(&form, "axis_h")["value"], held, "{word}");
     }
     for word in ["high", "", "5 deg", "NaN"] {
-        let input = json!({ "ready_part": "bearing_block", "part": "block", "values": { "axis_h": word } });
+        let input =
+            json!({ "ready_part": "bearing_block", "part": "block", "values": { "axis_h": word } });
         let refusal = bench.hand("add_ready_part", input).error.unwrap();
         assert_eq!(refusal.field.as_deref(), Some("values.axis_h"), "{word}");
     }
