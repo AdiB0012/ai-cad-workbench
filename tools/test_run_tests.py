@@ -356,8 +356,9 @@ class Ci(unittest.TestCase):
         self.assertEqual(sorted(kinds), sorted(set(run_tests.KINDS) - {"model"}))
 
     def test_what_one_kernel_job_leaves_out_runs_in_the_other(self) -> None:
-        repo = run_tests.read_repo()
-        every = {s.name for layer in run_tests.LAYERS for s in run_tests.suites(layer, run_tests.LAYERS, repo)}
+        # The targets as the layers name them, since this test runs without Rust.
+        named = [target(n, ignored=n in run_tests.IGNORED) for layer in run_tests.LAYERS for n in layer.rust]
+        every = {s.name for layer in run_tests.LAYERS for s in run_tests.suites(layer, run_tests.LAYERS, repo(*named))}
         ran = []
         for part in self.parts:
             names, _, skipped = part.partition(" --skip ")
@@ -366,7 +367,7 @@ class Ci(unittest.TestCase):
             ran += [
                 s.name
                 for layer in layers
-                for s in run_tests.suites(layer, run_tests.LAYERS, repo)
+                for s in run_tests.suites(layer, run_tests.LAYERS, repo(*named))
                 if s.kind in run_tests.IN_LAYERS and s.name != skipped
             ]
         wanted = [name for name in every if name.startswith(run_tests.IN_LAYERS)]
