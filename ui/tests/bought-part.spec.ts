@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import { MOCK_FILES } from '../src/lib/core/mock-imports';
+import type { PickedFile } from '../src/lib/core/types';
 import { called, open, steps } from './app';
 
 // A part the user drew and buys, such as a steel rod (F-404): the checks
@@ -97,5 +99,33 @@ test('a right-click on a part has the switch', async ({ page }) => {
   await expect(await lastStep(page)).toContainText('Motor mount is printed again');
   await page.getByRole('tab', { name: /^Checks/ }).click();
   await expect(checked(page, 'motor_mount')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a part that is bought takes the outlines of a drawing like any other', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  await buy(page).click();
+  await expect(checked(page, 'motor_mount')).toHaveCount(0);
+  await page.evaluate((badge) => window.__acwMockCore!.pickImport(badge), structuredClone(MOCK_FILES.badge) as unknown as PickedFile);
+  await page.getByRole('toolbar', { name: 'Design tools' }).getByRole('button', { name: 'Import', exact: true }).click();
+  const into = page.getByRole('dialog', { name: 'Import outlines', exact: true }).getByLabel('Part');
+  await into.selectOption('Motor mount');
+  await expect(into).toHaveValue('motor_mount');
+  expect(errors).toEqual([]);
+});
+
+test('the entry of the plan says that its part is bought', async ({ page }) => {
+  const { errors } = await open(page);
+  await page.evaluate(() => window.__acwMockCore!.invoke('project_open', { folder: '/projects/planned-car' }));
+  const plan = page.getByRole('main', { name: 'Project plan', exact: true });
+  await expect(plan).toBeVisible();
+  const mode = (name: 'Plan' | 'Workspace') => page.getByRole('navigation', { name: 'Mode' }).getByRole('button', { name, exact: true }).click();
+  await mode('Workspace');
+  await project(page).locator('[data-action="selection.part.chassis"]').click({ button: 'right' });
+  await page.getByRole('menu').locator('[data-action="part.buy.chassis"]').click();
+  await mode('Plan');
+  await plan.getByRole('button', { name: 'Edit plan' }).click();
+  const chassis = plan.locator('[data-entry="chassis"]');
+  await expect(chassis).toContainText('Bought');
   expect(errors).toEqual([]);
 });

@@ -49,6 +49,8 @@ describe('a part the user drew and buys (F-404)', () => {
     expect(lists()).toEqual(all);
     await click(id);
     expect([isMade(part(id)), instead(part(id)), notMadeTitle(part(id)), canBuy(part(id))]).toEqual([false, 'reference.bought', 'reference.notPrintedTitle', true]);
+    // One that does not rebuild says that in place of it, in the tree and in the plan.
+    expect(instead({ ...part(id), lifecycle: { ...part(id).lifecycle, failed: true } })).toBeNull();
     expect(lists()).toEqual({ checked: false, printed: false, plates: false, prep: false, page: false, weighed: false });
     expect(core.checks.find((one) => one.part === id)?.error?.code).toBe('bought');
     const components = groupsOf(core.shopping).find((group) => group.rows.some(({ item }) => item.part?.id === id));

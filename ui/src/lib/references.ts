@@ -39,6 +39,9 @@ export const isMade = (part: Pick<PartView, 'features' | 'bought' | 'not_printed
 export const notMadeTitle = ({ bought, not_printed }: Pick<PartView, 'bought' | 'not_printed'>): MessageKey =>
   not_printed ? 'reference.notPrintedTitle' : bought ? 'reference.boughtTitle' : 'reference.partTitle';
 
+/** Whether `part` has a shape of the user's own to work on. One they buy has it too, such as a steel rod. */
+export const isDrawn = (part: Pick<PartView, 'features' | 'bought' | 'not_printed'>): boolean => isMade(part) || part.not_printed === true;
+
 /** The parts of the project that the user makes. */
 export const ownParts = (core: CoreState): PartView[] => core.parts.filter(isMade);
 

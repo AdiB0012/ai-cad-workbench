@@ -609,14 +609,18 @@ impl ProjectState {
     /// Whether the user said that `part` is bought, such as a steel rod that
     /// was drawn to stand in the project (Appendix B, section 2; F-404).
     /// Nobody prints it. What follows another part, as a mirror image does, is
-    /// bought when that one is, until its own file says otherwise.
+    /// bought when that one is, until its own file says otherwise. What is cut
+    /// into pieces is printed, whatever it follows, and so are its pieces.
     ///
     /// A component that stands by itself is bought too and needs no such word:
     /// [`crate::carried`].
     pub fn is_bought(&self, part: &str) -> bool {
         std::iter::successors(Some(part), |part| pieces::follows(self, part))
             .take(3)
-            .find_map(|part| self.parts.get(part)?.get("bought")?.as_bool())
+            .find_map(|part| match pieces::is_split(self, part) {
+                true => Some(false),
+                false => self.parts.get(part)?.get("bought")?.as_bool(),
+            })
             .unwrap_or(false)
     }
 

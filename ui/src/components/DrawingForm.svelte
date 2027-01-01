@@ -18,7 +18,7 @@
   import { targetIn } from '../lib/menu/forms';
   import { BASE_PLANES, nextSteps, partCalled } from '../lib/menu/shapes';
   import { numberIn } from '../lib/component-form';
-  import { ownParts, sizeText } from '../lib/references';
+  import { isDrawn, sizeText } from '../lib/references';
   import { selectionLabel } from '../lib/selection-label';
   import ActionButton from './ActionButton.svelte';
   import OriginFields from './OriginFields.svelte';
@@ -33,12 +33,12 @@
   const menu = getContext<EditMenu>('menu');
 
   /** The parts an outline can go into: not one that only holds a file. */
-  const parts = $derived(ownParts(core));
+  const parts = $derived(core.parts.filter(isDrawn));
   /** Where it goes: a part, by its id, or `''` for a new one, as a DXF file is mostly a plate of its own unless a face is picked for it. */
   let into = $state(
     untrack(() => {
       const plate = isDxf(picked.file) && core.selectedRefs.length === 0;
-      return (plate ? undefined : ownParts(core).find((p) => p.id === core.partInView?.id)?.id) ?? '';
+      return (plate ? undefined : core.parts.find((p) => p.id === core.partInView?.id && isDrawn(p))?.id) ?? '';
     }),
   );
   let typed = $state.raw<Partial<DrawingValues>>({});

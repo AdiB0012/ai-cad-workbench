@@ -4,7 +4,7 @@
 // for a click on the image. The core builds the image and finds its place.
 import type { EditCall, ElementView, PartMesh, PartView, PlaceView, SelectTarget, Selected } from '../core/types';
 import { freePartName, nameTaken, tidied } from '../names.svelte';
-import { isMade } from '../references';
+import { isDrawn } from '../references';
 import { BASE_PLANES, newPart } from './shapes';
 
 /** The words that tell two sides apart, as `acw-tools/src/mirrored.rs` knows them, and the short ones for the corners of a car. */
@@ -48,8 +48,8 @@ export function textsOf({ features }: Pick<PartView, 'features'>): PartText[] {
   );
 }
 
-/** Whether the app can make a mirror image of `part`: one the user makes, with something to mirror, that follows no other one itself and is no piece of one. */
-export const canMirror = (part: PartView): boolean => part.follows === undefined && part.piece === undefined && part.features.length > 0 && (isMade(part) || part.not_printed === true);
+/** Whether the app can make a mirror image of `part`: one the user draws, with something to mirror, that follows no other one itself and is no piece of one. */
+export const canMirror = (part: PartView): boolean => part.follows === undefined && part.piece === undefined && part.features.length > 0 && isDrawn(part);
 
 /** The parts that follow `part`. */
 export const imagesOf = (parts: readonly PartView[], part: string): PartView[] => parts.filter(({ follows }) => follows === part);

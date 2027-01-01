@@ -41,7 +41,7 @@ It never holds:
 | `part` | The part's id | Yes |
 | `name` | What the part is called, such as `"Halter für den Motor"` (D-03). Absent, its id says so | No |
 | `target` | A manufacturing target from `targets.lock` that overrides the project default for this part (F-800) | No |
-| `bought` | `true` when the user buys the part, such as a steel rod, so nobody prints it (F-404). `false` on a mirror image that is printed although its original is bought. Absent, the part is printed, and a mirror image follows its original | No |
+| `bought` | `true` when the user buys the part, such as a steel rod, so nobody prints it (F-404). `false` on a mirror image that is printed although its original is bought. Absent, the part is printed, and a mirror image follows its original, unless it is cut into pieces | No |
 | `orientation` | How the part lies on the plate when it prints (F-506). Absent, it prints as modeled, its +Z up | No |
 | `accepted` | The print warnings the user accepted (F-900). Absent, there are none | No |
 | `bodies` | The ids of the part's bodies: `main`, and any helper body such as a cutter. An R1 part ends with one body, so every helper body is used up by a `boolean` | Yes |

@@ -382,15 +382,28 @@ fn what_is_not_in_the_sum_is_named() {
 #[test]
 fn a_bought_part_is_no_plastic() {
     let mut path = open(car());
+    let before = balance(&mut path);
     done(
         &mut path,
         "set_target",
         json!({ "part": "chassis", "bought": true }),
     );
     let found = balance(&mut path);
-    let chassis = found.missing.iter().filter(|one| one.item.is_none());
-    let named: Vec<_> = chassis.map(|one| (one.why, one.part.as_deref())).collect();
-    assert_eq!(named, [(NoWeight::Unknown, Some("chassis"))]);
+    let named: Vec<_> = found
+        .missing
+        .iter()
+        .map(|one| (one.why, one.item.as_ref().map(acw_core::gist::Item::key)))
+        .collect();
+    let of_the_car: Vec<_> = before
+        .missing
+        .iter()
+        .map(|one| (one.why, one.item.as_ref().map(acw_core::gist::Item::key)))
+        .collect();
+    // Beside what was unknown before, the chassis is named, once.
+    assert_eq!(
+        named,
+        [vec![(NoWeight::Unknown, None)], of_the_car].concat()
+    );
 }
 
 /// 224 g of 349.9 g on 270 mm: 10 mm ahead bring 2.37 points.
