@@ -601,6 +601,13 @@ fn of_the_pieces(
     Check::new(id, Status::Passed, None, said)
 }
 
+/// The answer on a part that the user marked as bought: nobody prints it, so
+/// no print check and no plate holds it up. `None` for any other part.
+fn not_printed(id: &str, part: &str, state: &ProjectState) -> Option<Check> {
+    let said = || Some(format!("{part} is bought, so nobody prints it"));
+    (state.is_bought(part)).then(|| Check::new(id, Status::Passed, None, said()))
+}
+
 /// Whether every print check of the part passes against its target
 /// (F-504). After a step it reads only the results the gate kept; once the
 /// build is done it runs what is missing. A target is the user's choice
@@ -611,6 +618,9 @@ fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, dept
         return of_the_pieces(id, part, state, |piece| {
             checks_pass(id, piece, state, gate, depth)
         });
+    }
+    if let Some(passed) = not_printed(id, part, state) {
+        return passed;
     }
     let unchecked = |detail: String| Check::new(id, Status::Unchecked, None, Some(detail));
     match made_for(state, part) {
@@ -860,6 +870,9 @@ fn fits_target(
         return of_the_pieces(id, part, state, |piece| {
             fits_target(a, piece, state, gate, depth)
         });
+    }
+    if let Some(passed) = not_printed(id, part, state) {
+        return passed;
     }
     let result = match rebuilt(id, part, state, gate) {
         Ok(result) => result,

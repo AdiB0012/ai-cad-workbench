@@ -392,6 +392,28 @@ fn a_part_made_for_no_printer_has_no_plate_to_go_on() {
     assert!(files.asked.lock().unwrap().is_empty());
 }
 
+/// F-404: no printer gets a part the user buys.
+#[test]
+fn a_bought_part_goes_to_no_slicer() {
+    let files = Files::default();
+    let mut path = project(&files, Some(&target("bambu-lab-p1s", "pla")), None);
+    let mut graph = graph(None);
+    graph["bought"] = json!(true);
+    let mut state = path.transactions().state().clone();
+    state
+        .apply(&ChangeSet::default().set_part("plate", graph))
+        .unwrap();
+    path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(files.clone()),
+        Transactions::new(state, 0),
+    );
+    let err = hand(&mut path, &plate()).error.unwrap();
+    assert!(err.message.contains("nobody prints it"), "{}", err.message);
+    assert!(files.asked.lock().unwrap().is_empty());
+}
+
 #[test]
 fn a_target_that_breaks_a_rule_is_never_used() {
     let files = Files::default();

@@ -239,12 +239,16 @@ pub struct TargetChange {
     /// What it is made for after the change. The same choices as before
     /// mean that the target takes newer values.
     pub after: Option<MadeFor>,
+    /// Whether nobody prints the part any more, since it is bought (F-404),
+    /// or somebody does again. `None` when the change does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bought: Option<bool>,
 }
 
 /// What the change from `committed` to `staged` does to targets: the
 /// project's default first, then each part that has its own target before
-/// or after the change. A part that only follows the default is not
-/// listed again.
+/// or after the change, or that is bought from now on or printed again. A
+/// part that only follows the default is not listed again.
 pub fn changes(committed: &ProjectState, staged: &ProjectState) -> Vec<TargetChange> {
     // A target's name and the values it pins.
     let default = |m: &ProjectState| {
@@ -261,14 +265,18 @@ pub fn changes(committed: &ProjectState, staged: &ProjectState) -> Vec<TargetCha
             part: None,
             before: of_project(committed),
             after: of_project(staged),
+            bought: None,
         });
     }
     for part in staged.part_ids() {
-        if own(committed, part) != own(staged, part) {
+        let bought = staged.is_bought(part);
+        let said = (committed.is_bought(part) != bought).then_some(bought);
+        if said.is_some() || own(committed, part) != own(staged, part) {
             changes.push(TargetChange {
                 part: Some(part.to_string()),
                 before: committed.part(part).and_then(|_| of_part(committed, part)),
                 after: of_part(staged, part),
+                bought: said,
             });
         }
     }

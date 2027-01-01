@@ -205,7 +205,8 @@ function shape(kind: string, of: Record<string, InputValue>, part: string): stri
       );
     case 'wing':
       return text(
-        t('property.shape.wing', { naca: String(of.naca), chord: size('chord_mm') }),
+        // A parameter called "chord" says what it is by itself.
+        t(/chord/i.test(size('chord_mm')) ? 'property.shape.wingBy' : 'property.shape.wing', { naca: String(of.naca), chord: size('chord_mm') }),
         t('property.shape.nose', { at: at('leading_edge_mm') }),
         ...more('angle_deg', 'property.shape.turned'),
         ...(of.flipped === true ? [t('property.shape.flipped')] : []),

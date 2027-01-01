@@ -63,6 +63,8 @@ describe('the form of a mirrored part (F-101)', () => {
 
   it('is for a part with something to mirror that follows no other', () => {
     expect([canMirror(LEFT), canMirror(RIGHT), canMirror(part('empty', 'Empty', []))]).toEqual([true, false, false]);
+    // A rod the user buys has another side too, one of a component has not (F-404).
+    expect([canMirror({ ...LEFT, not_printed: true }), canMirror({ ...LEFT, bought: true })]).toEqual([true, false]);
     expect(imagesOf(both.parts, 'side_pod_left')).toEqual([RIGHT]);
     expect(textsOf(RIGHT)).toEqual([{ id: 'label', name: 'Label', says: 'R' }]);
   });

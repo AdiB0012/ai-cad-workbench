@@ -29,19 +29,24 @@ export function isReference({ features }: Pick<PartView, 'features'>): boolean {
 
 /**
  * Whether the user makes `part`: it is neither a file to design around nor a
- * component that stands in the project by itself (F-404). Nobody prints,
- * checks or plans the others, as in the core (`acw_tools::references::is_made`).
+ * component that stands in the project by itself, and nobody said that it is
+ * bought (F-404). Nobody prints, checks or plans the others, as in the core
+ * (`acw_tools::references::is_made`).
  */
-export const isMade = (part: Pick<PartView, 'features' | 'bought'>): boolean => !part.bought && !isReference(part);
+export const isMade = (part: Pick<PartView, 'features' | 'bought' | 'not_printed'>): boolean => !part.bought && !part.not_printed && !isReference(part);
 
 /** Why nobody prints or checks a part that is not made. */
-export const notMadeTitle = ({ bought }: Pick<PartView, 'bought'>): MessageKey => (bought ? 'reference.boughtTitle' : 'reference.partTitle');
+export const notMadeTitle = ({ bought, not_printed }: Pick<PartView, 'bought' | 'not_printed'>): MessageKey =>
+  not_printed ? 'reference.notPrintedTitle' : bought ? 'reference.boughtTitle' : 'reference.partTitle';
+
+/** Whether `part` has a shape of the user's own to work on. One they buy has it too, such as a steel rod. */
+export const isDrawn = (part: Pick<PartView, 'features' | 'bought' | 'not_printed'>): boolean => isMade(part) || part.not_printed === true;
 
 /** The parts of the project that the user makes. */
 export const ownParts = (core: CoreState): PartView[] => core.parts.filter(isMade);
 
 /** What the window says in place of a part's status and next step, or `null` for a part to make. One whose file is missing or broken says that instead. */
-export const instead = (part: PartView): MessageKey | null => (isMade(part) || part.lifecycle.failed ? null : part.bought ? 'reference.bought' : 'reference.part');
+export const instead = (part: PartView): MessageKey | null => (isMade(part) || part.lifecycle.failed ? null : part.bought || part.not_printed ? 'reference.bought' : 'reference.part');
 
 /** The files in `part` that their license does not let the user pass on (F-709). */
 export function keptFiles(core: CoreState, part: string): ReferenceFile[] {

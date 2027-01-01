@@ -1,7 +1,8 @@
 <script lang="ts">
   // The "made for" line of a part, or of the project (F-800): a button that
   // opens the target picker beside it. The whole line is its tooltip, where
-  // the panel cuts it off.
+  // the panel cuts it off. Of a part the user buys it says that instead
+  // (F-404).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { MadeFor } from '../lib/core';
@@ -14,11 +15,13 @@
   let {
     part,
     made,
+    bought = false,
     place,
   }: {
     /** The part, or `null` for the project. */
     part: string | null;
     made: MadeFor | null;
+    bought?: boolean;
     /** In the project tree the part's name and "own target" stand above the line; the viewport's line says whose it is. */
     place: 'tree' | 'viewport';
   } = $props();
@@ -26,13 +29,14 @@
   const actions = getContext<Actions>('actions');
   const view = getContext<View>('view');
   const id = $derived(part === null ? 'target.choose' : `target.choose.${part}`);
-  const full = $derived(whoseLine(part, made, t));
+  const said = $derived(bought ? t('part.buy') : null);
+  const full = $derived(said !== null && part !== null ? t('target.boughtOf', { part: partName(part) }) : whoseLine(part, made, t));
 </script>
 
 <button
   type="button"
   class={['line', place]}
-  class:broken={made !== null && made.target === null}
+  class:broken={!bought && made !== null && made.target === null}
   data-action={id}
   data-target-line={place}
   aria-haspopup="dialog"
@@ -43,9 +47,9 @@
 >
   {#if place === 'viewport'}
     <Icon name="printer" size={13} />
-    {#if made}<span class="whose">{part === null ? t('target.madeFor') : t('target.madeForOf', { part: partName(part) })}</span>{/if}
+    {#if made && !bought}<span class="whose">{part === null ? t('target.madeFor') : t('target.madeForOf', { part: partName(part) })}</span>{/if}
   {/if}
-  <span class="what">{made ? madeForLine(made, t) : place === 'viewport' ? full : t('target.none')}</span>
+  <span class="what">{place === 'viewport' && (bought || !made) ? full : (said ?? (made ? madeForLine(made, t) : t('target.none')))}</span>
 </button>
 
 <style>

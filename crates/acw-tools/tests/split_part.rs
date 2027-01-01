@@ -878,6 +878,31 @@ fn the_split_is_taken_back_and_goes_with_the_part() {
 }
 
 /// The names of the pieces are those of nobody else.
+/// ACW-274 (F-404): a mirror image that is cut into pieces is printed, though
+/// its original is bought. The shopping list asks for the original alone.
+#[test]
+fn a_mirror_image_in_pieces_is_printed_though_its_original_is_bought() {
+    let mut bench = Bench::new();
+    bench.done(
+        "mirror_part",
+        json!({ "part": "other", "of": PLATE, "across": "XZ" }),
+    );
+    bench.done("split_part", json!({ "part": "other" }));
+    let done = bench.done("set_target", json!({ "part": PLATE, "bought": true }));
+    assert_eq!(done.affected, [PLATE]);
+    let state = bench.state();
+    let bought: Vec<&str> = state.part_ids().filter(|id| state.is_bought(id)).collect();
+    assert_eq!(bought, [PLATE]);
+
+    // Whole again, it follows its original.
+    bench.undo();
+    bench.undo();
+    bench.done("set_target", json!({ "part": PLATE, "bought": true }));
+    assert!(bench.state().is_bought("other"));
+    let err = bench.refused("split_part", json!({ "part": "other" }));
+    assert!(err.message.contains("nobody prints it"), "{err:?}");
+}
+
 #[test]
 fn pieces_take_no_other_parts_name() {
     let mut bench = Bench::new();

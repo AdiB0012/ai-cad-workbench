@@ -13,7 +13,8 @@ use acw_print::Catalog;
 use acw_rules::component::Component;
 use acw_tools::geometry::{AxleLoads, Balance, NoWeight, Shown};
 use acw_tools::{
-    CommandPath, CoreExecutor, Envelope, Geometry, MemoryLog, Registry, Request, Sinks, ToolError,
+    CommandPath, Confirmation, Context, CoreExecutor, Envelope, Geometry, MemoryLog, Registry,
+    Request, Sinks, ToolError,
 };
 use serde_json::{Value, json};
 
@@ -215,10 +216,12 @@ fn balance(path: &mut CommandPath) -> Balance {
 
 fn hand(path: &mut CommandPath, tool: &str, input: Value) -> Envelope {
     let based_on = path.transactions().revision();
+    let checked = path.registry().check(&Context::user(), tool, &input);
+    let click = checked.ok().map(|call| Confirmation::user_clicked(&call));
     let request = Request {
         tool,
         input: &input,
-        confirmation: None,
+        confirmation: click.as_ref(),
         at: AT,
     };
     let mut log = MemoryLog::default();
@@ -372,6 +375,35 @@ fn what_is_not_in_the_sum_is_named() {
         .collect();
     assert_eq!(plastic, [("chassis", 1), ("wheel", 4)]);
     near(found.all.unwrap().mass_g, 263.0 + 4.0 * SCREW, 0.02);
+}
+
+/// F-404: nobody knows what a part weighs that is bought, so it is named and
+/// not taken for plastic.
+#[test]
+fn a_bought_part_is_no_plastic() {
+    let mut path = open(car());
+    let before = balance(&mut path);
+    done(
+        &mut path,
+        "set_target",
+        json!({ "part": "chassis", "bought": true }),
+    );
+    let found = balance(&mut path);
+    let named: Vec<_> = found
+        .missing
+        .iter()
+        .map(|one| (one.why, one.item.as_ref().map(acw_core::gist::Item::key)))
+        .collect();
+    let of_the_car: Vec<_> = before
+        .missing
+        .iter()
+        .map(|one| (one.why, one.item.as_ref().map(acw_core::gist::Item::key)))
+        .collect();
+    // Beside what was unknown before, the chassis is named, once.
+    assert_eq!(
+        named,
+        [vec![(NoWeight::Unknown, None)], of_the_car].concat()
+    );
 }
 
 /// 224 g of 349.9 g on 270 mm: 10 mm ahead bring 2.37 points.

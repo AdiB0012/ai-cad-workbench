@@ -43,8 +43,9 @@ function times(what: string, count: number | null): string {
   return count === null || count === 1 ? what : t('gist.times', { what, count });
 }
 
-/** What a bought part is called: a standard part by its size and shape, a component by its maker and model. */
-export function boughtName({ kind, size, style, length_mm, component }: BoughtItem): string {
+/** What a bought part is called: a standard part by its size and shape, a component by its maker and model, a part of the project by its own name. */
+export function boughtName({ kind, size, style, length_mm, component, part }: BoughtItem): string {
+  if (kind === 'part') return part?.name ?? '';
   if (kind === 'component') return `${component?.maker ?? ''} ${component?.model ?? ''}`.trim();
   const length = length_mm === null ? '' : ` × ${short(length_mm)}`;
   return t(`bought.${style ?? kind}`, { size: `${written(size ?? '')}${length}` });
@@ -58,6 +59,7 @@ export function boughtWhere({ at }: Pick<Bought, 'at'>): string {
 }
 
 /** Tells one kind of bought part from the others. */
-export function boughtKey({ kind, size, style, length_mm, component }: BoughtItem): string {
+export function boughtKey({ kind, size, style, length_mm, component, part }: BoughtItem): string {
+  if (part) return `part.${part.id}`;
   return component ? `${kind}.${component.id}` : [kind, size, style, length_mm].filter((v) => v !== null).join('.');
 }

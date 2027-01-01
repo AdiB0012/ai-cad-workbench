@@ -255,6 +255,8 @@
     if (view.mode === 'analyze') return analyzeStands(subject, core.meshes, core.places, beside);
     return standsOf(view.mode, core.meshes, core.places);
   });
+  /** The parts of the project that the user buys, in one text: it changes only when they do. */
+  const buys = $derived(core.parts.flatMap(({ id, not_printed }) => (not_printed ? [id] : [])).join(' '));
   /** Whether the view shows the project put together: its parts at their places. */
   const together = $derived(view.mode === 'assemble' || (subject?.kind === 'all' && core.places.length > 0));
   /** Balance shows the project put together, with a change on its way as Assemble mode shows it (F-406). */
@@ -1305,6 +1307,7 @@
     const [now, mode, plate, asks, project] = [stands, view.mode, drawnPlate, asking?.id ?? null, folder];
     const [showing, stood, hiding] = [shows, together, view.mode === 'analyze' ? subject?.kind === 'all' : view.mode !== 'print'];
     const building = core.meshes.some((m) => m.state === 'building');
+    const bought = new Set(buys.split(' '));
     if (!current) {
       return;
     }
@@ -1329,7 +1332,7 @@
       current.setPlate(plate);
       // A piece that was dropped is drawn where the core put it from here on.
       if (drag === null) current.setDragged(NONE, null);
-      current.setBodies(sceneBodies(now, loaded.bodies));
+      current.setBodies(sceneBodies(now, loaded.bodies, bought));
       loadedBodies = loaded.bodies;
       inScene = now;
       const switched = showing !== sceneShows;
@@ -2215,7 +2218,7 @@
     </div>
   {/if}
   {#if core.project}
-    <TargetLine part={shownPart?.id ?? null} made={(shownPart ?? core.project).made_for} place="viewport" />
+    <TargetLine part={shownPart?.id ?? null} made={(shownPart ?? core.project).made_for} bought={shownPart?.not_printed} place="viewport" />
   {/if}
 </div>
 

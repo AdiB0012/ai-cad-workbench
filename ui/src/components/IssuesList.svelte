@@ -68,8 +68,8 @@
   const view = getContext<View>('view');
 
   /** What says that a part was not checked: it has no shape, or no printer to check it for. */
-  const NOT_CHECKED: (string | undefined)[] = ['no_shape', 'no_target'];
-  /** The parts with something to check. One that only holds a file to design around, or a bought component, is made nowhere, so it needs neither (F-704, F-404). */
+  const NOT_CHECKED: (string | undefined)[] = ['no_shape', 'no_target', 'bought'];
+  /** The parts with something to check. One that only holds a file to design around, or is bought, is made nowhere, so it needs neither (F-704, F-404). */
   const checks = $derived(
     core.checks.filter(
       ({ part, error }) => !NOT_CHECKED.includes(error?.code) || !core.parts.some((one) => one.id === part && !isMade(one)),
@@ -466,6 +466,8 @@
           {/if}
           {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}
           {#if improvable(part)}<ActionButton id={`optimize.start.${part.part}`} variant="text" />{/if}
+          <!-- What a check finds on a part that is bought is no fault of it: this says so (F-404). -->
+          {#if (part.worst === 'warn' || part.worst === 'fail') && actions.has(`part.buy.${part.part}`)}<ActionButton id={`part.buy.${part.part}`} variant="text">{t('part.buyIt')}</ActionButton>{/if}
         </div>
         {#if part.error}
           <p class="error">{checksError(part.error)}</p>

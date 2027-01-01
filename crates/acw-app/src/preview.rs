@@ -276,14 +276,15 @@ impl<'a> Weigher<'a> {
     }
 
     /// The mass of `part`'s bodies, or why they cannot be weighed. `None`
-    /// for a part without a target, or one that cannot be used.
+    /// for a part without a target, or one that cannot be used, and for one
+    /// that is bought: its material is not the target's.
     pub fn ask(
         &mut self,
         part: &str,
         bodies: &[BodyGeometry],
     ) -> Option<Result<Weight, Unweighed>> {
         let model = self.model;
-        let name = model.target_of(part)?;
+        let name = model.target_of(part).filter(|_| !model.is_bought(part))?;
         let target = self
             .targets
             .entry(name.to_string())

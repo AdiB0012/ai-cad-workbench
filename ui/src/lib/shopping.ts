@@ -26,8 +26,8 @@ export function rowName({ item }: Pick<ShoppingRow, 'item'>): string {
 
 /** The things to buy in the two groups of the list, each only while it has any. */
 export function groupsOf({ bought }: ShoppingList): { title: MessageKey; rows: ShoppingRow[] }[] {
-  // A bought gear stands with the motor it goes on, not with the screws.
-  const component = ({ item }: ShoppingRow) => item.kind === 'component' || item.kind === 'gear';
+  // A bought gear stands with the motor it goes on, not with the screws, and so does a rod.
+  const component = ({ item }: ShoppingRow) => ['component', 'gear', 'part'].includes(item.kind);
   const groups: { title: MessageKey; rows: ShoppingRow[] }[] = [
     { title: 'shopping.group.components', rows: bought.filter(component) },
     { title: 'shopping.group.fasteners', rows: bought.filter((row) => !component(row)) },
@@ -103,9 +103,9 @@ export function registerShoppingActions(actions: Actions, core: CoreState, view:
  * both by the project tree's own.
  */
 export function registerShoppingRows(actions: Actions, core: CoreState, view: View): () => void {
-  const parts = core.shopping.printed.map(({ part }) =>
+  const whole = (id: string, part: string) =>
     actions.register({
-      id: `shopping.part.${part}`,
+      id,
       label: () => 'selection.selectPart',
       title: () => 'selection.selectPartTitle',
       params: () => ({ part: partName(part), id: part }),
@@ -114,17 +114,20 @@ export function registerShoppingRows(actions: Actions, core: CoreState, view: Vi
         view.setHidden([part], false);
         void core.selectTarget({ part: { part } }, false);
       },
-    }),
-  );
-  const bought = core.shopping.bought.map((row) =>
-    actions.register({
-      id: `shopping.select.${row.key}`,
+    });
+  const parts = core.shopping.printed.map(({ part }) => whole(`shopping.part.${part}`, part));
+  const bought = core.shopping.bought.map((row) => {
+    const id = `shopping.select.${row.key}`;
+    // A part the user buys is selected like one they print.
+    if (row.item.part) return whole(id, row.item.part.id);
+    return actions.register({
+      id,
       label: () => 'bought.select',
       title: () => 'bought.selectTitle',
       params: () => ({ name: rowName(row), where: boughtWhere(row) }),
       palette: false,
       run: () => void selectBought(core, view, row),
-    }),
-  );
+    });
+  });
   return () => [...parts, ...bought].forEach((remove) => remove());
 }

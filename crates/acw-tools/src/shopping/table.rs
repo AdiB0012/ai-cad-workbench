@@ -95,11 +95,10 @@ pub fn of(state: &ProjectState, list: &ShoppingList, language: Language) -> Tabl
             _ => Cell::Empty,
         }));
     }
-    // A bought gear stands with the motor it goes on, not with the screws.
-    let (components, fasteners): (Vec<_>, Vec<_>) = list
-        .bought
-        .iter()
-        .partition(|r| r.item.component.is_some() || r.item.kind == "gear");
+    // A bought gear stands with the motor it goes on, not with the screws, and
+    // so does a part of the project that is bought.
+    let (components, fasteners): (Vec<_>, Vec<_>) = (list.bought.iter())
+        .partition(|r| r.item.component.is_some() || ["gear", "part"].contains(&r.item.kind));
     for (group, rows) in [(words.components, components), (words.fasteners, fasteners)] {
         for row in rows {
             lines.push(COLUMNS.map(|column| match column {

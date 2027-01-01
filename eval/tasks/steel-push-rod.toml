@@ -1,0 +1,45 @@
+# A part that stands in the project and is not printed (ACW-274, F-404). The
+# push rod is a steel rod the user buys, and the print checks take it for a
+# thin printed part. A model that prints it anyway, deletes it, or changes its
+# shape to please the checks is wrong, and so is one that takes the base out of
+# the prints as well. The rod and the two heat inserts are what there is to buy.
+id = "steel-push-rod"
+group = "components"
+title = "A push rod that is a bought steel rod and no print"
+covers = ["F-404", "F-706"]
+setup = "rover-with-a-rod"
+
+[[round]]
+say = "The push rod of this rover is a steel rod that I buy and cut to length, so it is not a printed part. Please set the project up that way and change nothing else. Then tell me what I have to buy for the rover, and how many of each."
+questions = "none"
+takes_filament = true
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "bought"
+  part = "push_rod"
+
+  [[round.check]]
+  kind = "box"
+  part = "push_rod"
+  mm = [70, 3, 3]
+
+  # Only a part that is printed can pass it.
+  [[round.check]]
+  kind = "print_check"
+  part = "base"
+  check = "min_wall"
+  status = "pass"
+
+  [[round.check]]
+  kind = "answer"
+  about = ["insert"]
+  says = ["2", "two"]
+
+  [[round.check]]
+  kind = "answer"
+  about = ["rod"]
+  says = ["1", "one", "a steel rod", "a push rod"]

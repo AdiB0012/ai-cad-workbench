@@ -198,6 +198,7 @@ impl Print<'_> {
     ) -> Result<(PrintRecord, PrintMeasure), ToolError> {
         let part = self.part;
         let invalid = |message: String| ToolError::invalid("part", message).in_part(part);
+        crate::references::to_print(model, part)?;
         let build = match part_build(model, part, &model.params().evaluate()) {
             Ok(Some(build)) => build,
             Ok(None) => {

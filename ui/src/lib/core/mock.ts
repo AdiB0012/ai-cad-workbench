@@ -172,7 +172,7 @@ import { mockPlates } from './mock-plate';
 import { mockAnalysis, noAnalysis } from './mock-analysis';
 import { mockPreview } from './mock-preview';
 import { mockSetPrices, mockShopping, mockTimed, NO_PRICES, noShopping, type MockPrices } from './mock-shopping';
-import { mockDefaultTarget, mockSetTarget, mockTargetChanges, mockTargets } from './mock-targets';
+import { mockDefaultTarget, mockSaysBought, mockSetTarget, mockTargetChanges, mockTargets } from './mock-targets';
 import { mockChecks, type Found, type MockAccepted } from './mock-checks';
 import { flatFace, liesKey, type Laid, type WayChange } from './mock-orientation';
 import {
@@ -334,7 +334,7 @@ interface Model {
 
 /** What tells two designs apart (F-114): all of the model but the prints, the plan, the decisions, the prices and the variants. */
 function designKey({ parts, parameters, made_for, pins = {}, feedback, layout = NO_LAYOUT, links = {}, start = null, laid = {}, accepted = {}, kept = {}, brought = NOTHING_BROUGHT, resolution = 'fine', plates = [] }: Model): string {
-  const written = parts.map(({ id, name, aliases, made_for: own, features }) => [id, name, aliases, own, features.map((f) => [f.id, f.name, f.kind, f.suppressed, f.inputs])]);
+  const written = parts.map(({ id, name, aliases, made_for: own, not_printed, features }) => [id, name, aliases, own, not_printed ?? false, features.map((f) => [f.id, f.name, f.kind, f.suppressed, f.inputs])]);
   const values = parameters.map(({ name, expression }) => [name, expression]);
   return JSON.stringify([written, values, made_for, pins, feedback?.corrections ?? {}, layout, links, start, laid, accepted, kept, brought, resolution, plates]);
 }
@@ -1503,7 +1503,14 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
   });
 }
 
-function setTarget(args: Record<string, unknown>, model: Model, { targets, library }: EditContext): Proposed {
+function setTarget(args: Record<string, unknown>, was: Model, { targets, library }: EditContext): Proposed {
+  const said = mockSaysBought(args, was.parts);
+  if (said && 'why' in said) return refusal('set_target', 'INVALID_INPUT', said.why, { field: said.field });
+  const model = said ? { ...was, parts: said.parts } : was;
+  if (said?.alone) {
+    const [part, bought] = [String(args.part), args.bought === true];
+    return { model, result: { ok: true, measure: { bought, parts: [part] }, warnings: [], affected: [part], rebuilt: [], moves: [], error: null } };
+  }
   const pins = { ...model.pins };
   const set = mockSetTarget(args, model, targets, (made) => {
     const pinned = pinnedNew(made, library);

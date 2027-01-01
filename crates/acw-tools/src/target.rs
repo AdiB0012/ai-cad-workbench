@@ -16,6 +16,9 @@
 //!   it was made of, so setting it again keeps the user's choices.
 //! - A target nothing is made for any more leaves `targets.lock` in the
 //!   same change.
+//! - A part that is bought is made for nothing: `bought` says so in its file
+//!   and leaves its target, so its sizes stay, and the part prints again as
+//!   before once the user takes the word back.
 //! - The rebuild gate rebuilds a part whose request the new target changes,
 //!   as for any edit.
 //!
@@ -28,7 +31,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use acw_core::fits::{self, FitUse};
 use acw_core::gist::Named;
-use acw_core::{ChangeSet, ProjectState};
+use acw_core::{ChangeSet, ProjectState, pieces};
 use acw_print::{Catalog, Error, NozzleMaterial, Selection, SelectionChange, Target};
 use acw_rules::Material;
 use acw_rules::component::Component;
@@ -207,6 +210,7 @@ pub(crate) fn sets_only(
         || input.material.as_deref() != planned
         || input.refresh == Some(true)
         || input.follow_default == Some(true)
+        || input.bought.is_some()
     {
         return false;
     }
@@ -310,6 +314,23 @@ fn pin(
             format!("there is no part {part:?}"),
         ));
     }
+    if let Some(part) = part {
+        if input.bought == Some(false) && !model.is_bought(part) {
+            let why = format!("{part} is a part to print already");
+            return Err(ToolError::invalid("bought", why).in_part(part));
+        }
+        let names_a_target = input.names_a_choice() || input.follow_default == Some(true);
+        if input.bought.is_none() && names_a_target {
+            crate::references::to_print(model, part)?;
+        }
+        // The word alone: what the part was made for stays as it is.
+        if let Some(bought) = input.bought
+            && !names_a_target
+            && input.refresh != Some(true)
+        {
+            return Ok((marked(model, part, bought)?, false));
+        }
+    }
     let current_name = match part {
         Some(part) => model.target_of(part),
         None => model.default_target(),
@@ -375,15 +396,18 @@ fn pin(
         }
     };
     change = match part {
-        Some(part) if only_values && model.own_target(part).is_none() => change,
-        Some(part) => change.set_part(
-            part,
-            retargeted(
-                model,
-                part,
-                (input.follow_default != Some(true)).then_some(&name),
-            )?,
-        ),
+        Some(part) if only_values && model.own_target(part).is_none() => match input.bought {
+            Some(bought) => change.set_part(part, said(model, part, bought)?),
+            None => change,
+        },
+        Some(part) => {
+            let own = (input.follow_default != Some(true)).then_some(name.as_str());
+            let mut graph = retargeted(model, part, own)?;
+            if let Some(bought) = input.bought {
+                say(&mut graph, model, part, bought);
+            }
+            change.set_part(part, graph)
+        }
         None => change.set_default_target(Some(&name)),
     };
 
@@ -394,15 +418,19 @@ fn pin(
     change = without_unused(change, model, &after);
     let parts: Vec<String> = after
         .part_ids()
-        .filter(|id| values_for(model, id) != values_for(&after, id))
+        .filter(|id| {
+            let said = model.is_bought(id) != after.is_bought(id);
+            said || values_for(model, id) != values_for(&after, id)
+        })
         .map(str::to_string)
         .collect();
 
     let mut outcome = Outcome::measured(&TargetMeasure {
-        target: name.clone(),
-        made_for: target.made_for(),
+        bought: input.bought,
+        target: Some(name.clone()),
+        made_for: Some(target.made_for()),
         was: current.and_then(|(_, target)| Some(target.ok()?.made_for())),
-        fit_source: source_of(&after, &name, &target.fit_table),
+        fit_source: Some(source_of(&after, &name, &target.fit_table)),
         parts: parts.clone(),
         sizes: SizeMeasure::of(&fits::moved_sizes(model, &after)),
     });
@@ -427,6 +455,78 @@ fn pin(
     }
     outcome.change = serde_json::to_value(&change).ok();
     Ok((outcome, target.printer.imported.is_some()))
+}
+
+/// What [`pin`] answers when the call says alone whether `part` is bought.
+fn marked(model: &ProjectState, part: &str, bought: bool) -> Result<Outcome, ToolError> {
+    // A joint's loose pin may be bought, and a piece is its whole's to say.
+    if let Some(whole) = pieces::whole(model, part) {
+        return Err(ToolError::invalid(
+            "part",
+            format!("{part} is a piece of {whole}, which is cut to be printed"),
+        )
+        .in_part(part));
+    }
+    if bought && pieces::is_split(model, part) {
+        return Err(ToolError::invalid(
+            "bought",
+            format!("{part} is cut into pieces to print: take its cuts out first"),
+        )
+        .in_part(part));
+    }
+    if bought && !crate::references::is_made(model, part) && !model.is_bought(part) {
+        return Err(ToolError::invalid(
+            "bought",
+            format!(
+                "{part} is a component or a model to design around, and nobody prints it already"
+            ),
+        )
+        .in_part(part));
+    }
+    let change = ChangeSet::default().set_part(part, said(model, part, bought)?);
+    let mut after = model.clone();
+    after
+        .apply(&change)
+        .map_err(|err| ToolError::invalid("bought", err.to_string()))?;
+    // A mirror image is bought with its original.
+    let parts: Vec<String> = after
+        .part_ids()
+        .filter(|id| model.is_bought(id) != after.is_bought(id))
+        .map(str::to_string)
+        .collect();
+    let mut outcome = Outcome::measured(&TargetMeasure {
+        bought: Some(bought),
+        target: None,
+        made_for: None,
+        was: None,
+        fit_source: None,
+        parts: parts.clone(),
+        sizes: Vec::new(),
+    });
+    outcome.affected = parts;
+    outcome.change = serde_json::to_value(&change).ok();
+    Ok(outcome)
+}
+
+/// The graph of `part`, which now says whether it is bought.
+fn said(model: &ProjectState, part: &str, bought: bool) -> Result<Value, ToolError> {
+    let mut graph = retargeted(model, part, model.own_target(part))?;
+    say(&mut graph, model, part, bought);
+    Ok(graph)
+}
+
+/// Writes into `graph` whether `part` is bought. Only the yes needs a word,
+/// and the no of an image whose original is bought.
+fn say(graph: &mut Value, model: &ProjectState, part: &str, bought: bool) {
+    let follows = pieces::follows(model, part).is_some_and(|other| model.is_bought(other));
+    let Some(fields) = graph.as_object_mut() else {
+        return;
+    };
+    if bought == follows {
+        fields.remove("bought");
+    } else {
+        fields.insert("bought".into(), json!(bought));
+    }
 }
 
 /// Where the numbers of the parts made for target `name` come from, which
@@ -493,11 +593,7 @@ fn free_name(model: &ProjectState, target: &Target) -> String {
 }
 
 /// The part's graph with `target` as its own, or with none.
-fn retargeted(
-    model: &ProjectState,
-    part: &str,
-    target: Option<&String>,
-) -> Result<Value, ToolError> {
+fn retargeted(model: &ProjectState, part: &str, target: Option<&str>) -> Result<Value, ToolError> {
     let mut graph = model.part(part).cloned().unwrap_or_default();
     let fields = graph
         .as_object_mut()

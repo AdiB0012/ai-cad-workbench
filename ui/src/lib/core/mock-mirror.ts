@@ -32,7 +32,8 @@ export function mockFollowed(parts: PartView[], links: MockLinks = {}): PartView
       const said = feature.kind === 'text' ? link.texts[feature.id] : undefined;
       return { ...feature, settable: false, sizes: [], ...(said !== undefined && { inputs: { ...feature.inputs, text: said } }) };
     });
-    return { ...part, aliases: original.aliases, features, ...(part.made_for?.own ? {} : { made_for: original.made_for }) };
+    const bought = original.not_printed && { not_printed: true };
+    return { ...part, aliases: original.aliases, features, ...bought, ...(part.made_for?.own ? {} : { made_for: original.made_for }) };
   });
 }
 

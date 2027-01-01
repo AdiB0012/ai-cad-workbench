@@ -298,6 +298,10 @@ pub struct PartView {
     /// (F-404): the window shows it as bought, and nobody prints, checks or
     /// plans it.
     pub bought: bool,
+    /// Whether the user said that this part of the project's own is bought,
+    /// such as a steel rod (F-404): it is changed like any other, and nobody
+    /// prints or checks it.
+    pub not_printed: bool,
     /// The part whose mirror image it is and which it follows (F-101): its
     /// features are that one's, so they are changed there. `None` for a part
     /// of its own.
@@ -3812,7 +3816,11 @@ impl Workbench {
         if !self.change_waits() {
             return Err(agent_failure(AgentError::NoReview));
         }
-        let meshes = self.ghost.iter().map(|v| v.mesh.clone()).collect();
+        let mut meshes: Vec<PartMesh> = self.ghost.iter().map(|v| v.mesh.clone()).collect();
+        // As the assistant gets them: what the build wrote, then what follows.
+        let model = open.path.transactions();
+        let written = written_parts(model.state(), model.view());
+        meshes.sort_by_key(|mesh| !written.contains(&mesh.part));
         Ok((open.root().to_path_buf(), meshes))
     }
 
@@ -5595,6 +5603,7 @@ impl Workbench {
                     prints: printed.prints,
                     fits_off: printed.off,
                     bought: acw_core::carried::carried(state, id).is_some(),
+                    not_printed: state.is_bought(id),
                     follows: mirrored::original(state, id).map(str::to_string),
                     piece: match state.part(id).and_then(pieces::PieceOf::read) {
                         Some(link) => Some(PieceOfPart {
@@ -6841,18 +6850,32 @@ impl Host for TurnHost<'_> {
     }
 }
 
-/// The pictures of the parts the changes in `pieces` altered, in the model's
-/// order for each piece (F-206). A part whose rebuild the gate let go of is
-/// built again. One without a rebuild has no picture, and is named. A stage of
-/// a run looks at what it changed itself, also before others were built
-/// (F-215).
+/// The parts `after` holds otherwise than `before`, as their files have them.
+/// A part that only follows a parameter or its original is none of them.
+fn written_parts(before: &ProjectState, after: &ProjectState) -> BTreeSet<String> {
+    after
+        .part_ids()
+        .filter(|part| before.part(part) != after.part(part))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The pictures of the parts the changes in `pieces` altered (F-206): those
+/// they wrote themselves first, then those that only follow, such as every
+/// part that uses a parameter, each in the model's order. A part whose rebuild
+/// the gate let go of is built again. One without a rebuild has no picture,
+/// and is named. A stage of a run looks at what it changed itself, also before
+/// others were built (F-215).
 fn pictured(
     path: &mut CommandPath,
     project: &Path,
     pieces: &[Range<usize>],
 ) -> Option<acw_agent::Look> {
     let mut changed: Vec<String> = Vec::new();
+    let mut written = BTreeSet::new();
     for calls in pieces {
+        let [was, is] = [calls.start, calls.end].map(|call| path.staged_before(call).ok());
+        written.extend(written_parts(&was?, &is?));
         let before = path.shown_before(calls.start).ok()?;
         let after = path.shown_before(calls.end).ok()?;
         for (part, _) in altered(&keys(&before), after) {
@@ -6861,6 +6884,7 @@ fn pictured(
             }
         }
     }
+    changed.sort_by_key(|part| !written.contains(part));
     let mut meshes = Vec::new();
     for part in changed {
         let shown = path.staged_shown(&[&part])?;
@@ -7898,8 +7922,58 @@ mod tests {
         plates.iter().find(|p| p.part == "plate").unwrap().pose
     }
 
+    /// `set_target` with the user's click on it, and whether it went through.
+    fn clicked_target(wb: &mut Workbench, input: &Value) -> bool {
+        let based_on = shown_revision(wb);
+        let answer = wb.edit("set_target", input, "Target", true, based_on, AT);
+        wb.publish();
+        answer.unwrap().ok
+    }
+
     fn checks_of(wb: &Workbench) -> crate::checks::PartChecksView {
         wb.snapshot().slices.checks[0].clone()
+    }
+
+    /// F-404: what a check finds on a part the user buys, such as a steel
+    /// rod, is no finding. Then nobody prints it, so it has no checks, no
+    /// weight of plastic and no place on a plate, and it is a thing to buy.
+    #[test]
+    fn a_part_that_is_bought_has_no_marks() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        run_checks(&mut wb);
+        assert_eq!(checks_of(&wb).worst, Some(acw_checks::Status::Warn));
+        let before = wb.snapshot().slices;
+        assert!(!before.parts[0].not_printed && before.parts[0].weight.is_some());
+        assert_eq!(before.shopping.printed.len(), 1);
+
+        let bought = serde_json::json!({ "part": "plate", "bought": true });
+        assert!(clicked_target(&mut wb, &bought));
+        // Nothing is asked of the worker for it.
+        let asked = geometry.checks();
+        assert!(!wb.checks_waiting());
+        run_checks(&mut wb);
+        assert_eq!(geometry.checks(), asked);
+        let now = wb.snapshot().slices;
+        let checks = &now.checks[0];
+        assert_eq!(checks.error.as_ref().unwrap().code, "bought");
+        assert!(checks.results.is_empty() && checks.worst.is_none());
+        let part = &now.parts[0];
+        assert!(part.not_printed && !part.bought && part.weight.is_none());
+        assert_eq!(part.lifecycle.warnings, 0);
+        assert!(now.build_plates.parts.is_empty());
+        assert!(now.analysis.parts.is_empty());
+        assert!(now.shopping.printed.is_empty());
+        let keys: Vec<&str> = now.shopping.bought.iter().map(|b| b.key.as_str()).collect();
+        assert!(keys.contains(&"part.plate"), "{keys:?}");
+        // It is no change of what the parts are made for.
+        assert_eq!(change_of(&wb), None);
+
+        undo(&mut wb);
+        run_checks(&mut wb);
+        assert_eq!(checks_of(&wb).worst, Some(acw_checks::Status::Warn));
+        assert!(!wb.snapshot().slices.parts[0].not_printed);
     }
 
     #[test]
@@ -11385,6 +11459,45 @@ mod tests {
         assert_eq!(seen(&[1..4, 4..4]), ["lid"]);
         assert_eq!(seen(&[0..1, 4..4]), ["plate"]);
         assert_eq!(seen(&[0..1, 1..4]).len(), 2);
+    }
+
+    /// ACW-274: a parameter that every part follows leaves the pictures to the
+    /// part that was made, though it comes last in the model.
+    #[test]
+    fn a_look_begins_with_the_parts_the_build_wrote() {
+        let dir = TempDir::new().unwrap();
+        let circle =
+            serde_json::json!({ "id": "c", "circle": { "centre_mm": [0, 0], "d_mm": 20 } });
+        let calls = [
+            (
+                "set_parameter",
+                serde_json::json!({ "name": "base_t", "value": "5 mm", "intent": "The base" }),
+            ),
+            ("create_part", serde_json::json!({ "part": "spacer" })),
+            (
+                "add_sketch",
+                serde_json::json!({ "part": "spacer", "id": "outline", "intent": "The spacer",
+                    "on": { "plane": "XY" }, "entities": [circle] }),
+            ),
+            (
+                "add_extrude",
+                serde_json::json!({ "part": "spacer", "id": "body", "intent": "The spacer",
+                    "profile": "outline", "distance_mm": 3, "operation": "new" }),
+            ),
+        ];
+        let mut wb = reviewing_with(&dir, Meshes::default(), &calls);
+        while wb.build_view() {}
+        wb.publish();
+        let order = |meshes: Vec<PartMesh>| -> Vec<String> {
+            meshes.into_iter().map(|mesh| mesh.part).collect()
+        };
+        assert_eq!(order(wb.build_meshes().unwrap().1), ["spacer", "plate"]);
+        let Phase::Open(open) = &mut wb.phase else {
+            panic!("open");
+        };
+        let pieces = std::slice::from_ref(&(0..4));
+        let look = pictured(&mut open.path, dir.path(), pieces).unwrap();
+        assert_eq!([look.names(), look.others].concat(), ["spacer", "plate"]);
     }
 
     /// F-305: a reply can end as a stop or a closing project takes its

@@ -166,11 +166,14 @@ function fieldRow(label: string, change: FieldChange, t: Translate): PreviewRow 
 }
 
 /** What a part or the project is made for, before and after (F-800). */
-function targetRow({ part, before, after }: TargetChange, t: Translate): PreviewRow {
+function targetRow({ part, before, after, bought }: TargetChange, t: Translate): PreviewRow {
+  // A part that is bought from now on has no target to compare (F-404).
+  if (bought && part !== null) return { label: partName(part), before: null, after: t('part.buy'), note: null };
   const label = part === null ? t('target.madeFor') : t('target.madeForOf', { part: partName(part) });
   const was = before && madeForLine(before, t);
   const now = after && madeForLine(after, t);
   if (was !== now) return { label, before: was, after: now, note: null };
+  if (bought === false) return { label, before: t('part.buy'), after: now, note: null };
   // The same choices: the part stopped or started following the project,
   // or the target takes newer values.
   const note =

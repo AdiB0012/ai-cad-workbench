@@ -62,11 +62,12 @@ pub enum Main {
     Bought(Item),
 }
 
-/// A bought part: a standard part by its size, or a component by its spec.
+/// A bought part: a standard part by its size, a component by its spec, or a
+/// part of the project that is bought, by its name.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Item {
-    /// `screw`, `nut`, `heat_insert`, `bearing`, `shaft`, `gear` or
-    /// `component`.
+    /// `screw`, `nut`, `heat_insert`, `bearing`, `shaft`, `gear`,
+    /// `component` or `part`.
     pub kind: &'static str,
     /// The size's name in the tables, such as `M3`, `M3x5.7` or `608`. A
     /// gear's is its pitch, its teeth and its shaft: `48P 20T 5 mm`.
@@ -77,6 +78,18 @@ pub struct Item {
     /// A screw's or a shaft's length.
     pub length_mm: Option<f64>,
     pub component: Option<Named>,
+    /// The part of the project that it is, when the user marked one as bought
+    /// ([`ProjectState::is_bought`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<BoughtPart>,
+}
+
+/// A part of the project that is bought and not printed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoughtPart {
+    pub id: String,
+    /// What it is called (D-03).
+    pub name: String,
 }
 
 /// A component as its spec in `components.lock` names it. The names may
@@ -218,12 +231,28 @@ impl Item {
             // As the app shows it (NF-21), so two screws that read the same are one kind.
             length_mm: length_mm.map(|mm| (mm * 100.0).round() / 100.0),
             component: None,
+            part: None,
+        }
+    }
+
+    /// The part `id` of the project, which is bought, by its `name`.
+    pub(crate) fn part(id: &str, name: String) -> Self {
+        Self {
+            kind: "part",
+            size: None,
+            style: None,
+            length_mm: None,
+            component: None,
+            part: Some(BoughtPart {
+                id: id.to_string(),
+                name,
+            }),
         }
     }
 
     /// Tells one kind of bought part from the others, such as
-    /// `screw.M3.button_head.8`, `bearing.608` or `component.<id>`. A price
-    /// is kept under it, so it never changes for a kind.
+    /// `screw.M3.button_head.8`, `bearing.608`, `component.<id>` or
+    /// `part.<id>`. A price is kept under it, so it never changes for a kind.
     pub fn key(&self) -> String {
         let mut key = self.kind.to_string();
         let mut say = |word: &str| {
@@ -232,6 +261,10 @@ impl Item {
         };
         if let Some(component) = &self.component {
             say(&component.id);
+            return key;
+        }
+        if let Some(part) = &self.part {
+            say(&part.id);
             return key;
         }
         if let Some(size) = &self.size {
@@ -274,7 +307,7 @@ impl Item {
     /// Where it comes in the list: by kind, then the size as a number, so
     /// that M10 comes after M3.
     fn order(&self) -> (usize, f64, &str, &str, f64, &str, &str) {
-        const KINDS: [&str; 7] = [
+        const KINDS: [&str; 8] = [
             "heat_insert",
             "screw",
             "nut",
@@ -282,6 +315,7 @@ impl Item {
             "shaft",
             "gear",
             "component",
+            "part",
         ];
         let size = self.size.as_deref().unwrap_or_default();
         let number: String = size
@@ -300,7 +334,10 @@ impl Item {
             self.style.unwrap_or_default(),
             self.length_mm.unwrap_or(0.0),
             component.map_or("", |c| &c.maker),
-            component.map_or("", |c| &c.model),
+            match &self.part {
+                Some(part) => &part.name,
+                None => component.map_or("", |c| &c.model),
+            },
         )
     }
 }
@@ -551,6 +588,7 @@ impl<'a> Graph<'a> {
                     category: None,
                 },
             }),
+            part: None,
         }
     }
 
@@ -586,6 +624,7 @@ impl<'a> Graph<'a> {
             style: None,
             length_mm: None,
             component: None,
+            part: None,
         }
     }
 

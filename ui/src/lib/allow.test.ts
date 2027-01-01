@@ -104,6 +104,19 @@ describe('what a call of set_target asks for (F-209, F-800)', () => {
     expect(project(printer('mine'), printer('mine-2'))).toContain('for “mine-2” in place of “mine”, with every part');
   });
 
+  it('says that a part is bought from now on, or printed again and for what (F-404)', () => {
+    const bought = { ...moves('motor_plate', made(PLA), made(PLA)), bought: true };
+    expect(say('set_target@1', { ...part, bought: true }, [bought])).toEqual({
+      text: 'The assistant says that “Motor plate” is bought, not printed. Then nothing of it is checked for printing, and it goes on the shopping list, so it waits for your OK.',
+      whole: true,
+    });
+    const printed = { ...moves('motor_plate', made(PLA), made(ASA, true)), bought: false };
+    expect(say('set_target@1', { ...part, bought: false, material: 'asa' }, [printed])).toEqual({
+      text: `The assistant wants to make “Motor plate” a part to print again, for Bambu Lab P1S · 0.4 mm nozzle · ASA · Bambu Textured PEI Plate. ${WHY}`,
+      whole: true,
+    });
+  });
+
   it('leaves the call open when the tool would refuse it or it changes nothing', () => {
     expect(say('set_target', { ...part, material: 'nylonx' })).toEqual({ text: `The assistant wants to change what “Motor plate” is made for. ${WHY}`, whole: false });
     expect(say('set_target', { material: 'nylonx' })).toEqual({ text: `The assistant wants to change what the project is made for. ${WHY}`, whole: false });

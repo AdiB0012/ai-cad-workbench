@@ -39,7 +39,7 @@ use crate::geometry::{Gate, components_in};
 use crate::motion::joints_that;
 use crate::orientation;
 use crate::policy::Context;
-use crate::references::is_made;
+use crate::references::is_reference;
 use crate::spec::Effect;
 use crate::tools::Call;
 use crate::tools::mirror_part::{MirrorMeasure, MirrorPartInput};
@@ -340,7 +340,7 @@ fn to_mirror<'m>(model: &'m ProjectState, of: &str) -> Result<&'m Value, ToolErr
             ),
         ));
     }
-    if !is_made(model, of) {
+    if is_reference(model, of) {
         return Err(invalid(
             "of",
             format!(
@@ -791,6 +791,9 @@ fn go_its_own_way(
     let target = model.target_of(part);
     if model.own_target(part).is_none() && target != model.default_target() {
         own["target"] = json!(target);
+    }
+    if model.is_bought(part) {
+        own["bought"] = json!(true);
     }
     let mut change = ChangeSet::default().set_part(part, own);
     if let Some(intent) = &input.intent {

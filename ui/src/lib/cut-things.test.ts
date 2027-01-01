@@ -33,6 +33,11 @@ describe('what the cut goes through (F-109)', () => {
     expect(thing(stand('lid', 'main'))).toEqual({ id: 'part.lid', name: 'Lid', paint: partPaint(1), target: { part: { part: 'lid' } } });
   });
 
+  it('gives a part the user buys the colour of a component (F-404)', () => {
+    const rod = cutThing(stand('lid', 'main'), [parts[0]!, { ...parts[1]!, not_printed: true }], meshes, bought, files);
+    expect(rod).toEqual({ id: 'part.lid', name: 'Lid', paint: boughtPaint('component'), target: { part: { part: 'lid' } } });
+  });
+
   it('leaves the colours to the overhang map, but keeps the lines and what is bought', () => {
     const plain = (one: Stand) => cutThing(one, parts, meshes, bought, files, true).paint;
     expect(plain(stand('lid', 'main'))).toEqual({ color: 'plain', hatch: partPaint(1).hatch });

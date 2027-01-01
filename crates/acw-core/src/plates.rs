@@ -231,14 +231,14 @@ impl Plates {
     /// The plates as the parts of `state` are now, with what each is made
     /// for: what most of its pieces are made for, the one named first of
     /// equally many. A piece that is made for something else, or for
-    /// nothing, or whose part is gone or printed in pieces since (F-803), is
-    /// left out, and so is a plate without a piece.
+    /// nothing, or whose part is gone, bought or printed in pieces since
+    /// (F-803), is left out, and so is a plate without a piece.
     pub fn standing<'a>(&'a self, state: &'a ProjectState) -> Vec<Standing<'a>> {
-        let split: BTreeSet<&str> = state
+        let elsewhere: BTreeSet<&str> = state
             .part_ids()
-            .filter(|part| pieces::is_split(state, part))
+            .filter(|part| pieces::is_split(state, part) || state.is_bought(part))
             .collect();
-        let target_of = |part: &str| match split.contains(part) {
+        let target_of = |part: &str| match elsewhere.contains(part) {
             true => None,
             false => state.target_of(part),
         };

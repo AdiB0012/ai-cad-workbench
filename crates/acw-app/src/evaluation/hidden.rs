@@ -106,6 +106,7 @@ pub fn name(check: &Check) -> String {
         Check::ChecksPass { .. } => "checks_pass".into(),
         Check::FitsTarget { .. } => "fits_target".into(),
         Check::MadeFor { materials, .. } => format!("made_for {}", materials.join(" or ")),
+        Check::Bought { .. } => "bought".into(),
         Check::PrintCheck { check, status, .. } => format!("print_check {check} {status}"),
         Check::Exported { format, .. } => format!("exported {}", format.ending()),
         Check::Placed { mm, middles_mm, .. } => format!(
@@ -751,6 +752,7 @@ impl<'a> Measurer<'a> {
             | Check::ChecksPass { part }
             | Check::FitsTarget { part }
             | Check::MadeFor { part, .. }
+            | Check::Bought { part }
             | Check::PrintCheck { part, .. }
             | Check::Exported { part, .. }
             | Check::Section { part, .. }
@@ -992,6 +994,10 @@ impl<'a> Measurer<'a> {
                     Err(format!("it is made for {id}"))
                 }
             }
+            Check::Bought { .. } => match self.state.is_bought(part) {
+                true => Ok("nobody prints it".into()),
+                false => Err("it is a part to print".into()),
+            },
             Check::PrintCheck { check, status, .. } => {
                 let read = self.read(
                     "check_printability",

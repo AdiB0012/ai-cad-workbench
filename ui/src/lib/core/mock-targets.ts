@@ -124,6 +124,25 @@ export function mockSetTarget(
   return put(model, part, held ? { ...held, own: next.own } : pinNew(next));
 }
 
+/**
+ * What a call of `set_target` says of a part that is bought (F-404): the
+ * parts with that said, whether the call says no more, or why the core
+ * refuses it. `null` for a call that has nothing to do with it.
+ */
+export function mockSaysBought(args: Record<string, unknown>, parts: PartView[]): { parts: PartView[]; alone: boolean } | { field: string; why: string } | null {
+  const part = parts.find((p) => p.id === args.part);
+  const names = ['printer', 'nozzle_mm', 'nozzle_material', 'plate', 'material', 'follow_default', 'refresh'].some((field) => field in args);
+  if (typeof args.bought !== 'boolean') {
+    return part?.not_printed && names ? { field: 'part', why: `${part.id} is bought, so nobody prints it; set_target with bought false makes it a part to print again` } : null;
+  }
+  const { bought } = args;
+  if (!part) return { field: 'part', why: 'name the part that is bought or not' };
+  if (bought && names) return { field: 'bought', why: 'nobody prints a part that is bought, so it takes no printer and no material' };
+  if (!bought && !part.not_printed) return { field: 'bought', why: `${part.id} is a part to print already` };
+  const { not_printed: _, ...printed } = part;
+  return { parts: parts.map((p) => (p === part ? (bought ? { ...part, not_printed: true } : printed) : p)), alone: !names };
+}
+
 /** `next` as the part's target, or as the project's and that of every part that follows it. */
 function put(model: Targeted, part: string | null, next: MadeFor): { model: Targeted; made: MadeFor } {
   const parts = model.parts.map((p) =>
@@ -140,9 +159,11 @@ export function mockTargetChanges(before: Targeted, after: Targeted): TargetChan
     changes.push({ part: null, before: before.made_for, after: after.made_for });
   }
   for (const part of after.parts) {
-    const was = before.parts.find((p) => p.id === part.id)?.made_for ?? null;
-    if ((was?.own || part.made_for?.own) && !same(was, part.made_for)) {
-      changes.push({ part: part.id, before: was, after: part.made_for });
+    const old = before.parts.find((p) => p.id === part.id);
+    const was = old?.made_for ?? null;
+    const [bought, wasBought] = [part.not_printed ?? false, old?.not_printed ?? false];
+    if (bought !== wasBought || ((was?.own || part.made_for?.own) && !same(was, part.made_for))) {
+      changes.push({ part: part.id, before: was, after: part.made_for, ...(bought !== wasBought && { bought }) });
     }
   }
   return changes;

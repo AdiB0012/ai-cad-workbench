@@ -234,10 +234,23 @@ pub fn is_reference(model: &ProjectState, part: &str) -> bool {
 
 /// Whether `part` is one to make: neither a file to design around
 /// ([`is_reference`]) nor a bought component that stands in the project by
-/// itself ([`carried`]). Only such a part is printed, weighed as a print, laid
-/// on a plate or missing from the project's plan.
+/// itself ([`carried`]), nor one that the user marked as bought
+/// ([`ProjectState::is_bought`]). Only such a part is printed, weighed as a
+/// print, laid on a plate or missing from the project's plan.
 pub fn is_made(model: &ProjectState, part: &str) -> bool {
-    !is_reference(model, part) && carried::carried(model, part).is_none()
+    !is_reference(model, part) && carried::carried(model, part).is_none() && !model.is_bought(part)
+}
+
+/// Refuses what is about printing `part`, when the user marked it as bought.
+pub(crate) fn to_print(model: &ProjectState, part: &str) -> Result<(), ToolError> {
+    if !model.is_bought(part) {
+        return Ok(());
+    }
+    let message = format!(
+        "{part} is bought, so nobody prints it; set_target with bought false makes it a part to \
+         print again"
+    );
+    Err(ToolError::invalid("part", message).in_part(part))
 }
 
 /// Those of them that may not be passed on (F-709), with their records.

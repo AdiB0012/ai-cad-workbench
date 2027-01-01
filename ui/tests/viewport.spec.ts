@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { lineAt, open, paletteActions } from './app';
+import { frames, lineAt, open, paletteActions, viewPicture } from './app';
 
 // The viewport draws each part's meshes as the core lists them (F-109,
 // AD-05). The mocked core makes each part a box and serves its bytes the way
@@ -462,4 +462,29 @@ test('with a project open, every button runs an action the palette lists (NF-20)
   for (const id of shown) {
     expect(listed.has(id) || notListed.has(id) || passes(id), id).toBe(true);
   }
+});
+
+test('the view draws the model again once the graphics card is back', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/racer'));
+  await panel(page).getByRole('button', { name: 'Open project…' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '4');
+  const mode = async (name: string, bodies: number) => {
+    await page.getByRole('navigation', { name: 'Mode' }).getByRole('button', { name }).click();
+    await expect(canvas(page)).toHaveAttribute('data-bodies', String(bodies));
+  };
+  await mode('Assemble', 7);
+  const shown = await viewPicture(canvas(page));
+  await mode('Design', 4);
+
+  // The system can take the card away for a while, such as when its driver starts again.
+  const back = await canvas(page).evaluateHandle((view) => {
+    const card = (view as HTMLCanvasElement).getContext('webgl2')!.getExtension('WEBGL_lose_context')!;
+    card.loseContext();
+    return () => card.restoreContext();
+  });
+  await mode('Assemble', 7);
+  await frames(page);
+  await back.evaluate((restore) => restore());
+  await expect.poll(async () => (await viewPicture(canvas(page))).equals(shown)).toBe(true);
 });

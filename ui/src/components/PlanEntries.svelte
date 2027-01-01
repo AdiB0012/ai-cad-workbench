@@ -13,6 +13,7 @@
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { lifecycleLabel, lifecycleTitle } from '../lib/lifecycle';
   import { NAME_MAX, nameTaken, tidied } from '../lib/names.svelte';
+  import { instead, notMadeTitle } from '../lib/references';
   import {
     addItem,
     dependents,
@@ -176,6 +177,7 @@
     {#each plan.items as item, i (item.id)}
       {@const at = shown?.items.find((one) => one.id === item.id)}
       {@const part = item.task ? undefined : core.parts.find((p) => p.id === item.id)}
+      {@const word = part ? instead(part) : null}
       {@const held = at && shown ? heldText(at, shown, t) : null}
       {@const mark = marks?.items.get(item.id)}
       <li class:open={open === item.id} data-entry={item.id} data-next={shown?.next[0] === item.id || undefined}>
@@ -213,6 +215,8 @@
             </label>
           {:else if item.task}
             <span class="status">{t('projectPlan.task')}</span>
+          {:else if part && word}
+            <span class="status" title={t(notMadeTitle(part))}>{t(word)}</span>
           {:else if part}
             <span class="status" data-status={part.lifecycle.status} title={lifecycleTitle(part.lifecycle, t)}>{lifecycleLabel(part.lifecycle, t)}</span>
           {:else}

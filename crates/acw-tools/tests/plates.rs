@@ -859,6 +859,30 @@ fn a_file_to_design_around_lies_on_no_plate() {
     assert_eq!(warned, [("REFERENCE_LICENSE", Some("cube"))]);
 }
 
+/// F-404: what the user buys leaves its plate and goes on none.
+#[test]
+fn a_bought_part_lies_on_no_plate() {
+    let (mut path, _) = project(&[("cube", 40.0, 40.0), ("rod", 60.0, 5.0)]);
+    arrange(&mut path, &[("cube", 1), ("rod", 1)]);
+    done(
+        &mut path,
+        "set_target",
+        json!({ "part": "rod", "bought": true }),
+    );
+    let stand = model(&path).plates().standing(model(&path));
+    let lie: Vec<&str> = stand
+        .iter()
+        .flat_map(|plate| plate.pieces.iter().map(|piece| &*piece.part))
+        .collect();
+    assert_eq!(lie, ["cube"]);
+    let (_, message) = refused(
+        &mut path,
+        "arrange_plates",
+        json!({ "pieces": [{ "part": "rod", "count": 1 }] }),
+    );
+    assert!(message.contains("nobody prints it"), "{message}");
+}
+
 /// A part that grew where it lies runs into its neighbour: the window says
 /// so, the plate is not written, and arranging again mends it.
 #[test]
