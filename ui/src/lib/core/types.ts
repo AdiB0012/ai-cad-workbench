@@ -3906,12 +3906,14 @@ export interface PlanAssertion {
   max_mm?: number;
   hole_kind?: string;
   size?: string;
+  /** fits_target: the id of what the part is printed in. Approving the plan allows the assistant to set it (F-209). */
+  material?: string;
 }
 
 /**
  * How one assertion stood when the core measured it. `warned`: it does not
  * hold and fails nothing, such as a screw that no key reaches (F-112).
- * `pending`: it is measured once the build is done. `unchecked`: not checked,
+ * `pending`: it is measured once the build is done, or a later stage has to use the size (F-215). `unchecked`: not checked,
  * for the reason `detail` gives, such as a check this version does not have.
  */
 export type CheckStatus = 'passed' | 'failed' | 'warned' | 'pending' | 'unchecked';

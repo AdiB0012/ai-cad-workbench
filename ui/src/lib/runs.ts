@@ -1,7 +1,7 @@
 // A run of several stages in words and ticks (F-215): which of its stages the
 // user keeps, and what goes with a stage that stays or goes. The core refuses
 // a choice that does not go together; the window never offers one.
-import type { ChatPlan, ChatRun, ChatView, ChosenStage, RunLimits } from './core';
+import type { ChatPlan, ChatRun, ChatView, ChosenStage, PlanCheck, RunLimits } from './core';
 import type { MessageKey } from './i18n/index.svelte';
 
 type Translate = (key: MessageKey, params?: Record<string, string>) => string;
@@ -14,6 +14,13 @@ export function stepLabel(words: string, t: Translate): string {
   const said = words.trim();
   if (said === '') return t('plan.acceptLabelPlain');
   return t('plan.acceptLabel', { summary: said.length > LABEL_CHARS ? `${said.slice(0, LABEL_CHARS - 1)}…` : said });
+}
+
+/** How many of Verify's checks hold, and whether all others are sizes that wait for a later stage to use them. */
+export function tally(checks: PlanCheck[]): { held: number; all: number; waits: boolean } {
+  const held = checks.filter(({ status }) => status === 'passed').length;
+  const open = checks.filter(({ status }) => status === 'pending').length;
+  return { held, all: checks.length, waits: open > 0 && held + open === checks.length };
 }
 
 /** Why no plan can be built alone in stages now, or `null` when one can. */

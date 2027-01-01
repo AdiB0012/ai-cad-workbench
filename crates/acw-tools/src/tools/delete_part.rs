@@ -12,7 +12,7 @@ use crate::types::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeletePartInput {
-    /// The part to remove, with its file parts/<part>.feat.json.
+    // Its file parts/<part>.feat.json goes with it.
     pub part: Id,
     /// Why it goes.
     #[serde(default, skip_serializing_if = "Option::is_none")]

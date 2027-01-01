@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use acw_core::fits::{self, FitUse};
 use acw_core::gist::Named;
 use acw_core::{ChangeSet, ProjectState};
-use acw_print::{Catalog, Error, Selection, SelectionChange, Target};
+use acw_print::{Catalog, Error, NozzleMaterial, Selection, SelectionChange, Target};
 use acw_rules::Material;
 use acw_rules::component::Component;
 use acw_rules::fit::FitTable;
@@ -46,6 +46,7 @@ use crate::registry::Executor;
 use crate::tools::Call;
 use crate::tools::apply_calibration::SizeMeasure;
 use crate::tools::set_target::{SetTargetInput, TargetMeasure};
+use crate::tools::submit_plan::SubmitPlanInput;
 
 /// The catalog the app shares with the tools: it writes a new one whenever
 /// the library's printers, materials or calibrations change.
@@ -192,6 +193,68 @@ pub fn imported_printer(model: &ProjectState, name: &str) -> bool {
         .and_then(|target| target.get("printer"))
         .and_then(|printer| printer.get("imported"))
         .is_some_and(|imported| !imported.is_null())
+}
+
+/// Whether `input` sets `part` to the material `planned` and nothing else: a
+/// choice it names beside that is the one the part has already.
+pub(crate) fn sets_only(
+    input: &SetTargetInput,
+    model: &ProjectState,
+    part: &str,
+    planned: Option<&str>,
+) -> bool {
+    if planned.is_none()
+        || input.material.as_deref() != planned
+        || input.refresh == Some(true)
+        || input.follow_default == Some(true)
+    {
+        return false;
+    }
+    let has = made_for(model, part).and_then(|(_, target)| target.ok());
+    has.is_some_and(|has| {
+        let printer = input
+            .printer
+            .as_deref()
+            .is_none_or(|id| id == has.printer.id);
+        let plate = input.plate.as_deref().is_none_or(|id| id == has.plate);
+        let nozzle = input
+            .nozzle_mm
+            .is_none_or(|mm| mm == has.nozzle.diameter_mm);
+        let tip = input.nozzle_material.map(Into::into);
+        printer
+            && plate
+            && nozzle
+            && tip.is_none_or(|tip: NozzleMaterial| tip == has.nozzle.material)
+    })
+}
+
+/// Refuses a `plan` with a material that is not in the user's library, as
+/// `set_target` would: no build could meet it. One that the part is made of
+/// already may have gone from there.
+pub(crate) fn known_materials(
+    plan: &SubmitPlanInput,
+    model: &ProjectState,
+    materials: &[Material],
+) -> Result<(), ToolError> {
+    for (i, a) in plan.assertions.iter().enumerate() {
+        let (Some(part), Some(id)) = (&a.part, &a.material) else {
+            continue;
+        };
+        let of_part = || made_for(model, part.as_str()).and_then(|(_, target)| target.ok());
+        if materials.iter().all(|m| m.id != *id)
+            && of_part().is_none_or(|target| target.material.id != *id)
+        {
+            let ids: Vec<&str> = materials.iter().map(|m| m.id.as_str()).collect();
+            return Err(ToolError::invalid(
+                format!("assertions[{i}].material"),
+                format!(
+                    "there is no material {id:?}; the materials are {}",
+                    ids.join(", ")
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `set_target@1`, pinning from `catalog`. Its result and its errors quote

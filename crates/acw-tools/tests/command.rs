@@ -367,6 +367,38 @@ fn the_summary_and_plan_come_from_the_core() {
     assert_eq!(path.transactions().view(), path.transactions().state());
 }
 
+/// F-215: a plan that only sets sizes may have nothing to assert. What it
+/// asserts of a part that nobody has made yet would fail its stage in Verify,
+/// so the plan hears of it before.
+#[test]
+fn a_plan_of_sizes_asserts_nothing_of_what_is_not_there() {
+    let mut path = motor_mount();
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Plan);
+    path.begin(&agent, 128, AT, &mut log).unwrap();
+    let mut asserts = |tools: &[&str], assertions: Value| {
+        let plan = json!({ "steps": ["Set the sizes"], "tools": tools, "assertions": assertions,
+            "parameters": [{ "name": "deck_length", "value": "400 mm" }] });
+        let done = path.call(&agent, request("submit_plan", &plan), &mut log);
+        done.error.map(|err| err.message.clone())
+    };
+    let sizes = ["set_parameter"];
+    let long =
+        |part: &str| json!({ "id": part, "kind": "size", "part": part, "axis": "X", "min_mm": 1 });
+    assert_eq!(asserts(&sizes, json!([])), None);
+    assert_eq!(asserts(&sizes, json!([long("motor_mount")])), None);
+    // Nothing stands in the project, and there is no deck.
+    let apart = json!({ "id": "apart", "kind": "no_collisions" });
+    let why = asserts(&sizes, json!([long("motor_mount"), long("deck"), apart])).unwrap();
+    assert!(why.contains("measure yet for deck, apart:"), "{why}");
+    assert!(why.contains("`assertions` may be empty here"), "{why}");
+    // A plan that makes the deck may name it.
+    assert_eq!(
+        asserts(&["set_parameter", "create_part"], json!([long("deck")])),
+        None
+    );
+}
+
 /// ACW-192: a call's result does not repeat the part, so a model reads what
 /// a feature was made with here, in the form `set_feature` takes it.
 #[test]

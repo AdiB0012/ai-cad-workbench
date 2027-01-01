@@ -13,7 +13,7 @@ use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::Size;
 use crate::tools::add_joint::{Bought, Printed, takes};
 use crate::tools::suggest_joints::JointKind;
-use crate::types::{BaseAxis, Id, Intent, Length, List};
+use crate::types::{ANY, BaseAxis, Id, Intent, Length, List};
 
 /// On which side of a cut something lies, along the cut's axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -84,12 +84,26 @@ pub struct SplitPartInput {
     /// Default: the app picks them. Empty: whole again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cuts: Option<List<CutAt, 0, MOST_CUTS>>,
+    /// Ids for them, in order along the part. Default: floor_1, floor_2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pieces: Option<List<Id, 0, ANY>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
 }
 
 impl Validate for SplitPartInput {
     fn validate(&self) -> Result<(), Problem> {
+        if let Some(ids) = &self.pieces {
+            if self.cuts.as_ref().is_some_and(|cuts| cuts.0.is_empty()) {
+                return Err(Problem::new("pieces", "a whole part has no pieces to name"));
+            }
+            if let Some(n) = (1..ids.0.len()).find(|&n| ids.0[..n].contains(&ids.0[n])) {
+                return Err(Problem::new(
+                    format!("pieces[{n}]"),
+                    format!("the id {:?} is given twice", ids.0[n].as_str()),
+                ));
+            }
+        }
         let cuts = self.cuts.iter().flat_map(List::iter);
         let mut known: Vec<&Id> = Vec::new();
         for (n, cut) in cuts.enumerate() {

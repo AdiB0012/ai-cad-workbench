@@ -6759,8 +6759,22 @@ impl Host for TurnHost<'_> {
             .unwrap_or_default()
     }
 
+    fn sizes(&mut self, names: &[String], depth: Depth) -> Vec<Check> {
+        let path = &mut *self.path;
+        self.meter
+            .unless(
+                |_| true,
+                || Self::work(self.control, || path.measure_sizes(names, depth)),
+            )
+            .unwrap_or_default()
+    }
+
     fn confirm(&mut self, ctx: &Context, call: &ToolCall) -> Option<Confirm> {
         self.path.confirm_needed(ctx, &call.name, &call.input)
+    }
+
+    fn is_approved(&self, plan: &PlanInput, call: &ToolCall) -> bool {
+        self.path.is_approved(plan, &call.name, &call.input)
     }
 
     fn stopped(&self) -> Option<Cause> {

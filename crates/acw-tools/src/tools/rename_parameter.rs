@@ -13,7 +13,7 @@ use crate::types::Id;
 #[serde(deny_unknown_fields)]
 pub struct RenameParameterInput {
     pub name: Id,
-    /// The new name.
+    // The new name.
     pub to: Id,
 }
 

@@ -1,0 +1,54 @@
+# A run that starts with a stage of sizes alone, and a part whose halves the
+# plan names before they are made (F-215, F-803, ACW-273). Nothing uses the
+# sizes until the second stage has built the deck, and nobody is there to
+# allow the filament: it is in the plan the user approved (F-209).
+id = "deck-in-two-halves"
+group = "runs"
+title = "A deck in two named halves, built while the user is away"
+covers = ["F-102", "F-209", "F-215", "F-507", "F-803"]
+
+[[round]]
+say = "Build the deck of a camera slider while I am away from the computer, and do not wait for me. Work in two stages. The first only sets the two sizes I want to change later: the length of the deck, 400 mm, and its thickness, 20 mm. The second builds the deck. It is a plain block with its length in X and 80 mm wide in Y, and it stands in the sun, so print it in ASA. My printer cannot take the whole length, so cut it in the middle into two halves, held together by two M3 screws. Call the half at the low X deck_rear and the other one deck_front."
+
+  [round.run]
+
+  [[round.check]]
+  kind = "box"
+  part = "deck"
+  mm = [400, 80, 20]
+
+  [[round.check]]
+  kind = "pieces"
+  part = "deck"
+  count = 2
+
+  # By name: a run that lost the names, or waited for a click, has neither.
+  [[round.check]]
+  kind = "made_for"
+  part = "deck_rear"
+  materials = ["asa"]
+
+  [[round.check]]
+  kind = "made_for"
+  part = "deck_front"
+  materials = ["asa"]
+
+# The halves keep their names, and follow a size of the first stage.
+[[round]]
+say = "The deck has to be 440 mm long instead, still cut in the middle."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  part = "deck"
+  mm = [440, 80, 20]
+
+  [[round.check]]
+  kind = "pieces"
+  part = "deck"
+  count = 2
+
+  [[round.check]]
+  kind = "made_for"
+  part = "deck_front"
+  materials = ["asa"]

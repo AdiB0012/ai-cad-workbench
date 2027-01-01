@@ -512,8 +512,9 @@ fn the_schema_and_the_rust_checks_agree_on_every_tool() {
         ),
         (
             "submit_plan@1",
-            json!({"steps": ["Floor"], "assertions": []}),
-            false,
+            json!({"steps": ["The sizes"], "parameters": [{"name": "length", "value": "400 mm"}],
+                   "tools": ["set_parameter"], "assertions": []}),
+            true,
         ),
         (
             "submit_plan@1",
@@ -537,8 +538,9 @@ fn the_schema_and_the_rust_checks_agree_on_every_tool() {
         ),
         (
             "submit_plan@1",
-            json!({"summary": "x".repeat(501), "steps": ["Floor"], "assertions": [{"id": "a", "kind": "size"}]}),
-            false,
+            json!({"summary": "x".repeat(1200), "steps": ["Floor"],
+                   "assertions": [{"id": "a", "kind": "fits_target", "part": "c", "material": "asa"}]}),
+            true,
         ),
         (
             "mass_properties@1",
@@ -917,6 +919,29 @@ fn rules_only_rust_can_check() {
                    "edges": [{"id": "e", "edge": ["a.b", "c.d"]}, {"id": "e", "edge": ["a.b", "c.e"]}]}),
             "edges[1].id",
         ),
+        // Only a plan that just sets sizes may have nothing to measure.
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": []}),
+            "assertions",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["The sizes"], "parameters": [{"name": "length", "value": "400 mm"}],
+                   "assertions": []}),
+            "assertions",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["The sizes"], "parameters": [{"name": "length", "value": "400 mm"}],
+                   "tools": ["set_parameter", "create_part"], "assertions": []}),
+            "assertions",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["The sizes"], "tools": ["set_parameter"], "assertions": []}),
+            "assertions",
+        ),
         (
             "submit_plan@1",
             json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "size", "part": "c", "axis": "X", "min_mm": 5, "max_mm": 4}]}),
@@ -953,6 +978,26 @@ fn rules_only_rust_can_check() {
             json!({"parameters": [{"name": "t", "value": "3 mm +"}],
                    "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
             "parameters[0].value",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "checks_pass", "part": "c", "material": "asa"}]}),
+            "assertions[0].material",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c", "material": " "}]}),
+            "assertions[0].material",
+        ),
+        (
+            "split_part@1",
+            json!({"part": "c", "pieces": ["rear", "front", "rear"]}),
+            "pieces[2]",
+        ),
+        (
+            "split_part@1",
+            json!({"part": "c", "cuts": [], "pieces": ["rear"]}),
+            "pieces",
         ),
         ("get_model_summary@1", json!({"feature": "floor"}), "part"),
         (

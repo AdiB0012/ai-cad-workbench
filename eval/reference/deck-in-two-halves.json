@@ -1,0 +1,333 @@
+{
+  "replies": [
+    {
+      "text": "Two stages: first the sizes, then the deck with its two halves.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The deck of the camera slider, 400 x 80 x 20 mm in ASA, in two halves that two M3 screws hold together",
+            "steps": [
+              "Set the length and the thickness",
+              "Make the deck, set ASA for it and cut it in the middle into deck_rear and deck_front, with two M3 screws"
+            ],
+            "tools": [
+              "set_parameter",
+              "create_part",
+              "set_target",
+              "add_sketch",
+              "add_extrude",
+              "split_part"
+            ],
+            "assertions": [
+              {
+                "id": "deck_x",
+                "kind": "size",
+                "part": "deck",
+                "axis": "X",
+                "min_mm": 399.95,
+                "max_mm": 400.05
+              },
+              {
+                "id": "deck_z",
+                "kind": "size",
+                "part": "deck",
+                "axis": "Z",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "deck_material",
+                "kind": "fits_target",
+                "part": "deck",
+                "material": "asa"
+              },
+              {
+                "id": "deck_rear_material",
+                "kind": "fits_target",
+                "part": "deck_rear",
+                "material": "asa"
+              },
+              {
+                "id": "deck_front_material",
+                "kind": "fits_target",
+                "part": "deck_front",
+                "material": "asa"
+              }
+            ],
+            "stages": [
+              {
+                "id": "sizes",
+                "builds": "The two sizes of the deck",
+                "parts": [],
+                "call_count": 2
+              },
+              {
+                "id": "deck",
+                "builds": "The deck in two halves",
+                "parts": [
+                  "deck",
+                  "deck_rear",
+                  "deck_front"
+                ],
+                "needs": [
+                  "sizes"
+                ],
+                "call_count": 5
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The sizes first.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The two sizes of the deck",
+            "steps": [
+              "Set deck_length to 400 mm and deck_t to 20 mm"
+            ],
+            "tools": [
+              "set_parameter"
+            ],
+            "parameters": [
+              {
+                "name": "deck_length",
+                "value": "400 mm"
+              },
+              {
+                "name": "deck_t",
+                "value": "20 mm"
+              }
+            ],
+            "assertions": []
+          }
+        }
+      ]
+    },
+    {
+      "text": "Both sizes.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "deck_length",
+            "value": "400 mm",
+            "intent": "How long the deck is"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "deck_t",
+            "value": "20 mm",
+            "intent": "How thick the deck is"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The sizes are set. The deck comes next."
+    },
+    {
+      "text": "Now the deck.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The deck in ASA, cut in the middle into deck_rear and deck_front",
+            "steps": [
+              "A block of deck_length x 80 x deck_t",
+              "Set ASA for it",
+              "Cut it in the middle, with two M3 screws"
+            ],
+            "tools": [
+              "create_part",
+              "set_target",
+              "add_sketch",
+              "add_extrude",
+              "split_part"
+            ],
+            "assertions": [
+              {
+                "id": "deck_x",
+                "kind": "size",
+                "part": "deck",
+                "axis": "X",
+                "min_mm": 399.95,
+                "max_mm": 400.05
+              },
+              {
+                "id": "deck_z",
+                "kind": "size",
+                "part": "deck",
+                "axis": "Z",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "deck_rear_material",
+                "kind": "fits_target",
+                "part": "deck_rear",
+                "material": "asa"
+              },
+              {
+                "id": "deck_front_material",
+                "kind": "fits_target",
+                "part": "deck_front",
+                "material": "asa"
+              },
+              {
+                "id": "prints",
+                "kind": "checks_pass",
+                "part": "deck"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The block, its filament and the cut.",
+      "calls": [
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "deck"
+          }
+        },
+        {
+          "tool": "set_target",
+          "input": {
+            "part": "deck",
+            "material": "asa"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "deck",
+            "id": "outline",
+            "intent": "The outline of the deck",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "block",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "length_mm": {
+                    "expr": "deck_length"
+                  },
+                  "width_mm": 80
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "deck",
+            "id": "block",
+            "intent": "The block of the deck",
+            "distance_mm": {
+              "expr": "deck_t"
+            },
+            "operation": "new",
+            "profile": "outline"
+          }
+        },
+        {
+          "tool": "split_part",
+          "input": {
+            "part": "deck",
+            "intent": "The deck is longer than the printer",
+            "cuts": [
+              {
+                "id": "middle",
+                "across": "X",
+                "at_mm": 0,
+                "joint": "screw_flange",
+                "count": 2,
+                "screw": "M3"
+              }
+            ],
+            "pieces": [
+              "deck_rear",
+              "deck_front"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The deck is 400 mm long and is printed in ASA in two halves, deck_rear and deck_front. Two M3 screws hold them together."
+    },
+    {
+      "text": "I make the deck longer. Its halves follow.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The deck 440 mm long, still cut in the middle",
+            "steps": [
+              "Set deck_length to 440 mm"
+            ],
+            "tools": [
+              "set_parameter"
+            ],
+            "parameters": [
+              {
+                "name": "deck_length",
+                "value": "440 mm"
+              }
+            ],
+            "assertions": [
+              {
+                "id": "deck_x",
+                "kind": "size",
+                "part": "deck",
+                "axis": "X",
+                "min_mm": 439.95,
+                "max_mm": 440.05
+              },
+              {
+                "id": "rear_fits",
+                "kind": "fits_target",
+                "part": "deck_rear"
+              },
+              {
+                "id": "front_fits",
+                "kind": "fits_target",
+                "part": "deck_front"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The new length.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "deck_length",
+            "value": "440 mm"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The deck is 440 mm long. Its halves followed, and two M3 screws still hold them together."
+    }
+  ]
+}

@@ -293,17 +293,36 @@ fn the_pieces_and_their_pin_are_called_after_the_whole() {
     };
     let change = ChangeSet::default()
         .set_part("deck", whole)
-        .set_part("deck_1", unnamed)
+        .set_part("deck_1", unnamed.clone())
+        .set_part("deck_rear", unnamed)
         .set_part("deck_joint_1_2_pin", pin("deck_joint_1_2_pin"))
         .set_part("safety_pin", pin("safety_pin"));
     let names = display::of_parts(&changed(&in_two(&[]), change));
     for (id, name) in [
         ("deck_1", "Floor 1"),
         ("deck_2", "Deck 2"),
+        ("deck_rear", "Deck rear"),
         ("deck_joint_1_2_pin", "Floor pin 1-2"),
         ("safety_pin", "Safety pin"),
     ] {
         assert_eq!(names[id], name);
+    }
+}
+
+#[test]
+fn an_id_with_the_number_of_a_piece_is_told_from_one_that_says_what_it_is() {
+    for id in ["deck_1", "deck_12", "deck_piece_2", "deck_piece_2_3"] {
+        assert!(pieces::is_numbered("deck", id), "{id}");
+    }
+    for id in [
+        "deck",
+        "deck_",
+        "deck_rear",
+        "deck_piece_",
+        "deck2",
+        "floor_1",
+    ] {
+        assert!(!pieces::is_numbered("deck", id), "{id}");
     }
 }
 
