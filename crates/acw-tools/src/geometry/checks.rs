@@ -187,11 +187,12 @@ impl Gate {
     }
 
     /// The target `part` of `state` is made for, with its name, or why the
-    /// part cannot be checked against it.
+    /// part cannot be checked against it: nobody prints one that is bought.
     pub(crate) fn target_of(
         state: &ProjectState,
         part: &str,
     ) -> Result<(String, acw_print::Target), ToolError> {
+        crate::references::to_print(state, part)?;
         let (target_name, target) = made_for(state, part).ok_or_else(|| {
             ToolError::invalid(
                 "part",

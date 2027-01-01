@@ -89,4 +89,9 @@ describe('bought parts', () => {
     const kinds = [item('screw', { size: 'M3', length_mm: 8 }), item('screw', { size: 'M3', length_mm: 10 }), item('screw', { size: 'M3', length_mm: 8, style: 'countersunk' }), motor()];
     expect(new Set(kinds.map(boughtKey)).size).toBe(kinds.length);
   });
+
+  it('can be a part the user drew, which goes by its own name (F-404)', () => {
+    const rod = { ...item('shaft', {}), kind: 'part', part: { id: 'push_rod', name: 'Push rod' } } as Bought['item'];
+    expect([boughtName(rod), boughtKey(rod)]).toEqual(['Push rod', 'part.push_rod']);
+  });
 });

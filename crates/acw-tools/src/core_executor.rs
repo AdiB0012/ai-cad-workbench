@@ -586,6 +586,10 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
         if let Some(made_for) = model.own_target(part).and_then(&mut line) {
             entry.insert("made_for".into(), json!(made_for));
         }
+        // Nobody prints it (F-404).
+        if model.is_bought(part) {
+            entry.insert("bought".into(), json!(true));
+        }
         // How the part lies on the plate, once someone said (F-506).
         if let Some(orientation) = model.part(part).and_then(|g| g.get("orientation")) {
             entry.insert("orientation".into(), orientation.clone());

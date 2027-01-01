@@ -265,6 +265,45 @@ fn the_assistant_reads_counts_grams_and_the_users_prices() {
     assert_eq!(notes.len(), 3);
 }
 
+/// F-404, F-706: a part of the project that is bought stands among the things
+/// to buy, once for each place, and not among the prints. What stands in it is
+/// bought besides.
+#[test]
+fn a_part_that_is_bought_is_no_print() {
+    let mut path = project(&Box40::default());
+    let said = json!({ "part": "wheel", "bought": true });
+    let click = path.user_clicked(&Context::user(), "set_target", &said);
+    let based_on = path.transactions().revision();
+    let marked = path.hand(
+        Request {
+            tool: "set_target",
+            input: &said,
+            confirmation: click.as_ref(),
+            at: AT,
+        },
+        "Bought",
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    );
+    assert!(marked.ok, "{marked:?}");
+    let noted = json!({ "items": [{ "item": "part.wheel", "price": 2, "supplier": "Shop" }] });
+    assert!(hand(&mut path, "set_prices", noted).ok);
+    let list = list(&mut path);
+    let printed = list["printed"].as_array().unwrap();
+    assert!(!printed.iter().any(|row| row["part"] == "wheel"), "{list:#}");
+    let to_buy = list["to_buy"].as_array().unwrap();
+    let of = |item: &str| to_buy.iter().find(|row| row["item"] == item).unwrap();
+    assert_eq!(
+        of("Wheel"),
+        &json!({ "item": "Wheel", "count": 2, "parts": ["wheel"], "price": 2.0,
+                 "supplier": "Shop", "cost": 4.0 })
+    );
+    assert_eq!(of("608 bearing")["count"], 2);
+}
+
 /// NF-12: a supplier and a component the user's library does not hold may
 /// have come with the project, so a turn that read them is held to the rule
 /// for outside text.

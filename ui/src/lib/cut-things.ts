@@ -1,6 +1,7 @@
 // What the section view goes through, in words and colours (F-109): a part
-// by its name in the colour of its number in the project, and a bought part
-// by its size in the colour of its kind. A file the user brought in goes by
+// by its name in the colour of its number in the project, or in that of a
+// component when the user buys it, and a bought part by its size in the
+// colour of its kind. A file the user brought in goes by
 // its own name, in the colour of a component (F-700). The parts keep their colours while
 // the plane moves, so a colour means one thing.
 import type { BodyMesh, Bought, PartMesh, PartView, ReferenceFile, SelectTarget } from './core';
@@ -31,7 +32,7 @@ export function cutThing(stand: Stand, parts: PartView[], meshes: PartMesh[], bo
   const body = stand.standard ? bodyOf(stand, meshes) : null;
   if (body === null) {
     const index = parts.findIndex(({ id }) => id === part);
-    const paint = partPaint(Math.max(index, 0));
+    const paint = parts[index]?.not_printed ? boughtPaint('part') : partPaint(Math.max(index, 0));
     return { id: `part.${part}`, name: partName(part), paint: plain ? { ...paint, color: 'plain' } : paint, target: { part: { part } } };
   }
   const feature = body.body;

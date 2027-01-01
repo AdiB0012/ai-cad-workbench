@@ -179,12 +179,12 @@ export function replacedBy(stands: Stand[], parts: ReadonlySet<string>, changes:
     .map((s) => s.key);
 }
 
-/** The bodies to draw: each stand with its loaded mesh. One whose mesh did not load is left out. */
-export function sceneBodies(stands: Stand[], loaded: LoadedBody[]): SceneBody[] {
+/** The bodies to draw: each stand with its loaded mesh. One whose mesh did not load is left out. Those of `bought`, the parts the user buys, look like what is bought for the others (F-404). */
+export function sceneBodies(stands: Stand[], loaded: LoadedBody[], bought: ReadonlySet<string> = new Set()): SceneBody[] {
   const bodies = new Map(loaded.map((body) => [`${body.part}|${body.handle}`, body]));
   return stands.flatMap(({ key, part, handle, pose }) => {
     const body = bodies.get(`${part}|${handle}`);
-    return body ? [{ key, pose, mesh: body.mesh, waiting: body.waiting, standard: body.standard }] : [];
+    return body ? [{ key, pose, mesh: body.mesh, waiting: body.waiting, standard: body.standard || bought.has(part) }] : [];
   });
 }
 

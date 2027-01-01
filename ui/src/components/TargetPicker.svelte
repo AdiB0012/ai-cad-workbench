@@ -5,7 +5,9 @@
   // behind a choice come from the library, and the core pins them (AD-13).
   //
   // `set_target` waits for the user's click (F-209). The picker names what
-  // would change, so its Change button is that click.
+  // would change, so its Change button is that click. A part the user buys,
+  // such as a steel rod, is made for nothing, and the picker says so
+  // (F-404).
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { EditResult, MadeFor } from '../lib/core';
@@ -13,6 +15,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { kernelBroke } from '../lib/failure';
   import { partName, partNames } from '../lib/names.svelte';
+  import { buyCall, canBuy } from '../lib/not-printed';
   import { partShown } from '../lib/print-prep';
   import { openedPart } from '../lib/project-tree';
   import { reasonText } from '../lib/refusal';
@@ -46,6 +49,8 @@
   let follow = $state(false);
   /** The part's own choices while "Same as the project" is ticked, for when it is not again. */
   let unfollowed: TargetPick | null = null;
+  /** The user buys the part, so nobody prints it. */
+  let buys = $state(false);
   let sending = $state(false);
   /** Whether it helps to choose the filament (F-502). */
   let advising = $state(false);
@@ -58,8 +63,10 @@
   const part = $derived(subject?.part ?? null);
   const project = $derived(core.project?.made_for ?? null);
   const made = $derived(madeFor(part));
+  const shown = $derived(core.parts.find((p) => p.id === part) ?? null);
+  const bought = $derived(shown?.not_printed ?? false);
   const folder = $derived(core.project?.folder ?? '');
-  const targets = $derived(JSON.stringify([project, made]));
+  const targets = $derived(JSON.stringify([project, made, bought]));
   const printer = $derived(core.targets.printers.find((p) => p.id === pick.printer));
   const nozzles = $derived(
     [...(printer?.nozzles ?? [])].sort(
@@ -69,9 +76,11 @@
   const choice = $derived(chosen(pick, core.targets));
   const follows = $derived(part !== null && !made?.own);
   const same = $derived(JSON.stringify(pick) === JSON.stringify(pickOf(made)));
-  const changes = $derived(follow ? !follows : choice !== null && (!same || !made?.target || follows));
+  /** The choices of what it is made for are others than before. */
+  const retargets = $derived(follow ? !follows : choice !== null && (!same || !made?.target || follows));
+  const changes = $derived(buys ? !bought : bought || retargets);
   /** The parts that a new default changes too. */
-  const followers = $derived(part === null ? core.parts.filter((p) => !p.made_for?.own).map((p) => p.id) : []);
+  const followers = $derived(part === null ? core.parts.filter((p) => !p.made_for?.own && !p.not_printed).map((p) => p.id) : []);
 
   function madeFor(id: string | null): MadeFor | null {
     return id === null ? project : (core.parts.find((p) => p.id === id)?.made_for ?? null);
@@ -81,6 +90,7 @@
   function restart(): void {
     pick = startOf(made, core.targets);
     follow = part !== null && made !== null && !made.own;
+    buys = bought;
     unfollowed = null;
     answer = null;
     start = { folder, targets };
@@ -189,11 +199,18 @@
     }
   }
 
+  function setBuys(on: boolean): void {
+    buys = on;
+    answer = null;
+  }
+
   async function apply(): Promise<void> {
     if (!changes || sending) return;
     let input: Record<string, unknown>;
     let label: string;
-    if (part !== null && follow) {
+    if (part !== null && (buys || (bought && !retargets))) {
+      ({ input, label } = buyCall(part, buys));
+    } else if (part !== null && follow) {
       input = { part, follow_default: true };
       label = t('edit.followTarget', { part: partName(part) });
     } else if (choice) {
@@ -203,6 +220,8 @@
     } else {
       return;
     }
+    // Other choices for a part that was bought print it again.
+    if (bought && !buys) input = { ...input, bought: false };
     const mine = view.targetPicker;
     sending = true;
     const result = await core.edit('set_target', input, label, true);
@@ -317,8 +336,17 @@
     style:top={`${place.top}px`}
   >
     <h3 id="target-picker">{part === null ? t('target.ofProject') : t('target.ofPart', { part: partName(part) })}</h3>
-    {#if made?.error}<p class="bad">{t('target.broken', { reason: made.error })}</p>{/if}
-    {#if part !== null}
+    {#if made?.error && !buys}<p class="bad">{t('target.broken', { reason: made.error })}</p>{/if}
+    {#if shown && canBuy(shown)}
+      <label class="follow">
+        <input type="checkbox" checked={buys} data-choice="bought" onchange={(event) => setBuys(event.currentTarget.checked)} />
+        <span>
+          {t('part.buy')}
+          <span class="note">{t('target.boughtNote')}</span>
+        </span>
+      </label>
+    {/if}
+    {#if part !== null && !buys}
       <label class="follow">
         <input
           type="checkbox"
@@ -332,44 +360,46 @@
         </span>
       </label>
     {/if}
-    <div class="fields">
-      <label for="target-printer">{t('target.printer')}</label>
-      <select id="target-printer" value={pick.printer} onchange={(event) => choosePrinter(event.currentTarget.value)}>
-        {#if !printer}<option value="" disabled>{t('target.pick')}</option>{/if}
-        {#each core.targets.printers as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-      </select>
-      <label for="target-nozzle">{t('target.nozzleField')}</label>
-      <select
-        id="target-nozzle"
-        value={pick.nozzle}
-        disabled={!printer}
-        onchange={(event) => choose({ nozzle: event.currentTarget.value })}
-      >
-        {#each nozzles as n (nozzleKey(n))}
-          <option value={nozzleKey(n)}>{nozzleLabel(n.diameter_mm, n.material, t)}</option>
-        {/each}
-      </select>
-      <label for="target-material">{t('target.material')}</label>
-      <select
-        id="target-material"
-        value={pick.material}
-        onchange={(event) => choose({ material: event.currentTarget.value })}
-      >
-        {#if pick.material === ''}<option value="" disabled>{t('target.pick')}</option>{/if}
-        {#each core.targets.materials as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
-      </select>
-      <div class="advise"><ActionButton id="target.advise" variant="text" /></div>
-      <label for="target-plate">{t('target.plate')}</label>
-      <select
-        id="target-plate"
-        value={pick.plate}
-        disabled={!printer}
-        onchange={(event) => choose({ plate: event.currentTarget.value })}
-      >
-        {#each printer?.plates ?? [] as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-      </select>
-    </div>
-    {#if advising}
+    {#if !buys}
+      <div class="fields">
+        <label for="target-printer">{t('target.printer')}</label>
+        <select id="target-printer" value={pick.printer} onchange={(event) => choosePrinter(event.currentTarget.value)}>
+          {#if !printer}<option value="" disabled>{t('target.pick')}</option>{/if}
+          {#each core.targets.printers as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+        </select>
+        <label for="target-nozzle">{t('target.nozzleField')}</label>
+        <select
+          id="target-nozzle"
+          value={pick.nozzle}
+          disabled={!printer}
+          onchange={(event) => choose({ nozzle: event.currentTarget.value })}
+        >
+          {#each nozzles as n (nozzleKey(n))}
+            <option value={nozzleKey(n)}>{nozzleLabel(n.diameter_mm, n.material, t)}</option>
+          {/each}
+        </select>
+        <label for="target-material">{t('target.material')}</label>
+        <select
+          id="target-material"
+          value={pick.material}
+          onchange={(event) => choose({ material: event.currentTarget.value })}
+        >
+          {#if pick.material === ''}<option value="" disabled>{t('target.pick')}</option>{/if}
+          {#each core.targets.materials as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
+        </select>
+        <div class="advise"><ActionButton id="target.advise" variant="text" /></div>
+        <label for="target-plate">{t('target.plate')}</label>
+        <select
+          id="target-plate"
+          value={pick.plate}
+          disabled={!printer}
+          onchange={(event) => choose({ plate: event.currentTarget.value })}
+        >
+          {#each printer?.plates ?? [] as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+        </select>
+      </div>
+    {/if}
+    {#if advising && !buys}
       {#key part}<FilamentAdvice {part} {pick} onpick={(material) => choose({ material })} />{/key}
     {/if}
     {#if followers.length > 0}

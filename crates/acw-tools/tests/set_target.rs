@@ -372,6 +372,74 @@ fn a_choice_that_does_not_fit_changes_nothing() {
     assert_eq!(state(&path), &before);
 }
 
+/// F-404: a part the user buys, such as a steel rod, says so and is made for
+/// nothing. What it was made for stays, for when it is printed after all.
+#[test]
+fn a_bought_part_is_made_for_nothing_and_prints_again_as_before() {
+    let mut path = car_with_targets(builtin());
+    let before = state(&path).clone();
+    let bought = ok(&mut path, json!({ "part": "tyre", "bought": true }));
+    assert_eq!(
+        json!(bought.measure),
+        json!({ "bought": true, "parts": ["tyre"], "sizes": [] })
+    );
+    assert!(bought.warnings.is_empty(), "{:?}", bought.warnings);
+    assert!(state(&path).is_bought("tyre") && !state(&path).is_bought("lid"));
+    assert_eq!(state(&path).part("tyre").unwrap()["bought"], true);
+    assert_eq!(state(&path).own_target("tyre"), Some(TPU));
+    assert_eq!(names(&path), [PLA, TPU]);
+
+    // No target and no second word goes on it while it is bought.
+    let held = state(&path).clone();
+    for (input, field, says) in [
+        (
+            json!({ "part": "tyre", "material": "petg" }),
+            "part",
+            "set_target with bought false",
+        ),
+        (json!({ "part": "tyre", "follow_default": true }), "part", ""),
+        (
+            json!({ "part": "lid", "bought": false }),
+            "bought",
+            "a part to print already",
+        ),
+        (json!({ "part": "nose", "bought": true }), "part", "no part"),
+        (json!({ "bought": true }), "part", "name the part"),
+        (
+            json!({ "part": "lid", "bought": true, "material": "petg" }),
+            "bought",
+            "no printer and no material",
+        ),
+    ] {
+        let err = set(&mut path, input.clone()).error.unwrap();
+        assert_eq!(err.field.as_deref(), Some(field), "{input}: {err:?}");
+        assert!(err.message.contains(says), "{input}: {}", err.message);
+    }
+    assert_eq!(state(&path), &held);
+    // The word of a model alone would hide what the checks find.
+    let asked = json!({ "part": "lid", "bought": true });
+    let model = Context::agent(Phase::Act);
+    let checked = Registry::new().check(&model, "set_target", &asked).unwrap();
+    assert!(checked.confirm().is_some(), "{asked}");
+
+    ok(&mut path, json!({ "part": "tyre", "bought": false }));
+    assert_eq!(state(&path), &before);
+
+    // Printed again, and in another material at once.
+    ok(&mut path, json!({ "part": "tyre", "bought": true }));
+    let petg = json!({ "part": "tyre", "bought": false, "material": "petg" });
+    let again = ok(&mut path, petg);
+    assert_eq!(again.measure["target"], PETG);
+    assert_eq!(again.measure["bought"], false);
+    assert!(!state(&path).is_bought("tyre"));
+    assert_eq!(made(&path, "tyre").material.id, "petg");
+    ok(&mut path, json!({ "part": "tyre", "bought": true }));
+    let follows = json!({ "part": "tyre", "bought": false, "follow_default": true });
+    ok(&mut path, follows);
+    assert_eq!(state(&path).own_target("tyre"), None);
+    assert!(!state(&path).is_bought("tyre"));
+}
+
 /// F-209: a model's call waits for the user's click.
 #[test]
 fn a_model_cannot_change_a_target_without_the_users_click() {

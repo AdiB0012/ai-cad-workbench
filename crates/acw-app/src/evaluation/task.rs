@@ -220,8 +220,9 @@ pub struct Round {
     /// one that was opened.
     #[serde(default)]
     pub opens_slicer: bool,
-    /// Whether the user leaves the filament to the model (F-502): they allow
-    /// the call that changes what a part is made for.
+    /// Whether the user leaves the filament to the model (F-502), or said that
+    /// a part is bought (F-404): they allow the call that changes what a part
+    /// is made for.
     #[serde(default)]
     pub takes_filament: bool,
     /// Whether the request leaves a rule of the layout the project started
@@ -528,6 +529,11 @@ pub enum Check {
         #[serde(default)]
         part: PartName,
         materials: Vec<String>,
+    },
+    /// The user buys the part, so nobody prints it (F-404).
+    Bought {
+        #[serde(default)]
+        part: PartName,
     },
     /// One print check has the status `status` (`pass`, `warn`, `fail`).
     PrintCheck {
@@ -921,6 +927,7 @@ impl Check {
             Self::ChecksPass { .. } => "checks_pass",
             Self::FitsTarget { .. } => "fits_target",
             Self::MadeFor { .. } => "made_for",
+            Self::Bought { .. } => "bought",
             Self::PrintCheck { .. } => "print_check",
             Self::Exported { .. } => "exported",
             Self::Placed { .. } => "placed",

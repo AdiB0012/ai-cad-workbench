@@ -24,7 +24,7 @@ function values(made: MadeFor | null, { pins = {} }: Calibrated): string {
 export function retargeted(was: Calibrated, now: Calibrated): PartView[] {
   return now.parts.filter((part) => {
     const before = was.parts.find((p) => p.id === part.id);
-    return before !== undefined && values(before.made_for, was) !== values(part.made_for, now);
+    return before !== undefined && !part.not_printed && values(before.made_for, was) !== values(part.made_for, now);
   });
 }
 

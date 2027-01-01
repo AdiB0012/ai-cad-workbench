@@ -13,6 +13,7 @@
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { lifecycleLabel, lifecycleTitle } from '../lib/lifecycle';
   import { NAME_MAX, nameTaken, tidied } from '../lib/names.svelte';
+  import { instead, isMade, notMadeTitle } from '../lib/references';
   import {
     addItem,
     dependents,
@@ -213,6 +214,8 @@
             </label>
           {:else if item.task}
             <span class="status">{t('projectPlan.task')}</span>
+          {:else if part && !isMade(part)}
+            <span class="status" title={t(notMadeTitle(part))}>{t(instead(part) ?? 'reference.bought')}</span>
           {:else if part}
             <span class="status" data-status={part.lifecycle.status} title={lifecycleTitle(part.lifecycle, t)}>{lifecycleLabel(part.lifecycle, t)}</span>
           {:else}

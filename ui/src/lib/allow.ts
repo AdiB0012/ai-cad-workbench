@@ -67,10 +67,14 @@ function targetAsked(who: string, named: string | null, refresh: boolean, target
   const change = targets.find((one) => one.part === named) ?? targets[0];
   const part = change ? change.part : named;
   const what = { who, part: part === null ? '' : partShown(part) };
+  // A part that is bought is made for nothing (F-404).
+  if (part !== null && change?.bought) return { text: t('chat.confirmTarget.buy', what), whole: true };
   // The tool would refuse the call, or it changes nothing: the call says what it asks for.
   if (!change?.after?.target) return { text: `${t(part === null ? 'chat.confirmTarget.project' : 'chat.confirmTarget.part', what)} ${why}`, whole: false };
 
   const [was, now] = [change.before?.target ?? null, change.after.target];
+  // So is one that is printed again: the sentence says for what.
+  if (part !== null && change.bought === false) return { text: `${t('chat.confirmTarget.print', { ...what, now: shown(pieces(now, null, own)) })} ${why}`, whole: true };
   const [before, after] = [was ? pieces(was, now, own) : [], pieces(now, was, own)];
   const moved = (line: Piece[], other: Piece[]) => shown(line.filter(({ id, text }, i) => id !== other[i]?.id || text !== other[i]?.text));
   const sizes = { ...what, now: moved(after, before), was: moved(before, after) };

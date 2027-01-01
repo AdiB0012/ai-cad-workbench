@@ -220,9 +220,9 @@ export function mockChecks(
   parameters: ParameterView[] = [],
 ): Omit<PartChecks, 'fits' | 'waiting_corrections' | 'components'>[] {
   return meshes.map((mesh) => {
-    const made_for = parts.find((p) => p.id === mesh.part)?.made_for ?? null;
+    const { made_for = null, not_printed: bought = false } = parts.find((p) => p.id === mesh.part) ?? {};
     const orientation = mockLies(laid[mesh.part]);
-    if (!made_for) {
+    if (!made_for || bought) {
       return {
         part: mesh.part,
         state: 'unchecked',
@@ -231,7 +231,7 @@ export function mockChecks(
         not_checked: [],
         accepted: [],
         worst: null,
-        error: { code: 'no_target', detail: `${mesh.part} is made for no printer yet` },
+        error: bought ? { code: 'bought', detail: `${mesh.part} is bought, so nobody prints it` } : { code: 'no_target', detail: `${mesh.part} is made for no printer yet` },
         orientation,
       };
     }

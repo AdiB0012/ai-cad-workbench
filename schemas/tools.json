@@ -18121,8 +18121,12 @@
       "input": {
         "additionalProperties": false,
         "properties": {
+          "bought": {
+            "description": "true: the part is bought, such as a steel rod, not printed.",
+            "type": "boolean"
+          },
           "follow_default": {
-            "description": "true: the part follows the project's default again. Takes a part\nalone.",
+            "description": "true: the part follows the project's default again.",
             "type": "boolean"
           },
           "material": {
@@ -18160,7 +18164,7 @@
             "type": "string"
           },
           "refresh": {
-            "description": "true: take its values from the library again, for every part made for\nit.",
+            "description": "true: take its values from the library again.",
             "type": "boolean"
           }
         },
@@ -18170,6 +18174,10 @@
         "additionalProperties": false,
         "description": "What `set_target@1` reports.",
         "properties": {
+          "bought": {
+            "description": "Whether nobody prints the part. The fields on a target are then left\nout.",
+            "type": "boolean"
+          },
           "fit_source": {
             "description": "Where the fit table comes from (F-501).",
             "type": "string"
@@ -18202,9 +18210,6 @@
           }
         },
         "required": [
-          "target",
-          "made_for",
-          "fit_source",
           "parts",
           "sizes"
         ],
@@ -18213,10 +18218,11 @@
       "name": "set_target",
       "requirements": [
         "F-800",
-        "F-805"
+        "F-805",
+        "F-404"
       ],
       "risk": "confirm",
-      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material.",
+      "summary": "Change what the project or a part is made for: printer, nozzle, plate and material.",
       "version": 1
     },
     {

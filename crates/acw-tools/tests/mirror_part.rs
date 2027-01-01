@@ -624,6 +624,27 @@ fn only_a_part_to_make_has_an_image() {
     assert!(err.message.contains("bought component"), "{}", err.message);
 }
 
+/// F-404: the other one of two steel rods is bought like the first, until it
+/// says otherwise itself.
+#[test]
+fn the_image_of_a_bought_part_is_bought_too() {
+    let mut car = mirrored();
+    let was = car.state().clone();
+    let bought = car.done("set_target", json!({ "part": "pod_left", "bought": true }));
+    assert_eq!(bought.measure["parts"], json!(["pod_left", "pod_right"]));
+    assert!(car.state().is_bought("pod_right"));
+    // One is printed in place of the bought one, and then not.
+    car.done("set_target", json!({ "part": "pod_right", "bought": false }));
+    assert!(car.state().is_bought("pod_left") && !car.state().is_bought("pod_right"));
+    car.done("set_target", json!({ "part": "pod_right", "bought": true }));
+    assert_eq!(car.state().part("pod_right"), was.part("pod_right"));
+    // A new image of a bought part, and one that goes its own way.
+    car.done("mirror_part", json!({ "part": "pod_right" }));
+    assert!(car.state().is_bought("pod_right"));
+    car.done("set_target", json!({ "part": "pod_left", "bought": false }));
+    assert!(car.state().is_bought("pod_right"));
+}
+
 /// A text that the original gets later is on the image in the same step, so
 /// that step says so. One change says it once.
 #[test]

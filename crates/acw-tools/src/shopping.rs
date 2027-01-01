@@ -181,7 +181,7 @@ pub fn of(
     let mut names = display::of_parts(state);
     let mut printed = Vec::new();
     let mut filament: BTreeMap<String, (f64, u32)> = BTreeMap::new();
-    // Nothing of a file to design around or of a bought component is printed
+    // Nothing of a file to design around or of what is bought is printed
     // (F-704, F-404).
     // Of one that is printed in pieces, the pieces are (F-803).
     let printed_as_is =
@@ -428,7 +428,11 @@ fn measure(state: &ProjectState, list: &ShoppingList) -> ShoppingMeasure {
             .map(|row| BuyLine {
                 item: words.bought(&row.item),
                 count: row.count,
-                parts: words::parts(&row.at).into_iter().map(|(p, _)| p).collect(),
+                // A part of the project that is bought is named by its id.
+                parts: match &row.item.part {
+                    Some(part) => vec![part.id.clone()],
+                    None => words::parts(&row.at).into_iter().map(|(p, _)| p).collect(),
+                },
                 price: row.price,
                 pack_count: (row.price.is_some() && row.pack > 1).then_some(row.pack),
                 supplier: row.supplier.clone(),

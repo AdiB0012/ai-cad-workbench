@@ -5661,10 +5661,11 @@
       "executor": [
         "core"
       ],
-      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material.",
+      "summary": "Change what the project or a part is made for: printer, nozzle, plate and material.",
       "requirements": [
         "F-800",
-        "F-805"
+        "F-805",
+        "F-404"
       ],
       "input": {
         "type": "object",
@@ -5705,6 +5706,10 @@
             "type": "boolean",
             "description": "true: the part drops its own target and follows the project's default again. Takes a part and nothing else."
           },
+          "bought": {
+            "type": "boolean",
+            "description": "true: the user buys the part, such as a steel rod, so nobody prints or checks it. Takes a part alone. false: it is a part to print again."
+          },
           "refresh": {
             "type": "boolean",
             "description": "true: take the printer, material and fit table values from the library again, for every part made for this target. Without it a target the project has keeps the values it pinned."
@@ -5714,14 +5719,15 @@
       "measure": {
         "type": "object",
         "required": [
-          "target",
-          "made_for",
-          "fit_source",
           "parts",
           "sizes"
         ],
         "additionalProperties": false,
         "properties": {
+          "bought": {
+            "type": "boolean",
+            "description": "Whether nobody prints the part, where the call says so. The fields on a target are left out where the call names none."
+          },
           "target": {
             "type": "string",
             "description": "The target's name in targets.lock."

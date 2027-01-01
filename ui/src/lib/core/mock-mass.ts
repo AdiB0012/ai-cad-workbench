@@ -13,11 +13,11 @@ const INFILL_PCT = 15;
 /** The core's answer for these settings (F-608). */
 const ACCURACY_PCT = 15;
 
-/** The estimate for `part`, built as `box`, of the material its target names; `null` without a box or a target. */
+/** The estimate for `part`, built as `box`, of the material its target names; `null` without a box or a target, and for a part that is bought. */
 export function mockWeight(part: PartView, volume: number, box: MockBox | undefined, materials: MaterialsView): Weight | null {
   const material = part.made_for?.target?.material;
   const values = materials.materials.find((m) => m.id === material?.id)?.values;
-  if (!box || !material || !values || volume <= 0) return null;
+  if (part.not_printed || !box || !material || !values || volume <= 0) return null;
   const [a, b, c] = [0, 1, 2].map((i) => box.max[i]! - box.min[i]!) as [number, number, number];
   const area = 2 * (a * b + b * c + a * c);
   const skin = WALL_LOOPS * LINE_WIDTH_MM * area;

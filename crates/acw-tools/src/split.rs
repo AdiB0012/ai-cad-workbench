@@ -444,8 +444,12 @@ impl Making<'_> {
             warnings: keep::features(self.gate, states, &part, &old, own)?,
             ..Made::default()
         };
+        // A piece that was there before may lie as somebody chose.
+        let laid_here: BTreeSet<&String> = (ids.iter())
+            .filter(|id| !orientation::is_chosen(&after, id))
+            .collect();
         for id in &ids {
-            lay(self.gate, &mut after, id)?;
+            lay(self.gate, &mut after, id, false)?;
         }
         let mut joints: Vec<Joined> = Vec::new();
         let mut refusals = Vec::new();
@@ -496,9 +500,10 @@ impl Making<'_> {
             return Err(err);
         }
         write_joints(&mut after, &part, &joints)?;
-        // A lug of a joint may stand out of the face a piece was to lie on.
+        // A lug of a joint may stand out of the face a piece was to lie on, or
+        // ask for support there.
         for id in &ids {
-            lay(self.gate, &mut after, id)?;
+            lay(self.gate, &mut after, id, laid_here.contains(id))?;
         }
         for (number, id) in new.iter().map(|new| new.number).zip(&ids) {
             let numbered = number::engrave(self.gate, &mut after, self.ctx, (id, number), said)?;
@@ -1006,18 +1011,33 @@ fn take_back(
 }
 
 /// Lays `part` of `after` on the plate the best way there is, unless it lies
-/// some way already that its printer has room for.
-fn lay(gate: &mut Gate, after: &mut ProjectState, part: &str) -> Result<(), ToolError> {
+/// some way already that its printer has room for. With `turns`, that one too
+/// gives way to a better one, as the window would offer it ([`Way::beats`]).
+///
+/// [`Way::beats`]: acw_checks::orientation::Way::beats
+fn lay(
+    gate: &mut Gate,
+    after: &mut ProjectState,
+    part: &str,
+    turns: bool,
+) -> Result<(), ToolError> {
     let load = pieces::whole(after, part)
         .and_then(|whole| orientation::of(after, whole))
         .and_then(|lies| lies.load);
     if orientation::is_chosen(after, part) {
         let (_, target) = Gate::target_of(after, part)?;
         let rebuilt = gate.rebuilt(after, part)?.unwrap_or_default();
-        if Lying::of(&rebuilt)
-            .is_ok_and(|l| target.printer.usable.fit(l.size_mm()).verdict != VolumeVerdict::TooBig)
-        {
+        let fits = Lying::of(&rebuilt)
+            .is_ok_and(|l| target.printer.usable.fit(l.size_mm()).verdict != VolumeVerdict::TooBig);
+        if fits && !turns {
             return Ok(());
+        }
+        if fits {
+            let ways = gate.part_orientations(after, part, true)?.ways()?;
+            let now = ways.iter().find(|way| way.chosen);
+            if ways.first().zip(now).is_none_or(|(best, now)| !best.beats(now)) {
+                return Ok(());
+            }
         }
     }
     let mut graph = after.part(part).cloned().unwrap_or_default();
@@ -1496,7 +1516,7 @@ fn relay(
     kept.sort_by(|a, b| a.id.cmp(&b.id));
     write_joints(after, whole, &kept)?;
     for part in &parts {
-        lay(gate, after, part)?;
+        lay(gate, after, part, false)?;
     }
     Ok(())
 }

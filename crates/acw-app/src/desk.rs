@@ -60,6 +60,10 @@ pub enum Taken {
     /// It begins a piece of work: the app starts the turn, then calls
     /// [`Desk::begin`], or answers why it does not.
     Begins(Call),
+    /// It begins one while another program works, and that one may have gone:
+    /// its last call is still open, and a line that ended with an open call
+    /// counts as gone only after some seconds.
+    Later(Call),
     /// It waits, under this number, until the turn answers it or
     /// [`Desk::let_go`] does.
     Waits(u64),
@@ -113,7 +117,7 @@ enum Made {
 
 const START_FIRST: &str = "No piece of work is open in the app. Call start_work first, with what \
 the user asked for.";
-const ANOTHER_WORKS: &str = "Another program works in the app right now. Try again later.";
+pub const ANOTHER_WORKS: &str = "Another program works in the app right now. Try again later.";
 const STILL_OPEN: &str = "Your last piece of work is still open in the app. Go on with it, or end \
 it with finish_work.";
 const ONE_AT_A_TIME: &str = "This call did not run: your last one is still open. Make one call at a \
@@ -172,6 +176,7 @@ impl Desk {
             return match (work.is_over(), begins) {
                 (true, true) => Taken::Begins(call),
                 (true, false) => refuse(call, START_FIRST),
+                (false, true) if work.open.is_some() => Taken::Later(call),
                 (false, _) => refuse(call, ANOTHER_WORKS),
             };
         }
@@ -606,6 +611,21 @@ mod tests {
         desk.waits(Waiting::Approval, Vec::new);
         let (anew, _open) = call(driven::START_WORK);
         assert!(matches!(desk.take(1, anew), Taken::Begins(_)));
+    }
+
+    #[test]
+    fn work_waits_for_a_program_that_may_have_gone_with_its_call_open() {
+        let (desk, _, _made) = listening();
+        let (open, _waits) = call("add_hole");
+        assert!(matches!(desk.take(1, open), Taken::Waits(_)));
+        let (theirs, _later) = call(driven::START_WORK);
+        assert!(matches!(desk.take(2, theirs), Taken::Later(_)));
+        let (theirs, mut refused) = call("add_hole");
+        assert!(matches!(desk.take(2, theirs), Taken::Answered));
+        assert_eq!(told(&mut refused), Some((ANOTHER_WORKS.into(), true)));
+        desk.left(Some(1));
+        let (theirs, _begins) = call(driven::START_WORK);
+        assert!(matches!(desk.take(2, theirs), Taken::Begins(_)));
     }
 
     #[test]

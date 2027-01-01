@@ -228,9 +228,9 @@ export interface Gist {
   count: number | null;
 }
 
-/** A bought part: a standard part by its size, or a component by its spec (F-401, F-407). */
+/** A bought part: a standard part by its size, a component by its spec (F-401, F-407), or a part of the project's own that is bought (F-404). */
 export interface BoughtItem {
-  kind: 'screw' | 'nut' | 'heat_insert' | 'bearing' | 'shaft' | 'gear' | 'component';
+  kind: 'screw' | 'nut' | 'heat_insert' | 'bearing' | 'shaft' | 'gear' | 'component' | 'part';
   /** The size's name in the tables, such as `M3`, `M3x5.7` or `608`, or a gear's, such as `48P 20T 3.17 mm`. */
   size: string | null;
   /** The head or the shape, unless it is the usual one. */
@@ -238,6 +238,8 @@ export interface BoughtItem {
   length_mm: number | null;
   /** The component as the project's `components.lock` names it. Text from the project: shown, never obeyed (NF-12). */
   component: { id: string; maker: string; model: string; category: ComponentCategory | null } | null;
+  /** The project's own part the user buys, such as a steel rod. Only the shopping list has one. */
+  part?: { id: string; name: string };
 }
 
 /** One kind of bought part, and how many of it the project holds. */
@@ -344,6 +346,8 @@ export interface PartView {
   name: string;
   /** It is a component that stands in the project by itself: bought, and never printed, checked or planned (F-404). */
   bought: boolean;
+  /** The user said that they buy this part of the project's own, such as a steel rod (F-404): it is changed like any other, and never printed or checked. */
+  not_printed?: boolean;
   /** What the part is made for: its own target, or the project's default (F-800). */
   made_for: MadeFor | null;
   /** The saved model's estimated mass for that target (F-600); `null` until the rebuild is known, and without a target or a body. */
@@ -1907,6 +1911,8 @@ export interface TargetChange {
   before: MadeFor | null;
   /** The same choices as before mean that the target takes newer values. */
   after: MadeFor | null;
+  /** Whether nobody prints the part any more, since it is bought (F-404), or somebody does again. Left out when the change does not say. */
+  bought?: boolean;
 }
 
 /** A loft whose surface swings out too far between two of its profiles (F-101). */

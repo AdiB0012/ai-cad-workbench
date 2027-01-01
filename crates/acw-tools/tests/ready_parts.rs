@@ -926,6 +926,23 @@ fn an_angle_of_a_form_is_in_degrees() {
     );
 }
 
+/// ACW-274: a model that writes a length as a word, as the schema lets it,
+/// means the number or the expression in it. What is neither is refused at
+/// the field.
+#[test]
+fn a_length_written_as_a_word_is_its_number_or_its_expression() {
+    let mut bench = Bench::new();
+    for (word, held) in [("24", "24 mm"), (" 24 mm ", "24 mm"), ("2.5 cm", "2.5 cm")] {
+        let form = bench.form("bearing_block", json!({ "axis_h": word }));
+        assert_eq!(field(&form, "axis_h")["value"], held, "{word}");
+    }
+    for word in ["high", "", "5 deg", "NaN"] {
+        let input = json!({ "ready_part": "bearing_block", "part": "block", "values": { "axis_h": word } });
+        let refusal = bench.hand("add_ready_part", input).error.unwrap();
+        assert_eq!(refusal.field.as_deref(), Some("values.axis_h"), "{word}");
+    }
+}
+
 #[test]
 fn an_answer_the_form_does_not_take_names_what_it_takes() {
     let mut bench = Bench::new();

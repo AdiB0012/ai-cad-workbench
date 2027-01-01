@@ -31,6 +31,34 @@ async function menuAt(page: Page, at: [number, number, number]) {
   await canvas(page).click({ position: { x: x!, y: y! }, button: 'right' });
 }
 
+test('what a change does to the parts is in sight without scrolling, and the buttons stay where they are (ACW-274)', async ({ page }) => {
+  await openShared(page);
+  await page.keyboard.press('Control+2');
+  await interfaces(page).getByRole('button', { name: /^motor_mount/ }).click();
+  const card = form(page, 'motor_mount');
+  const apply = card.getByRole('button', { name: 'Apply' });
+  const top = async () => Math.round((await apply.boundingBox())!.y);
+  const answer = card.getByRole('status');
+  // In a window where the form fits, the answer stands below its buttons.
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  let was = await top();
+  await card.getByLabel('Hole a X').fill('-18');
+  await expect(answer).toBeInViewport({ ratio: 1 });
+  expect(await top()).toBe(was);
+  expect((await answer.boundingBox())!.y).toBeGreaterThan(was);
+  // In a low one the panel ends at the buttons: it stands above them.
+  await card.getByLabel('Hole a X').fill('-20');
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await card.getByLabel('Middle X').scrollIntoViewIfNeeded();
+  was = await top();
+  await card.getByLabel('Hole a X').fill('-19');
+  await expect(answer).toHaveText('Changes the shape of Chassis, Mount');
+  await expect(answer).toBeInViewport({ ratio: 1 });
+  await expect(apply).toBeInViewport({ ratio: 1 });
+  expect(await top()).toBe(was);
+  expect((await answer.boundingBox())!.y).toBeLessThan(was);
+});
+
 test('one hole that moves in the interface moves in both parts, in one undo step', async ({ page }) => {
   const { errors, outside } = await openShared(page);
   await page.keyboard.press('Control+2');

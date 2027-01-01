@@ -606,6 +606,20 @@ impl ProjectState {
             .or(self.default_target())
     }
 
+    /// Whether the user said that `part` is bought, such as a steel rod that
+    /// was drawn to stand in the project (Appendix B, section 2; F-404).
+    /// Nobody prints it. What follows another part, as a mirror image does, is
+    /// bought when that one is, until its own file says otherwise.
+    ///
+    /// A component that stands by itself is bought too and needs no such word:
+    /// [`crate::carried`].
+    pub fn is_bought(&self, part: &str) -> bool {
+        std::iter::successors(Some(part), |part| pieces::follows(self, part))
+            .take(3)
+            .find_map(|part| self.parts.get(part)?.get("bought")?.as_bool())
+            .unwrap_or(false)
+    }
+
     /// This model with each part made for what `other` makes it for, so the
     /// two differ in nothing a target decides (F-805). A part `other` does
     /// not have keeps the target it names.
@@ -1771,6 +1785,34 @@ mod tests {
         assert_eq!(state.own_target("lid"), None);
         assert_eq!(state.target_of("tyre"), Some("p1s_tpu"));
         assert_eq!(state.target_of("wing"), None);
+    }
+
+    /// F-404: a mirror image and a piece are bought with the part they follow,
+    /// until their own file says otherwise.
+    #[test]
+    fn a_part_is_bought_once_its_file_says_so() {
+        let mut state = ProjectState::new();
+        let image = json!({ "of": "rod", "plane": "YZ", "intent": "i-1" });
+        let parts = ChangeSet::default()
+            .set_part("rod", json!({ "features": [], "bodies": [], "bought": true }))
+            .set_part("rod_right", json!({ "features": [], "mirrored": image }))
+            .set_part("lid", json!({ "features": [], "bought": "yes" }))
+            .set_part("arm", json!({ "features": [], "bought": false }));
+        state.apply(&parts).unwrap();
+        let bought: Vec<&str> = state.part_ids().filter(|id| state.is_bought(id)).collect();
+        assert_eq!(bought, ["rod", "rod_right"]);
+        assert!(!state.is_bought("no_such_part"));
+
+        let printed = json!({ "features": [], "bought": false, "mirrored": image });
+        let change = ChangeSet::default().set_part("rod_right", printed);
+        state.apply(&change).unwrap();
+        assert!(!state.is_bought("rod_right"));
+        // A word that is no yes or no stops no rebuild.
+        let lid = state.part("lid").unwrap().clone();
+        let lid = json!({ "schema_version": 1, "part": "lid", "bodies": [],
+                          "features": lid["features"], "bought": lid["bought"] });
+        let graph: crate::graph::PartGraph = serde_json::from_value(lid).unwrap();
+        assert_eq!(graph.bought, None);
     }
 
     #[test]

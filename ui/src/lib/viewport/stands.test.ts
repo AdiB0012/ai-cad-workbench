@@ -48,6 +48,9 @@ describe('where the parts stand in the view (F-111)', () => {
     const body = { part: 'wheel', handle: 'w', mesh: {}, waiting: true, standard: false } as LoadedBody;
     const bodies = sceneBodies(standsOf('assemble', MESHES, PLACES), [body]);
     expect(bodies.map((b) => [b.key, b.waiting, b.pose?.move_mm[0]])).toEqual([['wheel_l|w', true, 1], ['wheel_r|w', true, 2]]);
+    // A part the user buys looks like what is bought for the others (F-404).
+    const looks = (bought: string[]) => sceneBodies(standsOf('design', MESHES, PLACES), [body], new Set(bought)).map((b) => b.standard);
+    expect([looks([]), looks(['wheel'])]).toEqual([[false], [true]]);
   });
 });
 

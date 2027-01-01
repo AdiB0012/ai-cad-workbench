@@ -620,6 +620,23 @@ fn a_program_that_connects_again_may_set_its_own_plan_aside() {
     assert!(!begun.is_error, "{begun:?}");
 }
 
+/// A program ends while its plan waits, as when its user closes the
+/// terminal, and starts again at once. The server takes some seconds to see
+/// that the first one has gone, and the second one need not know (ACW-274).
+#[test]
+fn a_program_that_starts_again_at_once_gets_to_work() {
+    let run = app(None);
+    run.switch_on();
+    let mut program = run.connect("claude-code");
+    let task = json!({ "task": "A mount" });
+    program.run("start_work", task.clone());
+    program.call("submit_plan", plan());
+    run.waits_for("approval");
+    drop(program);
+    let begun = run.connect("claude-code").run("start_work", task);
+    assert!(!begun.is_error, "{begun:?}");
+}
+
 /// A program goes while the app is too busy to begin its work: the work
 /// does not begin without it, and the next program finds the app free.
 #[test]

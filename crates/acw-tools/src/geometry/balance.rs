@@ -458,6 +458,10 @@ impl Gate {
         };
         if let Some(rebuilt) = &rebuilt {
             match printed(state, part, rebuilt) {
+                // Nobody said what a bought one is made of.
+                Ok(_) | Err(Missing::NoTarget | Missing::Refused) if state.is_bought(part) => {
+                    piece.missing.push(lacks(NoWeight::Unknown, None, 1));
+                }
                 Ok(load) => piece.printed = Some(load),
                 // A part that only holds bought ones prints nothing.
                 Err(Missing::Empty) if !under.is_empty() || has_import(rebuilt) => {}

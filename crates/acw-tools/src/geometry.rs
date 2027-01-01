@@ -876,6 +876,13 @@ impl Gate {
             ));
         }
         let unknown = |message: String| ToolError::invalid("part", message).in_part(part);
+        // What it weighs as a print says nothing of a steel rod.
+        if state.is_bought(part) {
+            return Err(unknown(format!(
+                "{part} is bought, and the project does not say what it is made of, so its mass \
+                 is not known"
+            )));
+        }
         let target = match crate::target::made_for(state, part) {
             None => {
                 return Err(unknown(format!(
@@ -1065,6 +1072,7 @@ impl Gate {
             }
             Request::Refused(err) => return Err(export_error(part, err)),
         };
+        crate::references::to_print(state, part)?;
         let (name, target) = match crate::target::made_for(state, part) {
             Some((name, Ok(target))) => (name, target),
             Some((name, Err(err))) => {

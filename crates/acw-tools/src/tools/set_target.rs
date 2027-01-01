@@ -1,5 +1,5 @@
 //! `set_target@1`: what the project or one part is made for (F-800,
-//! F-805).
+//! F-805), or that nobody prints the part, since it is bought (F-404).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -60,12 +60,13 @@ pub struct SetTargetInput {
     /// The material's id, such as petg.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
-    /// true: the part follows the project's default again. Takes a part
-    /// alone.
+    /// true: the part follows the project's default again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_default: Option<bool>,
-    /// true: take its values from the library again, for every part made for
-    /// it.
+    /// true: the part is bought, such as a steel rod, not printed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bought: Option<bool>,
+    /// true: take its values from the library again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh: Option<bool>,
 }
@@ -91,6 +92,19 @@ impl Validate for SetTargetInput {
                 format!("{diameter} mm must be above 0"),
             ));
         }
+        if self.bought.is_some() && self.part.is_none() {
+            return Err(Problem::new("part", "name the part that is bought or not"));
+        }
+        if self.bought == Some(true)
+            && (self.names_a_choice()
+                || self.follow_default == Some(true)
+                || self.refresh == Some(true))
+        {
+            return Err(Problem::new(
+                "bought",
+                "nobody prints a part that is bought, so it takes no printer and no material",
+            ));
+        }
         if self.follow_default == Some(true) {
             if self.part.is_none() {
                 return Err(Problem::new(
@@ -106,7 +120,7 @@ impl Validate for SetTargetInput {
             }
             return Ok(());
         }
-        if !self.names_a_choice() && self.refresh != Some(true) {
+        if !self.names_a_choice() && self.refresh != Some(true) && self.bought.is_none() {
             return Err(Problem::new(
                 "printer",
                 "name what changes: a printer, nozzle, plate or material",
@@ -120,15 +134,22 @@ impl Validate for SetTargetInput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TargetMeasure {
+    /// Whether nobody prints the part. The fields on a target are then left
+    /// out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bought: Option<bool>,
     /// The target's name in targets.lock.
-    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     /// The printer, nozzle, material and plate, as a line of text.
-    pub made_for: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_for: Option<String>,
     /// The line before the call; none when there was no target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
     /// Where the fit table comes from (F-501).
-    pub fit_source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_source: Option<String>,
     /// The parts whose target, or its values, the call changed.
     pub parts: Vec<String>,
     /// Each size the new target moved: the holes and joints that take a
@@ -148,8 +169,8 @@ impl Tool for SetTarget {
         risk: Risk::Confirm,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material.",
-        requirements: &["F-800", "F-805"],
+        summary: "Change what the project or a part is made for: printer, nozzle, plate and material.",
+        requirements: &["F-800", "F-805", "F-404"],
         // A part whose holes take their size from the fit table rebuilds
         // for a new target (F-503), so it can fail as any edit can.
         errors: &FEATURE_ERRORS,

@@ -17,14 +17,14 @@ export const NO_PRICES: MockPrices = { currency: 'EUR', items: {} };
 
 export const noShopping = (): ShoppingList => ({ printed: [], filament: [], time_s: null, untimed: 0, bought: [], passing: [], currency: 'EUR', total: 0, unpriced: [] });
 
-const KINDS: BoughtItem['kind'][] = ['heat_insert', 'screw', 'nut', 'bearing', 'shaft', 'gear', 'component'];
+const KINDS: BoughtItem['kind'][] = ['heat_insert', 'screw', 'nut', 'bearing', 'shaft', 'gear', 'component', 'part'];
 const ASKS: Record<string, BoughtItem['kind']> = { heat_insert: 'heat_insert', captive_nut: 'nut', bearing_seat: 'bearing' };
 /** The core's tables: an insert's thread, and the size a bare thread stands for. */
 const INSERTS: Record<string, string> = { M3: 'M3x5.7', M4: 'M4x8.1' };
 const threadOf = (size: string) => size.split('x')[0]!;
 
-const key = ({ kind, size, style, length_mm, component }: BoughtItem) =>
-  component ? `${kind}.${component.id}` : [kind, size, style, length_mm].filter((v) => v !== null).join('.');
+const key = ({ kind, size, style, length_mm, component, part }: BoughtItem) =>
+  part ? `part.${part.id}` : component ? `${kind}.${component.id}` : [kind, size, style, length_mm].filter((v) => v !== null).join('.');
 const total = (at: { count: number }[]) => at.reduce((sum, { count }) => sum + count, 0);
 
 /** What the mock knows of a standard: a socket screw, a nut and an insert. */
@@ -75,6 +75,11 @@ function needed(parts: PartView[], stands: string[], parameters: ParameterView[]
   for (const [thread, at] of ends) {
     const open = total(at) - screws(thread);
     if (open > 0) items.push({ item: { kind: 'screw', size: thread, style: null, length_mm: null, component: null }, count: open, at });
+  }
+  // F-404: a part of the project that is bought, once for each place.
+  for (const { id, name } of parts.filter((part) => part.not_printed)) {
+    const count = Math.max(1, stands.filter((place) => place === id).length);
+    items.push({ item: { kind: 'part', size: null, style: null, length_mm: null, component: null, part: { id, name } }, count, at: [] });
   }
   const number = ({ size }: BoughtItem) => Number(size?.match(/\d+(\.\d+)?/)?.[0] ?? 0);
   items.sort(({ item: a }, { item: b }) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || number(a) - number(b) || (a.length_mm ?? 0) - (b.length_mm ?? 0));

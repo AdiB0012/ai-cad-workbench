@@ -442,13 +442,15 @@ impl<'r> Form<'r, '_> {
         let unit = dimension.unit_symbol();
         let (text, origin) = match (typed, &given) {
             (Some(ReadyValue::Quantity(value)), _) => (written(value, dimension), Origin::Typed),
-            (Some(ReadyValue::Word(_)), _) => {
-                return Err(refused(
-                    &field.id,
-                    format!(
-                        "it takes a number of {unit}, or an expression as {{\"expr\": \"...\"}}"
-                    ),
-                ));
+            // The schema of the values allows a word here too, and models
+            // write "18 mm". It can only mean the expression.
+            (Some(ReadyValue::Word(text)), _) => {
+                let number: Option<f64> = text.trim().parse().ok().filter(|n: &f64| n.is_finite());
+                let value = number.map_or_else(
+                    || types::Value::Expr(text.trim().to_string()),
+                    types::Value::Number,
+                );
+                (written(&value, dimension), Origin::Typed)
             }
             (None, Some(given)) => (given.clone(), Origin::Given),
             (None, None) => (self.start(field)?, Origin::Default),
