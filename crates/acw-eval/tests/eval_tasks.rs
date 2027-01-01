@@ -1769,6 +1769,12 @@ fn a_wrong_mount_fails_the_check_that_names_the_mistake() {
         failed(&result),
         ["section Y at 17.7 mm", "section Y at 37.3 mm"]
     );
+
+    // The steel rod stays a part to print, and the base is bought instead.
+    let result = planted.run(&mut h, "steel-push-rod", |a| {
+        input(a, "set_target", None)["part"] = json!("base");
+    });
+    assert_eq!(failed(&result), ["bought", "print_check min_wall pass"]);
     h.shutdown();
 }
 
