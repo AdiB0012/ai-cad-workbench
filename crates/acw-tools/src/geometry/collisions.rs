@@ -714,6 +714,12 @@ fn room_of(met: &Met, one: &Standing, other: &Standing) -> Option<(String, Optio
 /// one it is, when it stands in the project by itself. One that cannot be read
 /// is left out: the rebuild says so.
 pub(crate) fn components_in(state: &ProjectState, part: &str) -> Vec<(String, Component)> {
+    let placed = placed_in(state, part).into_iter();
+    placed.map(|(feature, _, set)| (feature, set)).collect()
+}
+
+/// The same, each as the project has it and then at the length it has there.
+fn placed_in(state: &ProjectState, part: &str) -> Vec<(String, Component, Component)> {
     let features = state.part(part).and_then(|graph| graph.get("features"));
     let placed = features.and_then(Value::as_array).into_iter().flatten();
     let values = state.params().evaluate();
@@ -723,8 +729,8 @@ pub(crate) fn components_in(state: &ProjectState, part: &str) -> Vec<(String, Co
             let id = feature["component"].as_str()?;
             let spec = acw_core::component::pinned(id, state.component(id)?).ok()?;
             let length = feature["length"].as_str();
-            let spec = acw_core::component::at_length(spec, length, &values).ok()?;
-            Some((feature["id"].as_str()?.to_string(), spec))
+            let set = acw_core::component::at_length(spec.clone(), length, &values).ok()?;
+            Some((feature["id"].as_str()?.to_string(), spec, set))
         })
         .collect()
 }
@@ -745,7 +751,8 @@ fn kept_free(
 /// A differential or a drive shaft, and how it lies in the part that holds it.
 struct Turning {
     spec: Component,
-    /// The middle of the face it is mounted by.
+    /// The middle of its near end: the face it is mounted by, or before that
+    /// the end of an output that nobody has measured.
     foot: [f64; 3],
     /// Along its axis, from there into it.
     way: [f64; 3],
@@ -766,10 +773,10 @@ impl Turning {
 /// each, where its rebuild `rebuilt` has them.
 fn turning(state: &ProjectState, part: &str, rebuilt: &Value) -> BTreeMap<String, Turning> {
     let kinds = [Category::Differential, Category::DriveShaft];
-    components_in(state, part)
+    placed_in(state, part)
         .into_iter()
-        .filter(|(_, spec)| kinds.contains(&spec.category))
-        .filter_map(|(feature, spec)| {
+        .filter(|(_, spec, _)| kinds.contains(&spec.category))
+        .filter_map(|(feature, spec, set)| {
             let frames = rebuilt
                 .get("standard_parts")?
                 .get(&feature)?
@@ -779,12 +786,17 @@ fn turning(state: &ProjectState, part: &str, rebuilt: &Value) -> BTreeMap<String
                 Some((point(frame.get("point")?)?, point(frame.get("direction")?)?))
             };
             // The seat looks out of the component, and its axis goes through
-            // the wall anywhere along it.
+            // the wall anywhere along it. A shaft whose rod is known has no
+            // wall from end to end, but one at each end.
             let (seat, out) = frame("seat")?;
-            let (axis, _) = frame("outer")?;
+            let (axis, _) = frame("outer").or_else(|| frame("side[near]"))?;
             let way = out.map(|c| -c);
             let up = dot(std::array::from_fn(|i| seat[i] - axis[i]), way);
+            // A part that holds a differential nobody has measured draws its
+            // case alone, and the outputs are there all the same.
+            let up = up - spec.ends_before_mm(&set);
             let foot = std::array::from_fn(|i| axis[i] + up * way[i]);
+            let spec = if spec.hides_its_case() { spec } else { set };
             Some((feature, Turning { spec, foot, way }))
         })
         .collect()
@@ -1013,5 +1025,75 @@ mod tests {
             _ => false,
         });
         assert_eq!(told, [false, false, true, true]);
+    }
+
+    /// ACW-272: where a differential or a drive shaft lies is read off the
+    /// faces that it has, and a shaft whose rod is known has others.
+    #[test]
+    fn every_differential_and_drive_shaft_is_known_by_its_faces() {
+        let kinds = [Category::Differential, Category::DriveShaft];
+        let library = acw_rules::component::builtin().unwrap();
+        // Each with its length in the part, where that is set, and how far its
+        // near end is before its seat.
+        let mut specs: Vec<(Component, Option<&str>, f64)> = library
+            .into_iter()
+            .filter(|spec| kinds.contains(&spec.category))
+            .map(|spec| (spec, None, 0.0))
+            .collect();
+        for (mut bare, ..) in specs.clone() {
+            if bare.hides_its_case() {
+                // 47 mm over its outputs.
+                assert_eq!(bare.id, "hsp-02024-differential");
+                specs.push((bare.clone(), Some("30 mm"), 8.5));
+            }
+            if bare.category == Category::DriveShaft && bare.rod.is_none() {
+                let rod = json!({ "diameter_mm": 3.0, "measured": true });
+                bare.rod = Some(serde_json::from_value(rod).unwrap());
+                bare.unknown.clear();
+                bare.id = format!("{}-with-its-rod", bare.id);
+                specs.push((bare, None, 0.0));
+            }
+        }
+        assert!(specs.iter().any(|(spec, ..)| spec.rod.is_some()));
+        assert!(specs.iter().any(|(_, length, _)| length.is_some()));
+        for (spec, length, before) in specs {
+            // Its foot is at [5, 6, 7], and it lies along X.
+            let frames = acw_core::component::faces(&spec.solid().unwrap())
+                .into_iter()
+                .map(|face| {
+                    let frame = if face == ".seat" {
+                        json!({ "kind": "plane", "point": [5, 9, 9], "direction": [-1, 0, 0] })
+                    } else {
+                        json!({ "kind": "axis", "point": [31, 6, 7], "direction": [1, 0, 0] })
+                    };
+                    (format!("it{face}"), frame)
+                });
+            let frames = Value::Object(frames.collect());
+            let rebuilt = json!({ "standard_parts": { "it": { "frames": frames } } });
+            let mut graph = acw_core::carried::graph("it", &spec.id, "why");
+            if let Some(length) = length {
+                graph["features"][0]["length"] = json!(length);
+            }
+            let change = acw_core::ChangeSet::default()
+                .set_component(&spec.id, serde_json::to_value(&spec).unwrap())
+                .set_part("it", graph)
+                .add_intent(
+                    "why",
+                    acw_core::Intent {
+                        part: None,
+                        feature: None,
+                        text: "It drives a wheel".into(),
+                        author: acw_core::Author::User,
+                        at: "2027-01-01T18:00:00Z".into(),
+                    },
+                );
+            let mut state = ProjectState::new();
+            state.apply(&change).unwrap();
+            let turns = turning(&state, "it", &rebuilt);
+            let known = turns.get("it").map(|turning| (turning.foot, turning.way));
+            let lies = Some(([5.0 - before, 6.0, 7.0], [1.0, 0.0, 0.0]));
+            assert_eq!(known, lies, "{} {length:?}", spec.id);
+            assert_eq!(turns["it"].spec, spec, "{length:?}");
+        }
     }
 }

@@ -235,6 +235,8 @@ test('a drive that wakes up brings its project back', async ({ page }) => {
 });
 
 test('two projects of one name are told apart, also by a screen reader', async ({ page }) => {
+  // Two days later: a date of today is shown by its time, and one of another year with its year.
+  await page.clock.setFixedTime('2026-12-24T12:00:00Z');
   await open(page);
   await recent(page, [WING, item('/projects/wing', 'wing')], [WING.folder]);
   const [stick, disk] = [cards(page).first(), cards(page).nth(1)];

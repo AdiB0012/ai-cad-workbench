@@ -1079,3 +1079,26 @@ fn a_differential_takes_the_end_of_a_drive_shaft_alone() {
     assert!(!part("mabuchi-rs-540sh").takes_end_of(&shaft, near, near));
     assert!(!differential.takes_end_of(&part("bambu-lab-m3-rod-end"), near, near));
 }
+
+/// ACW-272: a rod is thinner than the ends of its shaft, so the middle of what
+/// reaches in is nearer to the end than half the depth. And a differential is
+/// as long with measured outputs as without.
+#[test]
+fn a_drive_shaft_with_its_rod_reaches_in_no_deeper_than_another() {
+    // The ends are 8 mm wide and 8 mm long, the rod 5 mm wide. The case is
+    // 28 mm long and each output 9 mm, so a quarter of it all is 11.5 mm.
+    let (differential, shaft) = (spec(DIFFERENTIAL), spec(DRIVE_SHAFT));
+    assert_eq!(differential.over_outputs_mm(), [-9.0, 37.0]);
+    assert_eq!(shaft.over_outputs_mm(), [0.0, 98.0]);
+    for (deep, belongs) in [(3.0, true), (8.0, true), (11.4, true), (11.6, false)] {
+        let end = f64::min(deep, 8.0);
+        let (thick, thin) = (64.0 * end, 25.0 * (deep - end));
+        let middle = (thick * end / 2.0 + thin * (end + deep) / 2.0) / (thick + thin);
+        let out = deep - middle;
+        for (at, at_shaft) in [(out - 9.0, middle), (37.0 - out, 98.0 - middle)] {
+            let (at, at_shaft) = ([0.0, 0.0, at], [0.0, 0.0, at_shaft]);
+            let takes = differential.takes_end_of(&shaft, at, at_shaft);
+            assert_eq!(takes, belongs, "{deep} mm deep, the middle at {at:?}");
+        }
+    }
+}

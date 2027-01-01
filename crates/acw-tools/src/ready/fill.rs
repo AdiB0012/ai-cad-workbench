@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use acw_core::{ChangeSet, Dimension, Evaluation, ProjectState, Why, display, expr};
-use acw_rules::component::{Category, Component, MountingHole, ShaftSide};
+use acw_rules::component::{Category, Component, MountingHole};
 use acw_rules::fit::{FitClass, FitTable};
 use acw_rules::hole::{HoleKind, PinFit, hole, pin_hole_mm};
 use acw_rules::standard::{self, Head};
@@ -1018,9 +1018,8 @@ fn component_size(component: &Component, name: &str) -> Option<Known> {
         }
         // The same over both outputs, whether they are known or not.
         "overall" => {
-            let shaft = component.shaft.as_ref();
-            let both = shaft.filter(|shaft| shaft.side == ShaftSide::Both);
-            envelope.length_mm + both.map_or(0.0, |shaft| 2.0 * shaft.length_mm)
+            let [low, high] = component.over_outputs_mm();
+            high - low
         }
         // By the name the tables have for it, so a `6800ZZ` is a `6800`.
         "bearing" => {

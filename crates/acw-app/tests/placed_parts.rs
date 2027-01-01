@@ -708,6 +708,112 @@ fn what_the_suspension_car_proposes_stands_free() {
     car.run.stop();
 }
 
+/// ACW-272 (F-112): a drive shaft belongs into its differential also once the
+/// user has measured its rod, which is thinner than the ends, and whether the
+/// outputs are measured or not. Deeper than a quarter of the differential it
+/// is in the way.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_measured_drive_shaft_belongs_into_its_differential() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = window::launch(dir.path(), None);
+    let layout = json!({ "input": { "layout": "suspension_car" }, "label": "Start from a layout" });
+    let folder = json!({ "folder": run.project.to_str().unwrap(), "layout": layout });
+    run.invoke("project_create", folder).unwrap();
+    let car = Assembly { run };
+    let shaft = json!({
+        "maker": "HSP", "model": "Dogbone 89 mm (08029)", "category": "drive_shaft",
+        "envelope": { "shape": "cylinder", "diameter_mm": 6.0, "length_mm": 89.0 },
+        "span": { "longest_mm": 85.0 },
+        "rod": { "diameter_mm": 3.0, "measured": true },
+    });
+    car.measure("hsp-08029-drive-shaft", &shaft);
+    // As long over its outputs as the one in the library.
+    let differential = json!({
+        "maker": "", "model": "Differential", "category": "differential",
+        "unknown": ["bearings"],
+        "envelope": { "shape": "cylinder", "diameter_mm": 38.0, "length_mm": 30.0, "measured": true },
+        "shaft": { "diameter_mm": 8.0, "length_mm": 8.5, "side": "both", "measured": true },
+    });
+    let saved = json!({ "id": null, "draft": differential });
+    let saved = car.run.invoke("components_save", saved).unwrap();
+
+    let put = |id: &str, component: &str, deeper_mm: f64| {
+        let slots = car.run.slices()["layout"]["slots"].clone();
+        let mut slots = slots.as_array().unwrap().iter();
+        let mut call = slots.find(|slot| slot["id"] == id).unwrap()["input"].clone();
+        call["part"] = json!(id);
+        call["component"] = json!(component);
+        call["intent"] = json!("It drives a rear wheel");
+        if deeper_mm > 0.0 {
+            let end =
+                format!("kingpin_y - (drive_shaft_l + drive_shaft_whole) / 2 - {deeper_mm} mm");
+            call["offset_mm"] = json!([0, { "expr": end }, 0]);
+        }
+        car.edit("place_part", call);
+    };
+    let shafts = ["drive_shaft_left", "drive_shaft_right"];
+    for known in ["hsp-02024-differential", saved["id"].as_str().unwrap()] {
+        put("differential", known, 0.0);
+        for shaft in shafts {
+            put(shaft, "hsp-08029-drive-shaft", 0.0);
+        }
+        // Each end is 6.5 mm in the differential, of 47 mm.
+        let compared = car.compared();
+        assert_eq!(compared["findings"], json!([]), "{known}: {compared}");
+        let touching = compared["touching"].as_array().unwrap();
+        let touching: BTreeSet<[String; 2]> = touching.iter().map(names).collect();
+        let in_their_cups = shafts.map(|shaft| ["differential".to_owned(), shaft.to_owned()]);
+        assert_eq!(touching, BTreeSet::from(in_their_cups), "{known}");
+        assert_eq!(car.put_together()["findings"], json!([]), "{known}");
+
+        // 12.5 mm are more than a quarter of it.
+        put("drive_shaft_left", "hsp-08029-drive-shaft", 6.0);
+        let pushed = car.compared();
+        let found = pushed["findings"].as_array().unwrap();
+        assert_eq!(found.len(), 1, "{known}: {pushed}");
+        assert_eq!(names(&found[0]), ["differential", "drive_shaft_left"]);
+    }
+    car.run.stop();
+}
+
+/// ACW-272: a part that holds a differential nobody has measured draws its case
+/// alone. How deep a drive shaft reaches in still counts from the end of the
+/// output, which stands out of the case.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_drive_shaft_reaches_no_deeper_into_a_differential_in_its_holder() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = Assembly::new(dir.path());
+    car.part("holder", rect([0.0, 0.0], [60.0, 60.0]), 5.0);
+    // 47 mm over its outputs, so each stands 8.5 mm out of the case.
+    let held = json!({ "part": "holder", "id": "differential", "on": { "face": "body.end" },
+                       "component": "hsp-02024-differential", "length_mm": 30,
+                       "intent": "It drives the rear wheels" });
+    car.edit("add_component", held);
+    car.place("holder", "holder", [0.0, 0.0, -5.0], [0.0; 3]);
+    let reaches_in = |deep_mm: f64| {
+        let shaft = json!({ "part": "shaft", "component": "hsp-08029-drive-shaft",
+                            "on": { "skeleton": "middle" }, "offset_mm": [0, 0, 38.5 - deep_mm],
+                            "intent": "It drives a wheel" });
+        car.edit("place_part", shaft);
+        let compared = car.compared();
+        let of = |list: &str| -> BTreeSet<[String; 2]> {
+            let list = compared[list].as_array().unwrap().iter();
+            list.filter(|one| one["b"]["item"] == "shaft" || one["a"]["item"] == "shaft")
+                .map(names)
+                .collect()
+        };
+        (of("touching").len(), of("findings").len())
+    };
+    // In the output, which is not drawn; then in the case; and then deeper than
+    // a quarter of 47 mm, though only 4.5 mm into the case.
+    assert_eq!(reaches_in(7.0), (0, 0));
+    assert_eq!(reaches_in(10.0), (1, 0));
+    assert_eq!(reaches_in(13.0), (0, 1));
+    car.run.stop();
+}
+
 /// The left side of the car with suspension on its joints, with the steering
 /// in front and the drive shaft at the rear. A push rod, a tie rod and what
 /// slides have no shape: the layout says where they are held.
