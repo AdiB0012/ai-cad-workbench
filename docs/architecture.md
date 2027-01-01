@@ -737,7 +737,7 @@ A finding holds the joints that are not in their places and how far they are mov
 
 **What is kept.** An answer is kept under the two shapes, every step of how the second stands to the first, and the clearance. So a change asks only about the pairs whose way it alters, and an undo about none. The ways of the last three models are kept too: a proposal, the committed one, and the one before it.
 
-**When.** The app asks the worker of the checks, four ways at a time, after the collisions, the print checks and the order of assembly. Each way is worked out just before it is asked about, in small pieces, so that a command never waits for more than one. A joint at a part that does not rebuild moves nothing, and is named as not looked at. Measured on four cores: a front corner of ten parts, with wishbones, push rod, rocker, rack and shock, is done within 50 s of opening its project, the rebuild and the print checks included.
+**When.** The app asks the worker of the checks, four ways at a time, after the collisions, the print checks and the order of assembly. Each way is worked out just before it is asked about, in small pieces, so that a command never waits for more than one. A joint at a part that does not rebuild moves nothing, and is named as not looked at. So are the joints of a loop that its own parts hold where they are, with the parts there that no joint moves: a push rod that only carries joints stands still like the project, and locks the rocker and the wishbone at its ends. Measured on four cores: a front corner of ten parts, with wishbones, push rod, rocker, rack and shock, is done within 50 s of opening its project, the rebuild and the print checks included.
 
 **What the assistant is told**
 

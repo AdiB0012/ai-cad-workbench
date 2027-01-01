@@ -28,7 +28,7 @@ use std::sync::Arc;
 use acw_checks::motion::{self, Items, Swept};
 use acw_core::ProjectState;
 use acw_core::assembly::Pose;
-use acw_core::motion::ways::{Drive, Track, Walk, Way, drives, walk};
+use acw_core::motion::ways::{Drive, Locked, Track, Walk, Way, drives, locked, walk};
 use acw_core::motion::{Asked, HALF, Kind, Link, OpenLoop, moved};
 use acw_core::rebuild::sha256_hex;
 use serde::Serialize;
@@ -36,7 +36,7 @@ use serde_json::{Map, Value, json};
 
 use super::checks::Failed;
 use super::collisions::{NotCompared, Side, Solid, Standing, TakenIn, near, settled};
-use super::loops::{links, poses, said};
+use super::loops::{links, poses, said, said_locked};
 use super::places::{Corners, Jointed};
 use super::{Gate, Run};
 use crate::error::{ErrorCode, ToolError};
@@ -116,6 +116,15 @@ impl OnTheWays {
     pub fn done(&self) -> bool {
         self.waiting_count == 0 && self.waiting_parts.is_empty()
     }
+
+    /// With the same places named once, for the first reason: a list tells its
+    /// lines apart by them. Two joints can wait for the same part.
+    fn named_once(mut self) -> Self {
+        let mut named = BTreeSet::new();
+        let first = |one: &NotCompared| named.insert(one.places.clone());
+        self.not_compared.retain(first);
+        self
+    }
 }
 
 /// What the gate remembers of the ways it asked about.
@@ -150,6 +159,7 @@ struct Plan {
     ways: Vec<Planned>,
     drives: Vec<Drive>,
     open: Vec<OpenLoop>,
+    locked: Vec<Locked>,
     /// The ways of two drives together were added.
     paired: bool,
 }
@@ -234,7 +244,7 @@ impl Gate {
         let mut trouble: BTreeMap<String, ToolError> = BTreeMap::new();
         let (mut out, solids) = match self.plan(state, clearance_mm, left_out, run) {
             Ok(solids) => (OnTheWays::default(), solids),
-            Err(waits) => return *waits,
+            Err(waits) => return waits.named_once(),
         };
         out.clearance_mm = clearance_mm;
         if run {
@@ -256,7 +266,7 @@ impl Gate {
         }
         let still = self.collisions(state, clearance_mm, None, false);
         self.read_ways(&mut out, &solids, places, &trouble, &still);
-        out
+        out.named_once()
     }
 
     /// The next step towards [`Gate::on_the_way`] for the clearance the
@@ -537,6 +547,11 @@ impl Gate {
                 places: open.places.clone(),
                 message: said(open),
             }));
+        let locked = plan.locked.iter().map(|locked| NotCompared {
+            places: locked.places.clone(),
+            message: said_locked(locked),
+        });
+        out.not_compared.extend(locked);
         let moving: BTreeSet<&str> = plan.drives.iter().map(Drive::name).collect();
         out.moving_count = moving.len();
         out.waiting_count = usize::from(!plan.paired);
@@ -644,6 +659,7 @@ fn shapes(standing: &[Standing]) -> Vec<(String, String)> {
 impl Plan {
     fn new(origin: Origin) -> Self {
         let (drives, open) = drives(&origin.links, &origin.placed);
+        let locked = locked(&origin.links, &origin.placed, &drives);
         let ways = drives.iter().map(|drive| Planned {
             way: Way {
                 drive: drive.clone(),
@@ -657,6 +673,7 @@ impl Plan {
             origin,
             drives,
             open,
+            locked,
             paired: false,
         }
     }

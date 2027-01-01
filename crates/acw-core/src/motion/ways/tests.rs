@@ -167,6 +167,7 @@ fn a_suspension_is_moved_by_its_wheel_and_its_rack() {
     let (links, places) = corner();
     let (found, open) = drives(&links, &places);
     assert!(open.is_empty());
+    assert_eq!(locked(&links, &places, &found), []);
     // The rack ends the steering by its own range, so it gives the name, and
     // no arm is a third way: the wheel's lift moves them.
     assert_eq!(names(&found), ["wheel", "steer", "roll"]);
@@ -245,6 +246,7 @@ fn a_loop_without_a_wheel_is_moved_by_the_joint_that_ends_it() {
         free: true,
         ..found[0].clone()
     };
+    assert_eq!(locked(&links, &places, &found), []);
     let (swing, _) = travelled(&links, &places, &[], &round).unwrap();
     assert!(swing.highest - swing.lowest < 180.0, "{swing:?}");
     assert!(!swing.free && swing.ends().len() == 2);
@@ -259,7 +261,44 @@ fn parts_that_do_not_meet_go_no_way_and_are_named() {
     let (found, open) = drives(&links, &places);
     assert_eq!(names(&found), ["roll"]);
     assert_eq!(open.len(), 1);
+    assert_eq!(locked(&links, &places, &found), []);
     assert!(open[0].places.contains(&"lower".to_string()));
+}
+
+/// A push rod from the lower arm to a rocker. A rod that is only what the
+/// other two are on stands still, as the project does (ACW-278).
+#[test]
+fn a_rod_that_no_joint_moves_locks_what_hangs_on_it() {
+    let (corner, mut places) = corner();
+    places.extend(placed(&["rod", "rocker"]));
+    let tilt = Some([0.0, 80.0]);
+    let linkage = |low: [&str; 2], high: [&str; 2]| {
+        let mut links = corner.clone();
+        let pivot = ([0.0, 0.0, 60.0], X);
+        let ends = Some([-40.0, 40.0]);
+        links.push(link("pivot", Kind::Revolute, ["rocker", ""], pivot, ends));
+        let (below, above) = (([0.0, 30.0, 10.0], X), ([0.0, 20.0, 60.0], X));
+        links.push(link("rod_low", Kind::Ball, low, below, tilt));
+        links.push(link("rod_high", Kind::Ball, high, above, tilt));
+        links
+    };
+    let links = linkage(["lower", "rod"], ["rocker", "rod"]);
+    let (found, open) = drives(&links, &places);
+    assert!(open.is_empty());
+    // The rack still steers, so the count of drives alone says nothing.
+    assert_eq!(names(&found), ["steer", "roll"]);
+    let held = locked(&links, &places, &found);
+    let joints: Vec<_> = held.iter().map(|one| one.joints.join(" ")).collect();
+    assert_eq!(joints, ["lower_in upper_in", "pivot"]);
+    assert_eq!(held[1].places, ["rocker", "rod"]);
+    assert!(held.iter().all(|one| one.still == ["rod"]), "{held:?}");
+
+    // Moved by one of its two joints, it goes along.
+    let links = linkage(["rod", "lower"], ["rocker", "rod"]);
+    let (found, open) = drives(&links, &places);
+    assert!(open.is_empty());
+    assert_eq!(names(&found), ["wheel", "steer", "roll"]);
+    assert_eq!(locked(&links, &places, &found), []);
 }
 
 #[test]

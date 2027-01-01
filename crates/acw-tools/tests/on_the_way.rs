@@ -595,6 +595,9 @@ fn a_joint_at_a_part_that_does_not_rebuild_is_named() {
         let mut joint = json!({ "name": "lift", "kind": "slider", "moves": moves, "on": on,
                                 "at": { "skeleton": "up" }, "range_mm": [0, 5] });
         joint[at] = face.clone();
+        hand(&mut whole, "set_moving_joint", joint.clone());
+        // A second one between the two is in the same line.
+        joint["name"] = json!("rail");
         hand(&mut whole, "set_moving_joint", joint);
         let post = Kernel {
             broken: Some("post".into()),
@@ -614,10 +617,49 @@ fn a_joint_at_a_part_that_does_not_rebuild_is_named() {
         let found = path.on_the_way(&failed);
         assert!(found.done(), "{found:?}");
         assert_eq!(found.moving_count, 0);
-        let mut named = found.not_compared.iter();
-        let named = named.find(|one| one.message.contains("the joint lift moves nothing"));
-        assert_eq!(named.unwrap().places, [moves, on], "{found:?}");
+        let named = found.not_compared.iter();
+        let named = named.filter(|one| one.places == [moves, on]);
+        let [named] = named.collect::<Vec<_>>()[..] else {
+            panic!("{found:?}");
+        };
+        let said = "the joint lift moves nothing";
+        assert!(named.message.contains(said), "{found:?}");
     }
+}
+
+/// The cart slides on the table and hangs on the post by a ball. As long as no
+/// joint moves the post, it stands still and holds the cart (ACW-278).
+#[test]
+fn a_joint_that_the_other_parts_hold_is_named_and_not_called_free() {
+    let mut path = project(&Kernel::default());
+    slide(&mut path, "slide", "cart", "along", [-3.0, 3.0]);
+    let free = json!([{ "id": "all", "kind": "moves_freely" }]);
+    let hold = |path: &mut CommandPath, moves: &str, on: &str| {
+        let ball = json!({ "name": "hold", "kind": "ball", "moves": moves, "on": on,
+                           "at": { "skeleton": "home" }, "tilt_deg": 20 });
+        hand(path, "set_moving_joint", ball);
+    };
+    hold(&mut path, "cart", "post");
+    let said = "the joint slide cannot move, since the parts there hold each other. post and \
+                table stand still, since no joint moves them: a part that should go along, such \
+                as a push rod, needs a joint that names it under `moves`";
+    let (status, detail) = verified(&mut path, free, Depth::Full).remove(0);
+    assert_eq!(status, Status::Unchecked, "{detail:?}");
+    assert_eq!(
+        detail.unwrap(),
+        format!("cart and post and table could not be moved: {said}")
+    );
+    let now = check(&mut path, json!({ "moving": true }));
+    let way = &now.measure["on_the_way"];
+    assert_eq!(way["moving_count"], 0);
+    assert_eq!(way["not_compared"][0]["reason"], said);
+    assert!(codes(&now).contains(&"NOTHING_MOVED"), "{now:?}");
+
+    // The same ball moves the post, so it goes along with the cart.
+    hold(&mut path, "post", "cart");
+    let found = settled(&mut path);
+    assert_eq!(found.moving_count, 2);
+    assert_eq!(found.not_compared, []);
 }
 
 #[test]
