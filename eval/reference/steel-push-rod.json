@@ -1,0 +1,39 @@
+{
+  "replies": [
+    {
+      "text": "The push rod is drawn in the project, so I mark it as bought.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The push rod counts as a steel rod that is bought, not as a print",
+            "steps": ["Mark the push rod as bought"],
+            "tools": ["set_target"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "push_rod",
+                "axis": "X",
+                "min_mm": 69.95,
+                "max_mm": 70.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "base"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Nobody prints it from now on.",
+      "calls": [{"tool": "set_target", "input": {"part": "push_rod", "bought": true}}]
+    },
+    {
+      "text": "Now what there is to buy.",
+      "calls": [{"tool": "get_shopping_list", "input": {}}]
+    },
+    {
+      "text": "The push rod is no printed part any more. For the rover you need:\n- Push rod, 3 mm steel rod, 70 mm long: 1\n- M3 × 5.7 heat inserts: 2, in the base\n- M3 screws: 2, one for each insert. Nobody chose their length yet."
+    }
+  ]
+}

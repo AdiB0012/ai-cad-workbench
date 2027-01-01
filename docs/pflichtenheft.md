@@ -248,7 +248,7 @@ Components are first-class objects with a machine-readable mounting interface. T
 | F-401 | Built-in generators for standard parts, no download needed: ISO metric screws and nuts, heat inserts, common ball bearings, shafts. | Must | R1 |
 | F-402 | Component spec: size, envelope, mounting interface (hole pattern, thread, shaft diameter and flats), keep-out zones (cooling, cables, connectors), weight, electrical data, source, price, license. | Must | R2 |
 | F-403 | Import a manufacturer STEP file and fill in the spec. The AI proposes the spec from the STEP and the datasheet; the user confirms it. | Should | R2 |
-| F-404 | Build-around: the user picks components, the AI places them in the skeleton (F-117), then designs mounts, chassis and enclosures that respect keep-out zones and fits. | Must | R2 |
+| F-404 | Build-around: the user picks components, the AI places them in the skeleton (F-117), then designs mounts, chassis and enclosures that respect keep-out zones and fits. A part drawn in the project can be bought too, such as a steel rod: then nobody prints or checks it. | Must | R2 |
 | F-405 | Swap a component, for example motor X for motor Y. Dependent mounts update and conflicts are reported. | Should | R2 |
 | F-406 | Vehicle checks: total mass, centre of gravity, front-to-rear weight split, battery access, cable length between parts. | Should | R3 |
 | F-407 | Real-size rule: components are never scaled. The app warns when the scaled body cannot hold them. | Must | R2 |

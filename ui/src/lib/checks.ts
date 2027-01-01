@@ -34,6 +34,7 @@ const ERRORS: Record<string, MessageKey> = {
   no_target: 'checks.error.noTarget',
   target_unusable: 'checks.error.targetUnusable',
   no_shape: 'checks.error.noShape',
+  bought: 'checks.error.bought',
   in_pieces: 'checks.error.inPieces',
   not_built: 'checks.error.notBuilt',
   rebuild_stopped: 'checks.error.rebuildStopped',

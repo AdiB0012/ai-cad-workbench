@@ -69,6 +69,7 @@
   import { registerExportActions, registerLastRunAction, registerProjectActions } from './lib/project-actions';
   import { registerRecentActions, showsStart } from './lib/recent';
   import { registerMirrorActions } from './lib/mirror-actions';
+  import { registerNotPrinted } from './lib/not-printed';
   import { registerSwapActions } from './lib/swap-actions';
   import { registerReferenceActions } from './lib/reference-actions';
   import { registerRename } from './lib/rename';
@@ -157,6 +158,9 @@
 
   // And the mirrored parts, with their originals (F-101).
   $effect.pre(() => registerMirrorActions(actions, coreState, view, menu));
+
+  // And the parts that can be bought instead of printed (F-404).
+  $effect.pre(() => registerNotPrinted(actions, coreState));
 
   // And the components that another one can take the place of (F-405).
   $effect.pre(() => registerSwapActions(actions, coreState, view, menu));

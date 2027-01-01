@@ -316,6 +316,8 @@ describe('the words for a check result (F-504)', () => {
 
   it('says why a part was not checked, with the core words where they help', () => {
     expect(checksError({ code: 'no_target', detail: 'x' })).toBe('Not checked: it is made for no printer yet.');
+    expect(checksError({ code: 'bought', detail: 'x' })).toBe('You buy it, so nothing of it is checked.');
+    expect(checksBroke({ code: 'bought', detail: '' })).toBe(false);
     expect(checksError({ code: 'check_failed', detail: 'the kernel gave up' })).toBe('A check could not run: the kernel gave up.');
     // A new part has nothing to check yet, and nothing is broken (ACW-216).
     expect(checksError({ code: 'no_shape', detail: 'the part has no body to check' })).toBe(en['checks.error.noShape']);

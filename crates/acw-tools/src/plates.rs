@@ -104,6 +104,7 @@ fn laying(gate: &mut Gate, model: &ProjectState, part: &str) -> Result<Laying, T
     if pieces::is_split(model, part) {
         return Err(split::in_pieces(model, part));
     }
+    // It refuses a part that the user marked as bought.
     let (target_name, target) = Gate::target_of(model, part)?;
     let footprint = gate
         .footprint(model, part, Run::All)?

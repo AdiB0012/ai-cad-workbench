@@ -1203,7 +1203,7 @@ mod tests {
             panic!("{paid:?}")
         };
         assert_eq!((short.set, short.tasks), (TaskSet::Short, 5));
-        assert_eq!((whole.set, whole.tasks), (TaskSet::Whole, 73));
+        assert_eq!((whole.set, whole.tasks), (TaskSet::Whole, 74));
         let about = short.about_usd.unwrap();
         // The whole suite cost Claude Sonnet about $7 in the estimate of
         // 2026-12-27; five tasks cost less than a tenth of it.
@@ -1222,7 +1222,7 @@ mod tests {
         }
         assert_eq!(local.sets[0].seconds, 3.0 * short.seconds);
         // The app starts no run of several stages with Claude Code.
-        assert_eq!((plan.sets[1].tasks, local.sets[1].tasks), (71, 73));
+        assert_eq!((plan.sets[1].tasks, local.sets[1].tasks), (72, 74));
 
         // The month's budget stops it sooner.
         known
@@ -1483,7 +1483,7 @@ mod tests {
         // A model with a small window has no part in some tasks.
         let left_out = Heard::LeftOut(vec!["rover-built-alone".into()]);
         benchmark.heard(order.id, left_out, true, Ok(&library));
-        assert_eq!(benchmark.view(known.facts()).running.unwrap().of, 72);
+        assert_eq!(benchmark.view(known.facts()).running.unwrap().of, 73);
         benchmark.stop();
         benchmark.heard(
             order.id,

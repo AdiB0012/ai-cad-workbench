@@ -475,6 +475,13 @@
     "cache_write_tokens": 18960,
     "output_tokens": 1279
   },
+  "steel-push-rod": {
+    "replies": 4,
+    "input_tokens": 81277,
+    "cache_read_tokens": 48821,
+    "cache_write_tokens": 32456,
+    "output_tokens": 237
+  },
   "steering-from-the-lock": {
     "replies": 8,
     "input_tokens": 183312,

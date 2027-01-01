@@ -89,6 +89,23 @@ describe('the preview list (F-205)', () => {
     ]);
   });
 
+  it('says that a part is bought from now on, or printed again and for what (F-404)', () => {
+    const rows = previewRows(
+      {
+        ...EMPTY,
+        targets: [
+          { part: 'rod', before: madeFor('PLA'), after: madeFor('PLA'), bought: true },
+          { part: 'nose', before: madeFor('PLA'), after: madeFor('PLA'), bought: false },
+        ],
+      },
+      t,
+    );
+    expect(rows).toEqual([
+      { label: 'Rod', before: null, after: 'part.buy', note: null },
+      { label: 'target.madeForOf(Nose)', before: 'part.buy', after: 'P1S · target.nozzle(0.4) · PLA · Textured PEI', note: null },
+    ]);
+  });
+
   it('says how a part lay on the plate before and after (F-506)', () => {
     const fields = [
       { field: 'orientation.lies', before: '+Z', after: 'wing.end' },

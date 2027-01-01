@@ -196,8 +196,8 @@
           </div>
           {#if part.id === opened}
             <div class="details" role="group" aria-label={t('tree.detailsOf', { part: part.name })}>
-              <TargetLine part={part.id} made={part.made_for} place="tree" />
-              {#if part.made_for?.own}<span class="own">{t('target.own')}</span>{/if}
+              <TargetLine part={part.id} made={part.made_for} bought={part.not_printed} place="tree" />
+              {#if part.made_for?.own && !part.not_printed}<span class="own">{t('target.own')}</span>{/if}
               {#if part.follows}<div class="pair"><ActionButton id={`mirror.original.${part.id}`} variant="text" /></div>{/if}
               {#each imagesOf(core.parts, part.id) as image (image.id)}
                 <div class="pair"><ActionButton id={`mirror.image.${image.id}`} variant="text" /></div>

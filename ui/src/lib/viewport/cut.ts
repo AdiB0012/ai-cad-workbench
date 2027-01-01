@@ -48,11 +48,14 @@ import { type CutLine, insideSlice, lineOn, onPlane, type Slice, sliceOf } from 
 /** How many colours the parts take turns with. */
 export const PART_COLORS = 8;
 
+/** What stands in a part. A part of the project the user buys goes in the colour of a component (F-404). */
+type PlacedKind = Exclude<BoughtItem['kind'], 'part'>;
+
 /** A part's colour by its number, the colour of a kind of bought part, or none, as on the overhang map. */
-export type CutColor = number | BoughtItem['kind'] | 'plain';
+export type CutColor = number | PlacedKind | 'plain';
 
 /** The kinds of bought parts, each with a colour of its own. */
-export const BOUGHT_KINDS: BoughtItem['kind'][] = ['screw', 'nut', 'heat_insert', 'bearing', 'shaft', 'gear', 'component'];
+export const BOUGHT_KINDS: PlacedKind[] = ['screw', 'nut', 'heat_insert', 'bearing', 'shaft', 'gear', 'component'];
 
 /** How a cut is filled. */
 export interface CutPaint {
@@ -77,13 +80,14 @@ export function partPaint(index: number): CutPaint {
 
 /** The fill of a bought part. */
 export function boughtPaint(kind: BoughtItem['kind']): CutPaint {
-  return { color: kind, hatch: BOUGHT_KINDS.indexOf(kind) % 2 === 0 ? 1 : 0 };
+  const color = kind === 'part' ? 'component' : kind;
+  return { color, hatch: BOUGHT_KINDS.indexOf(color) % 2 === 0 ? 1 : 0 };
 }
 
 /** The colours of the cut, from the theme. */
 export interface CutColors {
   parts: string[];
-  bought: Record<BoughtItem['kind'], string>;
+  bought: Record<PlacedKind, string>;
   plain: string;
   /** The ghost of a waiting change (F-205). */
   ghost: string;
@@ -460,7 +464,7 @@ export class CutLayer {
   private color(material: ShaderMaterial, name: string): void {
     const key = name.split(' ')[0]!;
     const { parts, bought, plain, ghost, line } = this.colors;
-    const color = key === 'ghost' ? ghost : key === 'plain' ? plain : (bought[key as BoughtItem['kind']] ?? parts[Number(key) % parts.length] ?? plain);
+    const color = key === 'ghost' ? ghost : key === 'plain' ? plain : (bought[key as PlacedKind] ?? parts[Number(key) % parts.length] ?? plain);
     (material.uniforms.uColor!.value as Color).set(color);
     (material.uniforms.uLine!.value as Color).set(line);
   }

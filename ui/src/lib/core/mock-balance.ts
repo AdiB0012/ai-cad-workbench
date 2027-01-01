@@ -85,7 +85,7 @@ export function mockBalance({ parts, parameters, places, skeleton, layout, boxes
       off += (weight.mass_g * weight.accuracy_pct) / 100;
       found.printed = { mass_g: found.printed.mass_g + weight.mass_g, count: found.printed.count + 1 };
     } else {
-      found.missing.push({ why: 'no_target', part: id, item: null, count: 1, mass_g: null });
+      found.missing.push({ why: part.not_printed ? 'unknown' : 'no_target', part: id, item: null, count: 1, mass_g: null });
     }
     for (const { id: item, inputs } of part.features.filter((feature) => feature.kind === 'component' && !feature.suppressed)) {
       const body = boxes.get(id)?.bought?.find((one) => one.item === item);

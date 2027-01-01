@@ -208,8 +208,12 @@ impl Words {
     }
 
     /// What a bought part is called: a standard part by its size and shape,
-    /// a component by its maker's name for it.
+    /// a component by its maker's name for it, and a part of the project by
+    /// its own.
     pub fn bought(&self, item: &Item) -> String {
+        if let Some(part) = &item.part {
+            return part.name.clone();
+        }
         if let Some(component) = &item.component {
             return format!("{} {}", component.maker, component.model)
                 .trim()

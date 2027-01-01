@@ -17,6 +17,11 @@
 //! for asks for a screw whose length nobody chose yet. The screws of a
 //! flange ([`add_joint`](acw_rules::split)) have the length its lugs give.
 //!
+//! **A part that the user marked as bought** ([`ProjectState::is_bought`])
+//! is on the list itself, by its name, as often as the project holds it.
+//! What stands in it is on the list beside it, such as the ball joints at the
+//! ends of a steel rod.
+//!
 //! **A clearance hole asks for nothing by itself.** The screw in it may be
 //! counted at its thread, or its thread may be missing. [`Needed::passing`]
 //! names the threads with more clearance holes than screws, so a person can
@@ -29,6 +34,7 @@ use acw_rules::split::{Shape as SplitShape, kind::flange_screw_mm};
 use acw_rules::standard::builtin;
 use serde::Serialize;
 
+use crate::display;
 use crate::gist::{self, Bought, Graph, Holder, Item, Put};
 use crate::graph::{Feature, HoleKind, StandardKind};
 use crate::params::Evaluation;
@@ -134,8 +140,17 @@ pub fn needed(state: &ProjectState, values: &Evaluation) -> Needed {
     // By thread, such as `M3`: where a screw ends, where one goes through.
     let mut ends: BTreeMap<String, Vec<Holder>> = BTreeMap::new();
     let mut through: BTreeMap<String, Vec<Holder>> = BTreeMap::new();
+    let mut names = display::of_parts(state);
     for part in state.part_ids() {
         let times = pieces.get(part).copied().unwrap_or(1);
+        if state.is_bought(part) {
+            items.push(Bought {
+                item: Item::part(part, names.remove(part).unwrap_or_default()),
+                count: times,
+                // It is the part itself, and no feature asks for it.
+                at: Vec::new(),
+            });
+        }
         for Want {
             feature,
             what,

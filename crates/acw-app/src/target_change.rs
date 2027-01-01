@@ -369,11 +369,12 @@ fn values<'m>(model: &'m ProjectState, part: &str) -> Option<&'m Value> {
 }
 
 /// The parts both models have whose target holds other values, in the order
-/// of `after`.
+/// of `after`. What it is made for says nothing of a part that is bought.
 fn retargeted(before: &ProjectState, after: &ProjectState) -> Vec<String> {
     after
         .part_ids()
-        .filter(|id| before.part(id).is_some() && values(before, id) != values(after, id))
+        .filter(|id| before.part(id).is_some() && !after.is_bought(id))
+        .filter(|id| values(before, id) != values(after, id))
         .map(str::to_string)
         .collect()
 }

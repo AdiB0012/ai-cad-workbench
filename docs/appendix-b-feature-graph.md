@@ -41,6 +41,7 @@ It never holds:
 | `part` | The part's id | Yes |
 | `name` | What the part is called, such as `"Halter für den Motor"` (D-03). Absent, its id says so | No |
 | `target` | A manufacturing target from `targets.lock` that overrides the project default for this part (F-800) | No |
+| `bought` | `true` when the user buys the part, such as a steel rod, so nobody prints it (F-404). `false` on a mirror image that is printed although its original is bought. Absent, the part is printed, and a mirror image follows its original, unless it is cut into pieces | No |
 | `orientation` | How the part lies on the plate when it prints (F-506). Absent, it prints as modeled, its +Z up | No |
 | `accepted` | The print warnings the user accepted (F-900). Absent, there are none | No |
 | `bodies` | The ids of the part's bodies: `main`, and any helper body such as a cutter. An R1 part ends with one body, so every helper body is used up by a `boolean` | Yes |
@@ -50,7 +51,7 @@ It never holds:
 | `split` | Where the part is cut into the pieces it is printed in, and what joins them (F-803). Absent, it prints in one piece | No |
 | `piece` | Which piece of which part this one is (F-803). Absent, it is a part of its own | No |
 
-`orientation` turns nothing in the model: the print checks and the file for the slicer turn the finished part. So it is no feature, and it does not count in the part's version (AD-14). It holds:
+`orientation` turns nothing in the model: the print checks and the file for the slicer turn the finished part. So it is no feature, and it does not count in the part's version (AD-14). Neither does `bought`. `orientation` holds:
 
 | Key | Holds |
 | --- | --- |

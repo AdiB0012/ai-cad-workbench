@@ -354,6 +354,32 @@ fn a_part_made_for_no_printer_cannot_be_checked() {
     assert!(worker.asked().is_empty());
 }
 
+/// F-404: nobody prints a part that is bought, so nothing of it is checked.
+#[test]
+fn a_bought_part_is_not_checked() {
+    let worker = Worker::new();
+    let mut path = made_for_pla(&worker);
+    let bought = json!({ "part": "plate", "bought": true });
+    assert!(hand(&mut path, "set_target", &bought).ok);
+    for tool in ["check_printability", "score_orientations"] {
+        let envelope = path.read(
+            Request {
+                tool,
+                input: &plate(),
+                confirmation: None,
+                at: AT,
+            },
+            &mut MemoryLog::default(),
+        );
+        let err = envelope.error.unwrap();
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{tool}");
+        assert!(err.message.contains("nobody prints it"), "{}", err.message);
+    }
+    assert!(path.checks_question("plate", &Check::ALL).is_none());
+    assert!(path.ways_question("plate").is_none());
+    assert!(worker.asked().is_empty());
+}
+
 #[test]
 fn a_missing_part_is_invalid_input() {
     let worker = Worker::new();

@@ -122,6 +122,15 @@
     return () => removes.forEach((unregister) => unregister());
   });
 
+  /** What the core said, and whether the panel ends before it. */
+  let told = $state<HTMLElement>();
+  let noRoom = $state(false);
+  $effect(() => {
+    if (!(shown || failed) || !told || noRoom) return;
+    const panel = told.closest('.content');
+    noRoom = panel !== null && told.getBoundingClientRect().bottom > panel.getBoundingClientRect().bottom;
+  });
+
   onMount(() => {
     card?.querySelector<HTMLElement>('input, select')?.focus();
     const panel = card?.closest('.content');
@@ -146,15 +155,24 @@
   {#if taken && !sending}<p class="hint" role="alert">{t('layout.taken', { name: taken })}</p>{/if}
   {#if shown?.ok && answered}{@render answered(shown)}{/if}
   <div class="choices">
+    {#if noRoom}{@render said()}{/if}
     <Working busy={sending} />
     {#if remove}<span class="remove"><ActionButton id={`layout.remove.${uid}`} variant="text" /></span>{/if}
     <ActionButton id={`layout.cancel.${uid}`} variant="text" tone="secondary" />
     <ActionButton id={`layout.apply.${uid}`} variant="text" tone="primary" />
   </div>
-  <!-- The answer comes a moment after the last key, just as the pointer is on its way to Apply. So it stands below the buttons, which stay where they are. -->
-  {#if shown}<EditResultLine result={shown} layout />{/if}
-  {#if failed && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
+  <!-- The answer comes a moment after the last key, just as the pointer is on its way to Apply. So it stands below the buttons, which stay where they are. Where that is out of sight, it stands above them: they stick to the end of the panel there, so they stay as well. -->
+  {#if !noRoom}{@render said()}{/if}
 </div>
+
+{#snippet said()}
+  {#if shown || (failed && core.failure)}
+    <div class="said" bind:this={told}>
+      {#if shown}<EditResultLine result={shown} layout />{/if}
+      {#if failed && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
+    </div>
+  {/if}
+{/snippet}
 
 <style>
   .form {
@@ -230,6 +248,12 @@
   }
   .choices :global(.btn) {
     padding: 4px 10px;
+  }
+  /* A long refusal scrolls in itself, so that the fields stay to be read. */
+  .choices .said {
+    flex: 1 0 100%;
+    max-height: 96px;
+    overflow-y: auto;
   }
   .remove {
     margin-right: auto;

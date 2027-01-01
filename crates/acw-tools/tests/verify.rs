@@ -445,6 +445,33 @@ fn checks_pass_holds_only_when_every_print_check_passes() {
     assert!(!detail.contains("smallest_feature"), "{detail}");
 }
 
+/// F-404: nobody prints a part that is bought, so what a plan wants of its
+/// print holds.
+#[test]
+fn a_bought_part_has_no_print_to_check() {
+    let thin = Kernel::default();
+    let mut path = made_for_a_p1s(&thin);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    build(&mut path, 0.6, 3.0);
+    let full = path.verify(&typed(&plan()), Depth::Full, None);
+    assert_eq!(full.checks[4].status, Status::Failed);
+    let bought = json!({ "part": "plate", "bought": true });
+    let click = path.user_clicked(&agent, "set_target", &bought);
+    let request = Request {
+        confirmation: click.as_ref(),
+        ..request("set_target", &bought)
+    };
+    let said = path.call(&agent, request, &mut log);
+    assert!(said.ok, "{said:?}");
+    let full = path.verify(&typed(&plan()), Depth::Full, None);
+    let found = &full.checks[4];
+    assert_eq!(found.status, Status::Passed, "{found:?}");
+    let detail = found.detail.as_deref().unwrap_or_default();
+    assert!(detail.contains("nobody prints it"), "{detail}");
+}
+
 /// F-504, AD-18: Verify reads the same results as the Checks tab. A bridge
 /// that is too long and an island hold the part, each with its measure; a
 /// sharp corner is only a note, so the part passes and says it.

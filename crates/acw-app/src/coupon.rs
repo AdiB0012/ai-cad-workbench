@@ -364,6 +364,7 @@ pub fn graph(coupon: &Coupon) -> PartGraph {
         bodies: vec![PLATE.into(), PEG.into(), KEY.into()],
         orientation: None,
         accepted: Vec::new(),
+        bought: None,
         mirrored: None,
         split: None,
         piece: None,

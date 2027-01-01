@@ -10,6 +10,7 @@
   import { kindName } from '../lib/gist';
   import { t } from '../lib/i18n/index.svelte';
   import { mirrorEntries } from '../lib/mirror-actions';
+  import { buyEntries } from '../lib/not-printed';
   import { fullName } from '../lib/names.svelte';
   import { swapEntries } from '../lib/swap-actions';
   import { FEATURE_ENTRIES, registerFeatureEntries, selectionEntries } from '../lib/menu/actions';
@@ -56,6 +57,8 @@
     if (listed.length > 0) beforeDelete(mirrorEntries(actions, core).map((id) => ({ action: actions.get(id), group: 'mirror' })));
     // A split part whole again, cut anew or in pieces, or the split of one that is too big (F-803).
     if (listed.length > 0) beforeDelete(splitEntries(actions, core).map((id) => ({ action: actions.get(id), group: 'split' })));
+    // A part that is bought, such as a steel rod, or printed after all (F-404).
+    if (listed.length > 0) beforeDelete(buyEntries(actions, core).map((id) => ({ action: actions.get(id), group: 'buy' })));
     if (listed.length > 0 && core.parts.length > 1) {
       beforeDelete(PART_VIEW_ENTRIES.map((id) => ({ action: actions.get(id), group: 'view' })));
     }

@@ -437,6 +437,12 @@ test('a new part inside older ones shows through them, and stays in sight once i
   await preview(page, 'link', boxOf('link', [79, 9, 4]));
   await expect(canvas(page)).toHaveAttribute('data-aside', '4');
   expect(await takes(page, corners(79, 9, 4))).toBeGreaterThan(0.4);
+  // Four in front of each other hide about as much as one does alone.
+  const solid = await page.evaluate(() => {
+    const { bodies } = window.__acwScene! as unknown as { bodies: Map<string, { mesh: { material: { opacity: number } } }> };
+    return [...bodies.values()].map(({ mesh }) => mesh.material.opacity);
+  });
+  expect(1 - solid.reduce((shows, opacity) => shows * (1 - opacity), 1)).toBeCloseTo(0.4);
   // They stay see-through, wherever the user looks from.
   await page.keyboard.press('5');
   await expect(canvas(page)).toHaveAttribute('data-aside', '4');

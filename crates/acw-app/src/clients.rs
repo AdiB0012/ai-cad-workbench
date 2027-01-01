@@ -354,6 +354,7 @@ impl Bench {
                         Taken::Answered => {}
                         Taken::Waits(number) => self.let_go_later(number, hold),
                         Taken::Begins(call) => self.begin_work(&app, client, call),
+                        Taken::Later(call) => self.begin_later(&app, client, call),
                     }
                     continue;
                 }
@@ -373,6 +374,28 @@ impl Bench {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(hold).await;
             desk.let_go(number);
+        });
+    }
+
+    /// `client` begins a piece of work with `call` as soon as the program
+    /// before it has gone, which is most often the same one, started again.
+    /// Where that one still works after [`GONE_WITHIN`], the call hears so.
+    fn begin_later<R: Runtime>(&self, app: &AppHandle<R>, client: Client, call: acw_mcp::Call) {
+        let (bench, app) = (self.clone(), app.clone());
+        tauri::async_runtime::spawn(async move {
+            let desk = Arc::clone(&bench.clients().desk);
+            let until = tokio::time::Instant::now() + GONE_WITHIN;
+            while desk.working().is_some() && tokio::time::Instant::now() < until {
+                tokio::time::sleep(LOOKS_AGAIN).await;
+            }
+            match desk.take(client.id, call) {
+                Taken::Begins(call) => bench.begin_work(&app, client, call),
+                Taken::Later(call) => {
+                    let _ = call.answer(Answer::text(desk::ANOTHER_WORKS, true));
+                }
+                Taken::Waits(number) => bench.let_go_later(number, desk::hold(&client)),
+                Taken::Answered => {}
+            }
         });
     }
 
@@ -404,6 +427,13 @@ impl Bench {
         });
     }
 }
+
+/// How long a program's work waits for the one before it to go. The server
+/// gives a line that ended five seconds to answer its open calls.
+const GONE_WITHIN: Duration = Duration::from_secs(8);
+
+/// How often it looks.
+const LOOKS_AGAIN: Duration = Duration::from_millis(200);
 
 /// How long the app's end waits for the keychain.
 const LAST_WAIT: Duration = Duration::from_secs(2);

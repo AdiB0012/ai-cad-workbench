@@ -67,6 +67,15 @@ pub struct PartGraph {
         deserialize_with = "those_that_read"
     )]
     pub accepted: Vec<Accepted>,
+    /// Whether the part is bought, such as a steel rod: it stands in the
+    /// model, and nobody prints it ([`crate::ProjectState::is_bought`]). No
+    /// geometry comes from it, so what is no yes or no counts as absent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "flag_or_none"
+    )]
+    pub bought: Option<bool>,
     /// The part it is the mirror image of. Its bodies, aliases and features
     /// are that part's ([`crate::mirrored`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,6 +154,11 @@ fn text_or_none<'de, D: Deserializer<'de>>(name: D) -> Result<Option<String>, D:
         Value::String(name) => Some(name),
         _ => None,
     })
+}
+
+/// Reads a yes or a no, or none where the file holds something else.
+fn flag_or_none<'de, D: Deserializer<'de>>(flag: D) -> Result<Option<bool>, D::Error> {
+    Ok(Value::deserialize(flag)?.as_bool())
 }
 
 /// The fields every feature has (Appendix B, 4.1).

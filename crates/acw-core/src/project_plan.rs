@@ -273,6 +273,9 @@ pub struct PartAt {
     /// The user can say how its print fits: one of the part as it is, on the
     /// printer and in the material it is made for (F-904).
     pub to_try_on: bool,
+    /// The user buys it (F-404), so nothing is left to do once it has its
+    /// shape.
+    pub bought: bool,
 }
 
 impl PartAt {
@@ -281,6 +284,7 @@ impl PartAt {
         status: Status::Planned,
         busy: false,
         to_try_on: false,
+        bought: false,
     };
 }
 
@@ -330,6 +334,7 @@ pub fn standing<'p>(
                 item,
                 part,
                 finished: match part {
+                    Some(at) if at.bought => at.status >= Status::Modeled,
                     Some(at) => at.status == Status::FitConfirmed,
                     None => item.done,
                 },
@@ -431,6 +436,7 @@ mod tests {
                 status: *status,
                 busy: false,
                 to_try_on: *status == Status::Printed,
+                bought: false,
             })
         }
     }
@@ -595,6 +601,24 @@ mod tests {
     }
 
     #[test]
+    fn a_bought_part_is_finished_once_it_has_its_shape() {
+        let mut plan = car();
+        plan.items[0].done = true;
+        let at = |status| {
+            move |id: &str| {
+                (id == "floor").then_some(PartAt {
+                    status,
+                    bought: true,
+                    ..PartAt::PLANNED
+                })
+            }
+        };
+        assert_eq!(next_of(&plan, at(Status::Planned)), ["floor"]);
+        assert_eq!(next_of(&plan, at(Status::Modeled)), ["wing"]);
+        assert!(standing(&plan, at(Status::Modeled))[1].finished);
+    }
+
+    #[test]
     fn a_part_that_waits_for_its_print_does_not_hold_up_the_next() {
         let mut plan = car();
         plan.items[0].done = true;
@@ -633,6 +657,7 @@ mod tests {
                     status: Status::Printed,
                     busy: false,
                     to_try_on: false,
+                    bought: false,
                 }),
                 _ => parts(&[("wing", wing)])(id),
             }
@@ -656,6 +681,7 @@ mod tests {
                 status: Status::Modeled,
                 busy: true,
                 to_try_on: false,
+                bought: false,
             })
         };
         // What it needs is there all the same.

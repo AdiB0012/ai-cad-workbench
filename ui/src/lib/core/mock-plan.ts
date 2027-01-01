@@ -86,7 +86,7 @@ export function mockWithoutPart(plan: Plan, part: PartView): Plan {
 export function mockPlanView(planned: ProjectPlan, parts: PartView[]): ProjectPlanView {
   const plan = whole(planned);
   const at = (item: PlannedItem) => (item.task ? undefined : parts.find((part) => part.id === item.id));
-  const finished = (item: PlannedItem) => (item.task ? item.done === true : at(item)?.lifecycle.status === 'fit_confirmed');
+  const finished = (item: PlannedItem) => (item.task ? item.done === true : at(item)?.not_printed ? status(item) !== 'planned' : at(item)?.lifecycle.status === 'fit_confirmed');
   const status = (item: PlannedItem) => (item.task ? null : (at(item)?.lifecycle.status ?? 'planned'));
   const there = new Set(plan.items.filter((item) => finished(item) || !['planned', null].includes(status(item))).map((item) => item.id));
   const items = plan.items.map((item) => {

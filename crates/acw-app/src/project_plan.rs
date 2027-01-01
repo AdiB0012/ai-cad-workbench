@@ -74,6 +74,7 @@ pub fn view(plan: &ProjectPlan, parts: &[PartView]) -> ProjectPlanView {
             status: part.lifecycle.status,
             busy: part.lifecycle.is_busy(),
             to_try_on: part.prints.iter().any(|p| p.asks && !p.outdated),
+            bought: part.not_printed,
         })
     });
     ProjectPlanView {
@@ -103,7 +104,8 @@ pub fn view(plan: &ProjectPlan, parts: &[PartView]) -> ProjectPlanView {
                 .iter()
                 .filter(|part| {
                     // A piece belongs to the part that was split (F-803).
-                    let own = part.piece.is_none() && !part.is_reference() && !part.bought;
+                    let bought = part.bought || part.not_printed;
+                    let own = part.piece.is_none() && !part.is_reference() && !bought;
                     own && plan.part(&part.id).is_none()
                 })
                 .map(|part| part.id.clone())
@@ -192,6 +194,7 @@ mod tests {
             prints: Vec::new(),
             fits_off: Vec::new(),
             bought: false,
+            not_printed: false,
             follows: None,
             piece: None,
             printed_as: Vec::new(),
