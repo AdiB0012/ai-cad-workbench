@@ -777,6 +777,43 @@ fn a_measured_drive_shaft_belongs_into_its_differential() {
     car.run.stop();
 }
 
+/// ACW-272: a part that holds a differential nobody has measured draws its case
+/// alone. How deep a drive shaft reaches in still counts from the end of the
+/// output, which stands out of the case.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_drive_shaft_reaches_no_deeper_into_a_differential_in_its_holder() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = Assembly::new(dir.path());
+    car.part("holder", rect([0.0, 0.0], [60.0, 60.0]), 5.0);
+    // 47 mm over its outputs, so each stands 8.5 mm out of the case.
+    let held = json!({ "part": "holder", "id": "differential", "on": { "face": "body.end" },
+                       "component": "hsp-02024-differential", "length_mm": 30,
+                       "intent": "It drives the rear wheels" });
+    car.edit("add_component", held);
+    car.place("holder", "holder", [0.0, 0.0, -5.0], [0.0; 3]);
+    let reaches_in = |deep_mm: f64| {
+        let shaft = json!({ "part": "shaft", "component": "hsp-08029-drive-shaft",
+                            "on": { "skeleton": "middle" }, "offset_mm": [0, 0, 38.5 - deep_mm],
+                            "intent": "It drives a wheel" });
+        car.edit("place_part", shaft);
+        let compared = car.compared();
+        let of = |list: &str| -> BTreeSet<[String; 2]> {
+            let list = compared[list].as_array().unwrap().iter();
+            list.filter(|one| one["b"]["item"] == "shaft" || one["a"]["item"] == "shaft")
+                .map(names)
+                .collect()
+        };
+        (of("touching").len(), of("findings").len())
+    };
+    // In the output, which is not drawn; then in the case; and then deeper than
+    // a quarter of 47 mm, though only 4.5 mm into the case.
+    assert_eq!(reaches_in(7.0), (0, 0));
+    assert_eq!(reaches_in(10.0), (1, 0));
+    assert_eq!(reaches_in(13.0), (0, 1));
+    car.run.stop();
+}
+
 /// The left side of the car with suspension on its joints, with the steering
 /// in front and the drive shaft at the rear. A push rod, a tie rod and what
 /// slides have no shape: the layout says where they are held.
