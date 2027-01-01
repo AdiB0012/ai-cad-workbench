@@ -776,6 +776,30 @@ test('the card names the material a plan sets, and a size that waits for a later
   expect(errors).toEqual([]);
 });
 
+test('a plan that only sets sizes is edited and approved without another check (F-204, F-215)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  const plan = {
+    parameters: [{ name: 'base_t', value: '5 mm' }],
+    steps: ['Set the size'],
+    tools: ['set_parameter', 'get_model_summary'],
+    assertions: [],
+  };
+  const replies = [{ pieces: ['Here is the plan.'], calls: [call('submit_plan', plan)] }, BUILDING, { pieces: ['Set.'] }];
+  await page.evaluate((all) => all.forEach((reply) => window.__acwMockCore?.scriptReply(reply)), replies);
+  await box(page).fill('Make the base 5 mm.');
+  await box(page).press('Enter');
+  const card = messages(page).nth(1).getByRole('region', { name: 'Plan from the assistant' });
+  await expect(card).toContainText('base_t = 5 mm');
+  await expect(card.getByRole('list', { name: 'Done when' })).toHaveCount(0);
+  await card.getByRole('button', { name: 'Edit' }).click();
+  await card.getByRole('textbox', { name: 'Step 1' }).fill('Set the thickness of the base');
+  await card.getByRole('button', { name: 'Approve and build' }).click();
+  await expect(card).toContainText('Waits for your decision');
+  await expect(card).toContainText('Set the thickness of the base');
+  expect(errors).toEqual([]);
+});
+
 test('a plan is approved from the palette, and a rejected build keeps nothing (F-204, F-205, NF-20)', async ({
   page,
 }) => {

@@ -46,6 +46,7 @@ use crate::registry::Executor;
 use crate::tools::Call;
 use crate::tools::apply_calibration::SizeMeasure;
 use crate::tools::set_target::{SetTargetInput, TargetMeasure};
+use crate::tools::submit_plan::SubmitPlanInput;
 
 /// The catalog the app shares with the tools: it writes a new one whenever
 /// the library's printers, materials or calibrations change.
@@ -202,11 +203,8 @@ pub(crate) fn sets_only(
     part: &str,
     planned: Option<&str>,
 ) -> bool {
-    let same = |planned: &str| {
-        let material = input.material.as_deref();
-        material.is_some_and(|set| set.eq_ignore_ascii_case(planned))
-    };
-    if !planned.is_some_and(same)
+    if planned.is_none()
+        || input.material.as_deref() != planned
         || input.refresh == Some(true)
         || input.follow_default == Some(true)
     {
@@ -228,6 +226,35 @@ pub(crate) fn sets_only(
             && nozzle
             && tip.is_none_or(|tip: NozzleMaterial| tip == has.nozzle.material)
     })
+}
+
+/// Refuses a `plan` with a material that is not in the user's library, as
+/// `set_target` would: no build could meet it. One that the part is made of
+/// already may have gone from there.
+pub(crate) fn known_materials(
+    plan: &SubmitPlanInput,
+    model: &ProjectState,
+    materials: &[Material],
+) -> Result<(), ToolError> {
+    for (i, a) in plan.assertions.iter().enumerate() {
+        let (Some(part), Some(id)) = (&a.part, &a.material) else {
+            continue;
+        };
+        let of_part = || made_for(model, part.as_str()).and_then(|(_, target)| target.ok());
+        if materials.iter().all(|m| m.id != *id)
+            && of_part().is_none_or(|target| target.material.id != *id)
+        {
+            let ids: Vec<&str> = materials.iter().map(|m| m.id.as_str()).collect();
+            return Err(ToolError::invalid(
+                format!("assertions[{i}].material"),
+                format!(
+                    "there is no material {id:?}; the materials are {}",
+                    ids.join(", ")
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `set_target@1`, pinning from `catalog`. Its result and its errors quote

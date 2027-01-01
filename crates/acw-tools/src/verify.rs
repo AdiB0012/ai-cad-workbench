@@ -183,6 +183,23 @@ pub struct Verdict {
     pub checks: Vec<Check>,
 }
 
+impl Check {
+    /// A key size that waited for a later stage, once there is none: nothing
+    /// uses it, so its slider moves nothing.
+    pub fn left_unused(&mut self) {
+        let Some(name) = self.size() else {
+            return;
+        };
+        self.detail = Some(unused_for_good(&format!("nothing uses {name}")));
+        self.status = Status::Warned;
+    }
+}
+
+/// What a key size gets that nothing uses in the end.
+fn unused_for_good(who: &str) -> String {
+    format!("{who}, so changing it moves nothing")
+}
+
 impl Verdict {
     /// Every assertion was measured and holds: the result is done, also with a
     /// warning.
@@ -356,17 +373,15 @@ fn key_size(
             Unused::Fails => (
                 Status::Failed,
                 format!(
-                    "{who}, so changing it moves nothing: write the sizes of the features with it"
+                    "{}: write the sizes of the features with it",
+                    unused_for_good(&who)
                 ),
             ),
             Unused::Waits => (
                 Status::Pending,
                 format!("{who} yet: the later stages have to"),
             ),
-            Unused::Warns => (
-                Status::Warned,
-                format!("{who}, so changing it moves nothing"),
-            ),
+            Unused::Warns => (Status::Warned, unused_for_good(&who)),
         };
         return Check::new(&id, status, measured, Some(detail));
     }
@@ -870,7 +885,7 @@ fn fits_target(
     // What the plan has it printed in is set by a step of the build (F-800).
     let set = target.material.id.as_str();
     if let Some(planned) = a.material.as_deref()
-        && !planned.eq_ignore_ascii_case(set)
+        && planned != set
     {
         let status = match depth {
             Depth::Quick => Status::Pending,

@@ -23,7 +23,7 @@
   import type { Actions } from '../lib/actions';
   import { shown as written } from '../lib/assembly';
   import { componentTitle } from '../lib/component-text';
-  import { onlySetsSizes, withoutSize } from '../lib/plan-size';
+  import { withoutSize } from '../lib/plan-size';
   import type {
     ChatCorrection,
     ChatPlan,
@@ -144,7 +144,8 @@
 
   /** Whether the edit keeps `submit_plan`'s rules the card can break; the core checks them all. */
   function keepsRules(input: PlanInput): boolean {
-    const proves = input.assertions.length > 0 || onlySetsSizes(input);
+    // A plan that only sets sizes has its sizes checked (F-215).
+    const proves = input.assertions.length > 0 || (input.parameters?.length ?? 0) > 0;
     return input.steps.length > 0 && input.steps.every((s) => s.trim().length >= 3) && proves;
   }
 

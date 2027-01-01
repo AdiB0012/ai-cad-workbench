@@ -721,6 +721,11 @@ impl Conversation {
             if let Some(card) = card
                 && matches!(card.state, PlanState::Review | PlanState::Running)
             {
+                // No stage is to come that could use a size any more.
+                let checks = card.verdict.iter_mut().flat_map(|v| &mut v.checks);
+                checks
+                    .filter(|c| c.status == Status::Pending)
+                    .for_each(Check::left_unused);
                 card.state = state;
                 self.plan_changed(reply);
             }
@@ -916,10 +921,7 @@ impl Conversation {
         if let Some(card) = built {
             let sound = is_sound(card);
             let checks = card.verdict.iter().flat_map(|verdict| &verdict.checks);
-            let used: Vec<Check> = checks
-                .filter(|c| c.status == Status::Passed && c.size().is_some())
-                .cloned()
-                .collect();
+            let used: Vec<Check> = checks.filter(|c| c.size().is_some()).cloned().collect();
             let end = host.mark();
             let stage = self.stage_mut(n)?;
             stage.state = StageState::Built;
@@ -1004,7 +1006,9 @@ impl Conversation {
     }
 
     /// Puts what was measured of the key sizes that waited on the cards of
-    /// the stages that set them.
+    /// the stages that set them, so that none of them waits any more. A size
+    /// that cannot be changed is a warning there: the stage that is the first
+    /// to use it was measured with it, and has the failure on its own card.
     fn settle_sizes(&mut self, measured: &[Check]) {
         for reply in self.built_cards() {
             let Some(card) = self.plans.iter_mut().find(|p| p.reply == reply) else {
@@ -1013,8 +1017,12 @@ impl Conversation {
             let checks = card.verdict.iter_mut().flat_map(|v| &mut v.checks);
             let mut settled = false;
             for check in checks.filter(|c| c.status == Status::Pending) {
-                if let Some(new) = measured.iter().find(|new| new.id == check.id) {
+                let new = measured.iter().find(|new| new.id == check.id);
+                if let Some(new) = new.filter(|new| new.status != Status::Pending) {
                     *check = new.clone();
+                    if check.status == Status::Failed {
+                        check.status = Status::Warned;
+                    }
                     settled = true;
                 }
             }
@@ -1043,12 +1051,7 @@ impl Conversation {
         }
         let waiting = self.sizes_waiting();
         if !waiting.is_empty() {
-            let mut left = host.sizes(&waiting, Depth::Full);
-            for check in left.iter_mut().filter(|c| c.status == Status::Failed) {
-                // The stage that uses it was measured with it, and has the
-                // failure on its own card.
-                check.status = Status::Warned;
-            }
+            let left = host.sizes(&waiting, Depth::Full);
             self.settle_sizes(&left);
         }
         let card = self.plans.iter().find(|p| p.reply == plan);

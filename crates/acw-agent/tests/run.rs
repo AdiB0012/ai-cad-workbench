@@ -462,6 +462,59 @@ fn the_sizes_of_a_stage_wait_for_the_later_ones() {
     assert!(stages.iter().all(|stage| stage.sound));
 }
 
+/// A size that cannot be changed is the failure of the stage that is the first
+/// to use it. The stages that do not need that one go on.
+#[test]
+fn a_size_that_stays_stuck_fails_one_stage() {
+    let mut run = Script::trailer();
+    run.says(&[("submit_plan", plan_with_sizes("axle", &["bed_width"]))]);
+    run.says(&[("create_part", json!({ "part": "axle" }))]);
+    run.says(&[]);
+    run.host.stuck = vec!["bed_width"];
+    run.says(&[("submit_plan", stage_plan("frame"))]);
+    let frame = json!({ "part": "frame", "size": "bed_width" });
+    run.says(&[("create_part", frame)]);
+    // It tries as often as it may, and leaves it.
+    while run.states()[1] == Working {
+        run.says(&[]);
+    }
+    assert_eq!(run.states()[1], Built);
+    assert_eq!(size_on(&run, 0, "bed_width"), Some(Status::Warned));
+    assert_eq!(size_on(&run, 1, "bed_width"), Some(Status::Failed));
+
+    // The bed stands on the frame, and the hitch does not.
+    run.builds("hitch");
+    assert_eq!(run.states()[2..], [LeftOut, Built]);
+    assert_eq!(size_on(&run, 3, "bed_width"), None);
+    let stages = &run.chat.runs()[0].stages;
+    assert!(stages[0].sound && !stages[1].sound && stages[3].sound);
+}
+
+/// A run that is decided before its last stage has no later one either: what
+/// waited for it says so.
+#[test]
+fn no_size_waits_after_a_run_is_decided() {
+    let mut run = Script::trailer();
+    run.says(&[("submit_plan", plan_with_sizes("axle", &["bed_width"]))]);
+    run.says(&[("create_part", json!({ "part": "axle" }))]);
+    run.says(&[]);
+    run.says(&[("submit_plan", stage_plan("frame"))]);
+    run.ends(Outcome::Stopped(Cause::User));
+    assert_eq!(size_on(&run, 0, "bed_width"), Some(Status::Pending));
+    run.chat.decide_run(&[0]).unwrap();
+    assert_eq!(size_on(&run, 0, "bed_width"), Some(Status::Warned));
+    let plan = run.chat.runs()[0].stages[0].plan;
+    let card = run.chat.plans().iter().find(|p| Some(p.reply) == plan);
+    let checks = &card.unwrap().verdict.as_ref().unwrap().checks;
+    let said = checks
+        .iter()
+        .find_map(|c| c.size().and(c.detail.as_deref()));
+    assert_eq!(
+        said,
+        Some("nothing uses bed_width, so changing it moves nothing")
+    );
+}
+
 /// F-102: nothing comes after the last stage, so a size it sets itself and
 /// does not use fails there.
 #[test]

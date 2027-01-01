@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { PlanInput } from './core';
-import { onlySetsSizes, withoutSize } from './plan-size';
+import { withoutSize } from './plan-size';
 
 const plan: PlanInput = {
   parameters: [
@@ -36,12 +36,4 @@ test('a size that is taken out leaves its number where the plan used it (F-204)'
 
 test('a plan without the size stays as it is', () => {
   expect(withoutSize(plan, 'width')).toBe(plan);
-});
-
-test('a plan that only sets sizes needs no other check', () => {
-  expect(onlySetsSizes({ ...plan, tools: ['set_parameter@1'] })).toBe(true);
-  expect(onlySetsSizes(plan)).toBe(false);
-  expect(onlySetsSizes({ ...plan, tools: [] })).toBe(false);
-  expect(onlySetsSizes({ ...plan, tools: ['set_parameter', 'create_part'] })).toBe(false);
-  expect(onlySetsSizes({ ...plan, parameters: [], tools: ['set_parameter'] })).toBe(false);
 });

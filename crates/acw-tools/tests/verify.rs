@@ -1000,7 +1000,7 @@ fn a_plan_names_the_material_of_a_part_the_build_makes() {
                              "material": material }]
         }))
     };
-    let plan = planned("ASA");
+    let plan = planned("asa");
     let check = |path: &mut CommandPath, depth| path.verify(&plan, depth, None).checks[0].clone();
     assert_eq!(check(&mut path, Depth::Quick).status, Status::Pending);
     let failed = check(&mut path, Depth::Full);
@@ -1008,7 +1008,7 @@ fn a_plan_names_the_material_of_a_part_the_build_makes() {
         (failed.status, failed.detail.as_deref()),
         (
             Status::Failed,
-            Some("it is set to pla, and the plan says ASA: set_target sets it")
+            Some("it is set to pla, and the plan says asa: set_target sets it")
         )
     );
 
@@ -1060,6 +1060,36 @@ fn a_plan_names_the_material_of_a_part_the_build_makes() {
         &planned("petg"),
         &json!({ "part": "plate", "material": "petg" })
     ));
+}
+
+/// F-502: no build could meet a material that is not in the library, so the
+/// plan hears of it before anybody approves it.
+#[test]
+fn a_plan_names_a_material_of_the_library() {
+    let kernel = Kernel::default();
+    let mut path = made_for_a_p1s(&kernel);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Plan);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    let mut submit = |material: &str| {
+        let plan = json!({
+            "steps": ["A plate"],
+            "assertions": [
+                { "id": "sound", "kind": "checks_pass", "part": "plate" },
+                { "id": "fits", "kind": "fits_target", "part": "plate", "material": material }
+            ]
+        });
+        path.call(&agent, request("submit_plan", &plan), &mut log)
+            .error
+    };
+    assert!(submit("asa").is_none());
+    for unknown in ["ASA", "abs-cf"] {
+        let err = submit(unknown).unwrap();
+        assert_eq!(err.field.as_deref(), Some("assertions[1].material"));
+        let said = format!("there is no material \"{unknown}\"; the materials are ");
+        assert!(err.message.starts_with(&said), "{}", err.message);
+        assert!(err.message.contains("asa, "), "{}", err.message);
+    }
 }
 
 #[test]

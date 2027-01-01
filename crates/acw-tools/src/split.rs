@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use acw_checks::orientation::Lying;
 use acw_core::pieces::{self, Joined, MOST_CUTS, NUMBER, PIECE, PieceOf, SPLIT, Split};
-use acw_core::{ChangeSet, Dimension, ProjectState, Why};
+use acw_core::{ChangeSet, Dimension, ProjectState, Why, display, names};
 use acw_print::VolumeVerdict;
 use acw_rules::orientation::Axis;
 use serde::Serialize;
@@ -815,24 +815,11 @@ fn ids(
     new: &[keep::New],
 ) -> Result<Vec<String>, ToolError> {
     let part = input.part.as_str();
-    let free = |id: &str| pieces::whole(model, id) == Some(part) || model.part(id).is_none();
     if let Some(given) = &input.pieces {
         let given: Vec<&str> = given.iter().map(Id::as_str).collect();
-        if given.len() != new.len() {
-            let message = format!(
-                "the cuts make {} pieces and {} ids are given: give one for each, in order along \
-                 the part, or none",
-                new.len(),
-                given.len()
-            );
-            return Err(invalid("pieces", message).in_part(part));
-        }
-        if let Some((n, id)) = given.iter().enumerate().find(|(_, id)| !free(id)) {
-            let message = format!("there is a part {id:?} already");
-            return Err(invalid(format!("pieces[{n}]"), message).at_reference(*id));
-        }
-        return Ok(given.into_iter().map(str::to_string).collect());
+        return given_ids(model, part, &given, old, new);
     }
+    let free = |id: &str| pieces::whole(model, id) == Some(part) || model.part(id).is_none();
     let kept = |new: &keep::New| {
         let id = &old[new.was?].id;
         (new.same || !pieces::is_numbered(part, id)).then(|| id.clone())
@@ -853,6 +840,65 @@ fn ids(
     Ok(ids
         .map(|(new, kept)| kept.clone().unwrap_or_else(|| numbered(new.number)))
         .collect())
+}
+
+/// The ids `given` for the `new` pieces of `part`, one for each. No other part
+/// has one of them or is called so, and a piece with a print or a place on a
+/// build plate keeps the id it has: both go by it.
+fn given_ids(
+    model: &ProjectState,
+    part: &str,
+    given: &[&str],
+    old: &[keep::Old],
+    new: &[keep::New],
+) -> Result<Vec<String>, ToolError> {
+    if given.len() != new.len() {
+        let message = format!(
+            "the cuts make {} pieces and {} ids are given: give one for each, in order along the \
+             part, or none",
+            new.len(),
+            given.len()
+        );
+        return Err(invalid("pieces", message).in_part(part));
+    }
+    // What the split made before goes, and its ids and names with it.
+    let mut others = model.clone();
+    let gone = without(ChangeSet::default(), model, &of_the_split(model, part));
+    others.apply(&gone).map_err(from_core)?;
+    let used = |id: &str| {
+        let mut on_plates = model.plates().0.iter().flat_map(|plate| &plate.pieces);
+        model.prints_of(id).next().is_some() || on_plates.any(|piece| piece.part == id)
+    };
+    for (n, (id, new)) in given.iter().zip(new).enumerate() {
+        let refused = |message: String| {
+            Err(invalid(format!("pieces[{n}]"), message)
+                .in_part(part)
+                .at_reference(*id))
+        };
+        if let Some(reason) = names::part_id_problem(id) {
+            return refused(format!("{id:?}: {reason}"));
+        }
+        if others.part(id).is_some() {
+            return refused(format!("there is a part {id:?} already"));
+        }
+        let name = display::from_id(id);
+        if let Some(other) = display::taken(&others, id, &name) {
+            return refused(format!("part {other:?} is called {name} already"));
+        }
+        let was = new.was.map(|was| old[was].id.as_str());
+        if let Some(own) = was.filter(|own| new.same && own != id && used(own)) {
+            return refused(format!(
+                "this piece is {own}, which has a print or a place on a build plate and keeps \
+                 its id: give it {own:?}, or leave `pieces` out"
+            ));
+        }
+        if was != Some(*id) && old.iter().any(|old| old.id == *id) && used(id) {
+            return refused(format!(
+                "{id:?} is another piece now, which has a print or a place on a build plate"
+            ));
+        }
+    }
+    Ok(given.iter().map(|id| id.to_string()).collect())
 }
 
 /// The id of the joint between the pieces of `part` with these numbers.

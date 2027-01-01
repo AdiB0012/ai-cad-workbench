@@ -220,7 +220,6 @@ import { mockScale, mockVehicle, type MockMeasured } from './mock-scale';
 import { mockBalance, mockNudge, mockSetCable, noBalance } from './mock-balance';
 import { decisionOf } from '../decisions';
 import { DECIDED, mockDecided, mockKept, mockOffer, MockOwn, type MockDecision } from './mock-decisions';
-import { onlySetsSizes } from '../plan-size';
 import { samePlan, whole, type Plan } from '../project-plan';
 import {
   CAPABILITY_NAMES,
@@ -3714,7 +3713,7 @@ export function createMockCore(
     if (plan.steps.length === 0) return 'steps: at least one step';
     const short = plan.steps.findIndex((step) => step.trim().length < 3);
     if (short >= 0) return `steps[${short}]: at least 3 characters`;
-    if (plan.assertions.length === 0 && !onlySetsSizes(plan)) return 'assertions: at least one assertion has to prove the result';
+    if (plan.assertions.length === 0 && !plan.parameters?.length) return 'assertions: at least one assertion has to prove the result';
     const guessed = plan.assertions.findIndex(
       (a) => a.kind === 'hole' && a.hole_kind !== 'plain' && (a.min_mm ?? a.max_mm) !== undefined,
     );

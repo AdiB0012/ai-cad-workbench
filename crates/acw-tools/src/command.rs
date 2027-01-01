@@ -2071,7 +2071,8 @@ impl CommandPath {
     /// Whether the user's approval of `plan` is the click for `tool` with
     /// `input` (F-209): it sets a part that the open workspace made to the
     /// material the plan has for it, and changes nothing else. A part the user
-    /// had before, the project's own target and any other choice wait.
+    /// had before, a piece of one, the project's own target and any other
+    /// choice wait.
     pub fn is_approved(&self, plan: &SubmitPlanInput, tool: &str, input: &Value) -> bool {
         let agent = Context::agent(crate::Phase::Act);
         let Ok(checked) = self.registry.check(&agent, tool, input) else {
@@ -2084,7 +2085,10 @@ impl CommandPath {
         self.turn.is_some()
             && input.part.as_ref().is_some_and(|part| {
                 let part = part.as_str();
-                crate::delete::only_in(open, part, kept)
+                let whole = acw_core::pieces::whole(open, part);
+                let made = |part| crate::delete::only_in(open, part, kept);
+                made(part)
+                    && whole.is_none_or(made)
                     && crate::target::sets_only(input, open, part, plan.material_of(part))
             })
     }
@@ -2570,6 +2574,7 @@ impl Executor for Routed<'_> {
                 let library = self.core.components();
                 let gate = &mut self.gate.borrow_mut();
                 crate::verify::there_to_measure(input, model)?;
+                crate::target::known_materials(input, model, &self.core.materials())?;
                 let unknown = crate::layout::go_together(input, gate, model, &library)?;
                 let mut outcome = self.core.run(call, ctx, model)?;
                 outcome.warnings.extend(unknown);
