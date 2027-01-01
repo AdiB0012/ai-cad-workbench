@@ -95,6 +95,22 @@ pub(crate) fn times(entries: &[Entry]) -> Times {
     Times { calls, standing }
 }
 
+/// The refusal that came again most often and still stood at the end of a
+/// turn: the tool, and its message. `entries` as for [`times`].
+pub(crate) fn last(entries: &[Entry]) -> Option<(&str, &str)> {
+    let counts = times(entries).calls;
+    let calls = entries.last()?.calls.iter().zip(counts);
+    let refused = calls.filter(|(_, times)| *times > 0);
+    let (called, _) = refused.max_by_key(|(_, times)| *times)?;
+    let Ran::Answered(envelope) = &called.ran else {
+        return None;
+    };
+    Some((
+        tool_name(&called.call.name),
+        envelope["error"]["message"].as_str()?,
+    ))
+}
+
 /// What a model reads after a refusal that came `times` times.
 pub(crate) fn hint(called: &Called, times: u32) -> Option<String> {
     if times < HINT_AT {

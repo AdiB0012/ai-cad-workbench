@@ -3747,6 +3747,8 @@ export interface ChatMessage {
   asks_stages: boolean;
   /** What the app told the assistant with the message, such as the changes it tried after a failed print (F-907). */
   facts: string | null;
+  /** The user let the build of this plan go on with it, by the reply that proposed the plan (F-209); the app wrote the text. */
+  goes_on: number | null;
 }
 
 /** The user's approval of a plan card. */
@@ -3806,7 +3808,8 @@ export interface PlanPick {
 }
 
 /** Where a stage of a run stands. `asked`: it waits for the user's answer. `left_out`: it needs a stage that is not there. */
-export type StageState = 'waiting' | 'working' | 'asked' | 'built' | 'failed' | 'left_out' | 'accepted' | 'rejected';
+/** `paused`: it stopped before its end, and waits for the user with what it built, if anything (F-209). */
+export type StageState = 'waiting' | 'working' | 'asked' | 'built' | 'paused' | 'failed' | 'left_out' | 'accepted' | 'rejected';
 
 /** A stage of a run, as the assistant works through it (F-215). */
 export interface RunStage {
@@ -3822,10 +3825,16 @@ export interface RunStage {
   to_confirm: boolean;
   questions: ChatQuestion[];
   answers: ChatAnswer[];
-  failure: 'limit' | 'cut_off' | 'no_plan' | null;
-  /** The stages built before it that it cannot stay without, by their places, while the run waits. */
+  /** Why it could not be built, or not to its end: also of one the user kept as it was. */
+  failure: 'limit' | 'cut_off' | 'no_plan' | 'stopped' | null;
+  /** The user can keep it: it is built, or stopped with something built. */
+  can_keep: boolean;
+  /** The stages it cannot stay without, by their places, while the run waits. */
   rests_on: number[];
 }
+
+/** Why a build or a run stopped before its end: at the user's word, without an answer from the provider, at a limit, since a reply was cut off, or since the project closed (F-209). */
+export type PauseReason = 'stopped' | 'failed' | 'limit' | 'cut_off' | 'closed';
 
 /** A plan the assistant works through alone, stage by stage (F-215). */
 export interface ChatRun {
@@ -3834,7 +3843,7 @@ export interface ChatRun {
   /** `lost`: the project closed before the user decided. `outdated`: and its files are other ones now than its stages were built on. */
   state: 'working' | 'waiting' | 'decided' | 'lost' | 'outdated';
   /** Why it waits though stages are left. `failed`: the provider did. `closed`: the project closed while a stage was under way. */
-  pause: 'stopped' | 'failed' | 'limit' | 'closed' | null;
+  pause: Exclude<PauseReason, 'cut_off'> | null;
   limit: ChatReached | null;
   limits: RunLimits;
   tokens: number;
@@ -3939,6 +3948,8 @@ export interface Verdict {
  * message, is being built, waits for the user's Accept or Reject, or ended.
  * `unchanged`: the build left the model as it was, such as one that only
  * exports a part, so nothing waited for the user (F-205).
+ * `review`: the change waits for the user, also what a build made that
+ * stopped before its end: then `pause` says why (F-209).
  * `lost`: the project closed before the user accepted the change (D-11).
  * `running`: its stages are built one after the other (F-215).
  */
@@ -3988,8 +3999,12 @@ export interface ChatPlan {
   raises: PlanRaises | null;
   /** How the card proposes to build it, while it waits for approval (F-215). */
   picks: PlanPick | null;
-  /** The last Verify of the build, with the corrections the user said yes to. */
+  /** The last Verify of the build, with the corrections the user said yes to. Of one that stopped before its end: how the checks stood then. */
   verdict: Verdict | null;
+  /** Why the build stopped before its end, also once the user decided on what it made; `null` for one that came to it (F-209). */
+  pause: PauseReason | null;
+  /** The limit it stopped at, if it was one. */
+  limit: ChatReached | null;
   /** The checks of the plan the assistant says were wrong, once the build waits for the user, who decides on each (F-204). */
   corrections: ChatCorrection[];
   /** How many times Verify measured the build. */
@@ -4742,8 +4757,8 @@ export interface Commands {
   chat_run: { args: { plan: number; edited: PlanInput | null; limits: RunLimits }; result: Applied };
   /** Answers what a stage of the run asked, one answer each; `null` takes the default (F-203, F-215). */
   chat_run_answer: { args: { stage: number; answers: (string | null)[] }; result: Applied };
-  /** Lets the run that waits go on (F-215). */
-  chat_run_go_on: { args: NoArgs; result: Applied };
+  /** Lets what waits go on: the run (F-215), or the build that stopped before its end (F-209). */
+  chat_go_on: { args: NoArgs; result: Applied };
   /** Keeps the stages of the run that waits, each as an undo step, and rejects the others (F-205, F-215). `chat_reject` rejects them all. */
   chat_run_accept: { args: { stages: ChosenStage[] }; result: Applied };
   /** Says how the assistant builds plans from now on, and keeps it in the settings (F-215). */
@@ -4977,7 +4992,7 @@ export type ChangeCommand =
   | 'chat_ask_stages'
   | 'chat_run'
   | 'chat_run_answer'
-  | 'chat_run_go_on'
+  | 'chat_go_on'
   | 'chat_run_accept'
   | 'chat_mode'
   | 'chat_new'

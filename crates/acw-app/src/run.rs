@@ -2,6 +2,8 @@
 //! came to, what it asks, and which stages go together when the user accepts
 //! some of them (F-205).
 
+use std::collections::BTreeSet;
+
 use acw_agent::run::{
     Asked, Failure as StageFailure, Pause, Run, RunLimits, RunState, Stage, StageState,
 };
@@ -12,7 +14,7 @@ use acw_tools::project_plan::PlanAnswer;
 use acw_tools::verify::Verdict;
 use serde::{Deserialize, Serialize};
 
-use crate::chat::{AnswerView, QuestionView, ReachedView, answer, question, reached};
+use crate::chat::{AnswerView, QuestionView, ReachedView, answer, paused, question};
 
 /// How the card of a plan that waits proposes to build it, and why (F-215).
 /// The user may choose the other way there.
@@ -101,37 +103,58 @@ pub struct StageView {
     pub to_confirm: bool,
     pub questions: Vec<QuestionView>,
     pub answers: Vec<AnswerView>,
+    /// Why it could not be built, or not to its end.
     pub failure: Option<StageFailure>,
-    /// The stages built before it that it cannot stay without, by their
-    /// places, while the run waits for the user's word.
+    /// The user can accept it: it is built, or stopped with something built.
+    pub can_keep: bool,
+    /// The stages it cannot stay without, by their places, while the run
+    /// waits for the user's word.
     pub rests_on: Vec<usize>,
 }
 
-/// For each stage of a run, those built before it that it cannot stay
-/// without, directly or through another.
+/// For each stage of a run, the other ones it cannot stay without, directly
+/// or through another. They were built before it, but for one that went on
+/// after later stages were built and may now rest on those.
 pub type Ties = Vec<Vec<usize>>;
 
 /// The ties of the run that waits, from what is staged on `path`. A stage
 /// that built nothing has none.
 pub fn ties(run: &Run, path: &CommandPath) -> Ties {
-    let mut ties: Ties = vec![Vec::new(); run.stages.len()];
-    let built = run.built_in_order();
-    let calls: Vec<_> = built.iter().map(|&n| run.stages[n].calls.clone()).collect();
+    let pieces = run.pieces_in_order();
+    let calls: Vec<_> = pieces.iter().map(|(_, calls)| calls.clone()).collect();
     let Ok(staged) = path.stages(&calls) else {
         // The core still refuses a choice that does not build.
-        return ties;
+        return vec![Vec::new(); run.stages.len()];
     };
-    for (at, stage) in staged.iter().enumerate() {
-        let mut on: Vec<usize> = Vec::new();
-        for (earlier, _) in &stage.rests_on {
-            on.push(built[*earlier]);
-            on.extend(&ties[built[*earlier]]);
-        }
-        on.sort_unstable();
-        on.dedup();
-        ties[built[at]] = on;
+    let mut on: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); run.stages.len()];
+    for ((n, _), piece) in pieces.iter().zip(&staged) {
+        on[*n].extend(piece.rests_on.iter().map(|(earlier, _)| pieces[*earlier].0));
     }
-    ties
+    through(on)
+}
+
+/// `on` with what each rests on through another, and none on itself.
+fn through(mut on: Vec<BTreeSet<usize>>) -> Ties {
+    // Each pass goes one stage further, and there are not more of them.
+    for _ in 0..on.len() {
+        for n in 0..on.len() {
+            let further: Vec<usize> = on[n].iter().flat_map(|&at| on[at].clone()).collect();
+            on[n].extend(further);
+        }
+    }
+    let alone = |(n, on): (usize, BTreeSet<usize>)| on.into_iter().filter(|&at| at != n).collect();
+    on.into_iter().enumerate().map(alone).collect()
+}
+
+/// Why a run, or a build, waits before its end, by the window's name for it.
+pub fn why(pause: &Pause) -> &'static str {
+    match pause {
+        Pause::Stopped => "stopped",
+        Pause::Failed => "failed",
+        Pause::Limit(_) => "limit",
+        Pause::CutOff => "cut_off",
+        Pause::Closed => "closed",
+    }
 }
 
 /// The run `run` of `chat` for the window; `ties` are those of the one that
@@ -146,16 +169,8 @@ pub fn view(run: &Run, chat: &Conversation, ties: &Ties) -> RunView {
     RunView {
         plan: run.plan,
         state: run.state,
-        pause: run.pause.map(|pause| match pause {
-            Pause::Stopped => "stopped",
-            Pause::Failed => "failed",
-            Pause::Limit(_) => "limit",
-            Pause::Closed => "closed",
-        }),
-        limit: match &run.pause {
-            Some(Pause::Limit(limit)) => Some(reached(limit)),
-            _ => None,
-        },
+        pause: run.pause.as_ref().map(why),
+        limit: run.pause.as_ref().and_then(paused),
         limits: run.limits,
         tokens: run.tokens,
         cost_usd: run.cost_usd,
@@ -175,6 +190,7 @@ pub fn view(run: &Run, chat: &Conversation, ties: &Ties) -> RunView {
                 questions: stage.questions.iter().map(question).collect(),
                 answers: stage.answers.iter().map(answer).collect(),
                 failure: stage.failure,
+                can_keep: run.built().any(|built| built == n),
                 rests_on: match ties.get(n) {
                     Some(on) if waits => on.clone(),
                     _ => Vec::new(),
@@ -238,6 +254,36 @@ pub fn plan_answers(run: &Run, n: usize) -> Vec<PlanAnswer> {
             question: given.question.clone(),
             answer: given.answer.clone(),
         })
+        .collect()
+}
+
+/// The undo steps of the stages `chosen` of `run`, in the order they were
+/// built (F-205). A stage that went on after others were built has a step for
+/// each piece, numbered in its name, since those of the others lie between
+/// them. One that changed nothing has nothing to undo either.
+pub fn steps(run: &Run, chosen: &[Chosen]) -> Vec<acw_tools::Stage> {
+    let pieces = run.pieces_in_order();
+    let mut done = vec![0; run.stages.len()];
+    let steps = pieces.iter().filter_map(|(n, calls)| {
+        let one = chosen.iter().find(|one| one.stage == *n)?;
+        let all = pieces.iter().filter(|(of, _)| of == n).count();
+        done[*n] += 1;
+        Some(acw_tools::Stage {
+            label: match all {
+                1 => one.label.clone(),
+                _ => format!("{} ({}/{all})", one.label, done[*n]),
+            },
+            calls: calls.clone(),
+            // With the first: an undo takes the last step back first.
+            answers: match done[*n] {
+                1 => plan_answers(run, *n),
+                _ => Vec::new(),
+            },
+        })
+    });
+    let steps = steps.collect::<Vec<_>>().into_iter();
+    steps
+        .filter(|step| !step.calls.is_empty() || !step.answers.is_empty())
         .collect()
 }
 

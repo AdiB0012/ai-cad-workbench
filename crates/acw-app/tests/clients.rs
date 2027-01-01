@@ -292,6 +292,62 @@ fn a_program_designs_a_part_to_verify_under_the_users_approval() {
     );
 }
 
+/// ACW-172, ACW-277: a program's build that reached a limit waits with what
+/// it made. The program hears so, goes on once the user lets it, and hears
+/// what was kept (F-209, F-310).
+#[test]
+fn a_program_hears_what_was_kept_of_a_build_that_stopped() {
+    let run = app(None);
+    run.switch_on();
+    let wrong = json!({ "name": "rib_t", "value": "3 apples", "intent": "The rib" });
+    for goes_on in [true, false] {
+        let mut claude = run.connect("claude-code");
+        claude.run("start_work", json!({ "task": "A mount" }));
+        let submitted = claude.call("submit_plan", plan());
+        let chat = run.waits_for("approval");
+        let card = chat["plans"].as_array().unwrap().last().unwrap()["reply"].clone();
+        run.invoke("chat_approve", json!({ "plan": card, "edited": null }))
+            .unwrap();
+        claude.answer(submitted);
+        let name = if goes_on { "base_t" } else { "top_t" };
+        let size = json!({ "name": name, "value": "3 mm", "intent": "A size" });
+        assert!(!claude.run("set_parameter", size).is_error);
+        for _ in 0..4 {
+            assert!(claude.run("set_parameter", wrong.clone()).is_error);
+        }
+        let last = claude.call("set_parameter", wrong.clone());
+        run.waits_for("review");
+        if goes_on {
+            run.invoke("chat_go_on", json!({})).unwrap();
+            let heard = claude.answer(last);
+            for said in [
+                "lets the build of this plan go on",
+                "Do not send that call again",
+            ] {
+                assert!(heard.text().contains(said), "{said}: {heard:?}");
+            }
+            let finished = claude.call("finish_work", json!({ "message": "It stands." }));
+            run.waits_for("review");
+            run.invoke("chat_accept", json!({ "label": "The mount" }))
+                .unwrap();
+            let done = claude.answer(finished);
+            assert!(done.text().contains("The user accepted the change"));
+        } else {
+            run.invoke("chat_accept", json!({ "label": "The top" }))
+                .unwrap();
+            let heard = claude.answer(last);
+            for said in [
+                "The user kept what the build had made",
+                "do not call it done",
+            ] {
+                assert!(heard.text().contains(said), "{said}: {heard:?}");
+            }
+        }
+    }
+    let slices = run.slices();
+    assert_eq!(slices["history"]["undo"], json!(["The top", "The mount"]));
+}
+
 /// NF-12: nobody knows what a program from outside has read, so what
 /// leaves the project waits for the user's click, also without a plan.
 #[test]

@@ -139,11 +139,13 @@ pub(crate) fn waits_for_the_user(check: &Check, corrected: &[Check]) -> bool {
 }
 
 /// Leaves in `corrections` those the user can decide on after `verdict`: the
-/// plan's own check fails, and the correction holds.
+/// plan's own check fails, and the correction holds. A check that a stop left
+/// open failed when its correction was proposed, and was not measured since.
 pub(crate) fn settle(corrections: &mut Vec<Correction>, verdict: &Verdict) {
+    let stays = |c: &Check| matches!(c.status, Status::Failed | Status::Pending);
     corrections.retain(|correction| {
         let mut own = verdict.checks.iter().filter(|c| c.id == correction.id());
-        correction.holds() && own.any(|c| c.status == Status::Failed)
+        correction.holds() && own.any(stays)
     });
 }
 

@@ -295,6 +295,13 @@ pub fn measure(assertions: &[Assertion], state: &ProjectState, gate: &mut Gate) 
         .collect()
 }
 
+/// The checks of the key sizes of `plan` on a build that is not done: each is
+/// open, since it takes rebuilds to try one.
+pub fn sizes_to_try(plan: &SubmitPlanInput) -> impl Iterator<Item = Check> + '_ {
+    plan.key_sizes()
+        .map(|p| Check::new(&format!("{SIZE}{}", p.name), Status::Pending, None, None))
+}
+
 /// The key sizes `names` that the earlier stages of a run set for the later
 /// ones (F-215): one check for each, in their order. A later stage may have
 /// given one another value, so it is not held against a plan. One that nothing

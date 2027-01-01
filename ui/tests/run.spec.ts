@@ -251,7 +251,7 @@ test('an answer after a stop waits for Go on, and a check to correct leaves its 
   const stages = run(page).getByRole('list', { name: 'Stages' }).locator(':scope > li');
   await expect(stages.nth(0)).toHaveAttribute('data-state', 'waiting');
   await expect(run(page).getByRole('status')).toHaveText('Stopped, and waits for you');
-  expect(await sent(page, 'chat_run_go_on')).toEqual([]);
+  expect(await sent(page, 'chat_go_on')).toEqual([]);
 
   // The clamp uses the base, which was built before it.
   await script(page, { ...sets('boss_d', '9 mm'), stage: { rests_on: ['base'] } }, sets('mount_h', '45 mm'));
@@ -281,6 +281,50 @@ test('a run that reaches its limit says which, and waits with what is built', as
   await expect(run(page).getByRole('note')).toHaveText(/it has used the 6\.00 US dollars you gave it/);
   await expect(run(page).getByRole('button', { name: 'Go on' })).toBeEnabled();
   await expect(run(page).getByRole('button', { name: 'Accept 1 of 1' })).toBeEnabled();
+});
+
+test('a stage at its limit waits with what it built, and goes on before the stages that need it', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  await planned(
+    page,
+    PLAN,
+    { ...sets('base_t', '6 mm'), limit: { limit: 'repeated', allowed: 5, used: 5 } },
+    sets('boss_d', '9 mm'),
+  );
+  await plans(page).getByRole('button', { name: 'Approve and start' }).click();
+  await expect(run(page).getByRole('status')).toHaveText('Waits for your review');
+  const stages = run(page).getByRole('list', { name: 'Stages' }).locator(':scope > li');
+  await expect(stages.nth(0)).toHaveAttribute('data-state', 'paused');
+  await expect(stages.nth(0)).toContainText('Begun, not finished: it reached a limit for one request');
+  // The ribs stand on the base: they wait with it, and are not left out.
+  await expect(stages.nth(1)).toHaveAttribute('data-state', 'waiting');
+  await expect(stages.nth(2)).toHaveAttribute('data-state', 'built');
+  const ticks = run(page).getByRole('checkbox');
+  await expect(ticks).toHaveCount(2);
+  await expect(ticks.nth(0)).not.toBeChecked();
+  await expect(run(page).getByRole('button', { name: 'Accept 1 of 2' })).toBeEnabled();
+  await expect(run(page)).toContainText('Go on finishes what was begun.');
+
+  await script(page, sets('base_t', '7 mm'), sets('mount_h', '45 mm'));
+  await run(page).getByRole('button', { name: 'Go on' }).click();
+  await expect(run(page).getByRole('button', { name: 'Accept 3 of 3' })).toBeEnabled();
+  await expect(assistant(page).getByRole('heading', { name: 'Stage 1 of 3, continued: A thicker base' })).toBeVisible();
+  await expect(run(page).getByRole('button', { name: 'Go on' })).toHaveCount(0);
+  expect(await sent(page, 'chat_go_on')).toEqual([{}]);
+  expect(errors).toEqual([]);
+});
+
+test('a stage kept before it was finished still says so', async ({ page }) => {
+  await openGearbox(page);
+  await planned(page, PLAN, { ...sets('base_t', '6 mm'), stage: { state: 'paused', failure: 'cut_off' } }, sets('boss_d', '9 mm'));
+  await plans(page).getByRole('button', { name: 'Approve and start' }).click();
+  const stages = run(page).getByRole('list', { name: 'Stages' }).locator(':scope > li');
+  await expect(stages.nth(0)).toContainText('Begun, not finished: the model’s reply was cut off');
+  await run(page).getByRole('checkbox').nth(0).check();
+  await run(page).getByRole('button', { name: 'Accept 2 of 2' }).click();
+  await expect(run(page).getByRole('status')).toHaveText('Finished: you kept 2 of 3 stages');
+  await expect(stages.nth(0)).toContainText('Kept as it was, not finished');
+  await expect(stages.nth(1)).toHaveAttribute('data-state', 'left_out');
 });
 
 test('an answer the user types stays while the assistant goes on, and starts its stage in turn', async ({ page }) => {

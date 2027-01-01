@@ -16,8 +16,12 @@
 //!   so do the stages that need it. The others go on. An open question of the
 //!   project plan ([`Asked`]) holds every stage whose parts wait for it, and
 //!   one of them asks it.
-//! - A stage that fails, or reaches a limit of its own, is taken back whole.
-//!   The stages that need it are left out.
+//! - A stage that stops before its end, such as at a limit of its own, keeps
+//!   what it built and waits for the user, who lets it go on, keeps it or
+//!   rejects it. The stages that need it wait with it, and the others go on
+//!   ([`StageState::Paused`]).
+//! - A stage the model has no plan for is over. The stages that need it are
+//!   left out.
 //! - The run waits for the user when nothing is left to do, when they stop
 //!   it, when it reaches a limit of its own, and when the provider fails.
 //! - It waits for them too once the project is opened again after it closed
@@ -103,6 +107,10 @@ pub enum StageState {
     Working,
     /// It asked the user something first.
     Asked,
+    /// It stopped before its end, at a limit of its own or with the run. What
+    /// it built stays, and it waits for the user to let it go on, or to keep
+    /// that or not ([`Stage::failure`] says why it stopped).
+    Paused,
     /// Built and measured: it waits for the user's word.
     Built,
     /// It could not be built: nothing of it was kept.
@@ -113,7 +121,7 @@ pub enum StageState {
     Rejected,
 }
 
-/// Why a stage could not be built.
+/// Why a stage could not be built, or not to its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Failure {
@@ -123,6 +131,8 @@ pub enum Failure {
     CutOff,
     /// The model gave no plan for it.
     NoPlan,
+    /// The run stopped in the middle of it: [`Run::pause`] said why.
+    Stopped,
 }
 
 /// One stage of a run.
@@ -141,6 +151,9 @@ pub struct Stage {
     pub plan: Option<u64>,
     /// The calls of the staged workspace that are its own.
     pub calls: Range<usize>,
+    /// Its own calls before those, when it went on after other stages had
+    /// been built: in their order, none empty. The first are where it began.
+    pub earlier: Vec<Range<usize>>,
     /// Every check of its plan held, or failed only where a correction of it
     /// holds and waits for the user (AD-18). Another stage builds on nothing
     /// less.
@@ -149,25 +162,43 @@ pub struct Stage {
     pub questions: Vec<Question>,
     /// What the user answered.
     pub answers: Vec<Answer>,
+    /// Why it could not be built, or not to its end.
     pub failure: Option<Failure>,
+    /// The user lets it go on, and it has not had its turn yet.
+    pub(crate) goes_on: bool,
 }
 
 impl Stage {
     fn is_built(&self) -> bool {
         matches!(self.state, StageState::Built | StageState::Accepted)
     }
+
+    /// Its calls of the staged workspace, in their order. One that went on
+    /// after others were built has them in several pieces.
+    pub fn pieces(&self) -> impl Iterator<Item = &Range<usize>> {
+        let last = Some(&self.calls).filter(|calls| self.earlier.is_empty() || !calls.is_empty());
+        self.earlier.iter().chain(last)
+    }
+
+    /// It changed something that is staged.
+    pub(crate) fn has_work(&self) -> bool {
+        self.pieces().any(|calls| !calls.is_empty())
+    }
 }
 
-/// Why a run waits for the user before all of its stages had their turn.
+/// Why a run waits for the user before all of its stages had their turn, or
+/// a build before it came to its end ([`Plan::pause`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Pause {
     /// The user stopped it.
     Stopped,
-    /// It reached one of its own limits, or the provider's budget for the
-    /// month.
+    /// It reached one of its limits, or the provider's budget for the month.
     Limit(Reached),
     /// The provider failed: the last reply says how.
     Failed,
+    /// The model's reply was cut off at its token limit. It stops a build
+    /// alone: a run goes on without the stage.
+    CutOff,
     /// The project closed while a stage worked.
     Closed,
 }
@@ -229,10 +260,12 @@ impl Run {
                 state: StageState::Waiting,
                 plan: None,
                 calls: 0..0,
+                earlier: Vec::new(),
                 sound: false,
                 questions: Vec::new(),
                 answers: Vec::new(),
                 failure: None,
+                goes_on: false,
             })
             .collect();
         let mut stages: Vec<Stage> = stages;
@@ -304,19 +337,29 @@ impl Run {
         its.filter_map(|asked| Some((asked.id()?, asked.answer.as_ref()?)))
     }
 
-    /// The stage that can start now, by its place.
+    /// The stage that can start now, by its place. One that goes on comes
+    /// first, while it is the last that was built.
     fn next(&self) -> Option<usize> {
-        let mut stages = self.stages.iter().enumerate();
-        let next = stages.find(|(n, stage)| {
-            stage.state == StageState::Waiting
-                && !self.is_held(*n)
-                && stage.needs.iter().all(|&at| {
-                    self.stages
-                        .get(at)
-                        .is_some_and(|need| need.is_built() && need.sound)
-                })
-        });
-        next.map(|(n, _)| n)
+        let goes_on = |stage: &Stage| stage.state == StageState::Paused && stage.goes_on;
+        self.stages.iter().position(goes_on).or_else(|| {
+            let mut stages = self.stages.iter().enumerate();
+            let next = stages.find(|(n, stage)| {
+                stage.state == StageState::Waiting
+                    && !self.is_held(*n)
+                    && stage.needs.iter().all(|&at| {
+                        self.stages
+                            .get(at)
+                            .is_some_and(|need| need.is_built() && need.sound)
+                    })
+            });
+            next.map(|(n, _)| n)
+        })
+    }
+
+    /// The stages that stopped before their end and wait for the user.
+    fn paused(&self) -> impl Iterator<Item = &Stage> {
+        let stages = self.stages.iter();
+        stages.filter(|stage| stage.state == StageState::Paused)
     }
 
     /// Leaves out each stage that waits for one that will not be there. A
@@ -328,7 +371,10 @@ impl Run {
                 self.stages.get(*at).is_none_or(|need| match need.state {
                     StageState::Failed | StageState::LeftOut | StageState::Rejected => true,
                     StageState::Built | StageState::Accepted => !need.sound,
-                    StageState::Waiting | StageState::Working | StageState::Asked => false,
+                    StageState::Waiting
+                    | StageState::Working
+                    | StageState::Asked
+                    | StageState::Paused => false,
                 })
             };
             let waits = matches!(
@@ -344,22 +390,29 @@ impl Run {
 
     /// Whether "Go on" has a stage to start.
     pub fn can_go_on(&self) -> bool {
-        self.state == RunState::Waiting && self.next().is_some()
+        let starts = self.next().is_some() || self.paused().next().is_some();
+        self.state == RunState::Waiting && starts
     }
 
-    /// The stages the user can accept, by their places: those that changed
-    /// something.
+    /// The stages the user can accept, by their places: those that are built,
+    /// and those that stopped with something built.
     pub fn built(&self) -> impl Iterator<Item = usize> {
         let stages = self.stages.iter().enumerate();
-        stages.filter_map(|(n, s)| (s.state == StageState::Built).then_some(n))
+        stages.filter_map(|(n, stage)| {
+            let paused = stage.state == StageState::Paused && stage.has_work();
+            (stage.state == StageState::Built || paused).then_some(n)
+        })
     }
 
-    /// The same stages in the order they were built in. One that waited for
-    /// an answer comes after later ones that did not.
-    pub fn built_in_order(&self) -> Vec<usize> {
-        let mut built: Vec<usize> = self.built().collect();
-        built.sort_by_key(|&n| (self.stages[n].calls.start, self.stages[n].calls.end));
-        built
+    /// The calls of these stages in the order they were made, each with the
+    /// place of its stage. One that waited for an answer comes after later
+    /// stages that did not, and one that went on after others were built is
+    /// there more than once.
+    pub fn pieces_in_order(&self) -> Vec<(usize, Range<usize>)> {
+        let of = |n: usize| self.stages[n].pieces().map(move |calls| (n, calls.clone()));
+        let mut pieces: Vec<_> = self.built().flat_map(of).collect();
+        pieces.sort_by_key(|(_, calls)| (calls.start, calls.end));
+        pieces
     }
 
     /// Whether it has used what the user allows it.
@@ -386,6 +439,10 @@ impl Run {
         );
         for (n, stage) in self.stages.iter().enumerate() {
             let came = match stage.state {
+                StageState::Accepted if stage.failure.is_some() => {
+                    "begun, and the user kept what was built of it: that is in the model, and the \
+                     rest is not built"
+                }
                 StageState::Accepted => "built, and the user accepted it: it is in the model",
                 StageState::Rejected => "built, and the user rejected it: it is not in the model",
                 StageState::Failed => "could not be built",
@@ -395,7 +452,10 @@ impl Run {
                      the model"
                 }
                 StageState::Built => "built: the user has not decided on it",
-                StageState::Waiting | StageState::Working | StageState::LeftOut => "not built",
+                StageState::Waiting
+                | StageState::Working
+                | StageState::Paused
+                | StageState::LeftOut => "not built",
             };
             text.push_str(&format!("\n{}. {} {came}.", n + 1, stage.id));
         }
@@ -524,7 +584,8 @@ impl Conversation {
         match (self.entries[at].stage, self.stage) {
             (None, _) => true,
             (Some(_), None) => false,
-            (Some(_), Some(_)) => at >= self.stage_from,
+            // Other stages may have been built before it went on.
+            (Some(of), Some(now)) => of == now && at >= self.stage_from,
         }
     }
 
@@ -645,10 +706,10 @@ impl Conversation {
         Ok(self.resume(host))
     }
 
-    /// The user lets a run that waits go on: with the stage it was stopped
-    /// in, or the next one. It has the approved minutes anew, and once the
-    /// approved sum is used up, that sum once more. `None` when it waits
-    /// again at once.
+    /// The user lets a run that waits go on: with the stages that stopped
+    /// before their end, or the next one. It has the approved minutes anew,
+    /// and once the approved sum is used up, that sum once more. `None` when
+    /// it waits again at once.
     pub fn go_on(
         &mut self,
         host: &mut impl Host,
@@ -665,6 +726,11 @@ impl Conversation {
             // The last reply may have cost more than was left.
             let used = run.cost_usd.unwrap_or(0.0);
             run.limits.cost_usd = used + run.approved.cost_usd;
+        }
+        if let Some(run) = self.run_mut() {
+            for stage in &mut run.stages {
+                stage.goes_on = stage.state == StageState::Paused;
+            }
         }
         Ok(self.resume(host))
     }
@@ -695,11 +761,18 @@ impl Conversation {
         };
         let mut cards = Vec::new();
         for (n, stage) in run.stages.iter_mut().enumerate() {
+            let built = match stage.state {
+                StageState::Built => true,
+                StageState::Paused => stage.has_work(),
+                _ => false,
+            };
             let (state, card) = match stage.state {
-                StageState::Built if accepted.contains(&n) => {
-                    (StageState::Accepted, PlanState::Accepted)
+                _ if built && accepted.contains(&n) => (StageState::Accepted, PlanState::Accepted),
+                _ if built => (StageState::Rejected, PlanState::Rejected),
+                StageState::Paused => {
+                    stage.state = StageState::Failed;
+                    continue;
                 }
-                StageState::Built => (StageState::Rejected, PlanState::Rejected),
                 StageState::Waiting | StageState::Asked => {
                     stage.state = StageState::LeftOut;
                     continue;
@@ -721,11 +794,14 @@ impl Conversation {
             if let Some(card) = card
                 && matches!(card.state, PlanState::Review | PlanState::Running)
             {
-                // No stage is to come that could use a size any more.
-                let checks = card.verdict.iter_mut().flat_map(|v| &mut v.checks);
-                checks
-                    .filter(|c| c.status == Status::Pending)
-                    .for_each(Check::left_unused);
+                // No stage is to come that could use a size any more. What a
+                // build that stopped had not come to stays open.
+                if card.pause.is_none() {
+                    let checks = card.verdict.iter_mut().flat_map(|v| &mut v.checks);
+                    checks
+                        .filter(|c| c.status == Status::Pending)
+                        .for_each(Check::left_unused);
+                }
                 card.state = state;
                 self.plan_changed(reply);
             }
@@ -753,12 +829,12 @@ impl Conversation {
                 self.end_run(Some(pause), host);
                 return None;
             }
-            // What the user decided stays as it was when the run started.
-            if let Some(mut summary) = host.summary() {
-                if let Some(before) = self.summary.take() {
-                    summary.memory = before.memory;
+            self.take_summary(host);
+            if self.stage_mut(n)?.has_work() {
+                if let Some(started) = self.stage_goes_on(n, clicked, host) {
+                    return Some(started);
                 }
-                self.summary = Some(summary);
+                continue;
             }
             let from = host.mark();
             let run = self.run()?;
@@ -776,6 +852,11 @@ impl Conversation {
             };
             let mut entry = Entry::new(self.next_id, Role::User);
             entry.text = brief(run, n, &self.sizes_waiting());
+            if let Some(why) = self.stopped_at(of).map(|at| self.why_stopped(at)) {
+                entry.text.push_str(&format!(
+                    "\nYou tried this stage before, and nothing was built. {why}"
+                ));
+            }
             entry.answers = answers;
             entry.stage = Some(of);
             self.next_id += 1;
@@ -783,6 +864,8 @@ impl Conversation {
             stage.state = StageState::Working;
             stage.calls = from..from;
             stage.plan = None;
+            stage.failure = None;
+            stage.goes_on = false;
             self.stage = Some(of);
             self.stage_from = self.entries.len();
             self.turn_base = from;
@@ -799,6 +882,78 @@ impl Conversation {
             stage.state = StageState::Failed;
             stage.failure = Some(Failure::Limit);
         }
+    }
+
+    /// The last reply of the stage `of`, when it stopped there before its end
+    /// and the user lets it start anew.
+    fn stopped_at(&self, of: StageOf) -> Option<usize> {
+        let stage = self.run()?.stages.get(of.stage)?;
+        stage.failure.filter(|_| stage.goes_on)?;
+        let last = |e: &Entry| e.stage == Some(of) && e.role == Role::Assistant;
+        self.entries.iter().rposition(last)
+    }
+
+    /// Lets the build of the stage `n` go on that stopped before its end
+    /// (F-209), as [`Conversation::go_on_build`] does for a build alone. Its
+    /// calls follow on those it made, or are another piece of its own where
+    /// other stages were built since. `None` when its request does not fit the
+    /// model's window: then it waits as before, and its card says so.
+    fn stage_goes_on(
+        &mut self,
+        n: usize,
+        clicked: bool,
+        host: &mut impl Host,
+    ) -> Option<(u64, ChatRequest)> {
+        let mark = host.mark();
+        let run = self.run()?.plan;
+        let of = StageOf { run, stage: n };
+        let stage = self.stage_mut(n)?;
+        stage.goes_on = false;
+        let plan = stage.plan?;
+        let before = self.clone();
+        let stage = self.stage_mut(n)?;
+        stage.state = StageState::Working;
+        stage.failure = None;
+        if stage.calls.end != mark {
+            if !stage.calls.is_empty() {
+                stage.earlier.push(stage.calls.clone());
+            }
+            stage.calls = mark..mark;
+        }
+        self.turn_base = stage.calls.start;
+        let mut entry = self.going_on(plan);
+        entry.stage = Some(of);
+        // The note that started the stage, and what it said since.
+        let starts = |e: &Entry| {
+            e.stage == Some(of)
+                && e.role == Role::User
+                && e.approval.is_none()
+                && e.goes_on.is_none()
+        };
+        let starts = self.entries.iter().rposition(starts);
+        self.stage = Some(of);
+        self.stage_from = starts.unwrap_or(self.entries.len());
+        if clicked {
+            self.chain = entry.id;
+        }
+        if let Some(started) = self.start_turn_of(entry, Phase::Act, clicked) {
+            self.left = None;
+            return Some(started);
+        }
+        let reached = self.reached(Limit::Window);
+        *self = before;
+        if let Some(card) = self.plans.iter_mut().find(|p| p.reply == plan) {
+            card.pause = Some(Pause::Limit(reached));
+            self.plan_changed(plan);
+        }
+        None
+    }
+
+    /// The calls the stage under way made before others were built, when it
+    /// went on after them. None for a build alone.
+    pub(crate) fn earlier_pieces(&self) -> &[Range<usize>] {
+        let stage = self.stage.and_then(|of| self.run()?.stages.get(of.stage));
+        stage.map_or(&[], |stage| &stage.earlier)
     }
 
     /// The turn of a stage ended with the reply `id`, or waits: what the
@@ -900,8 +1055,8 @@ impl Conversation {
         self.start_turn_of(entry, Phase::Act, false)
     }
 
-    /// The stage `n` ended with the reply `id`: built, or taken back. Answers
-    /// why the run stops there, if it does.
+    /// The stage `n` ended with the reply `id`: built, or stopped before its
+    /// end. Answers why the run stops there, if it does.
     fn stage_ended(&mut self, n: usize, id: u64, host: &mut impl Host) -> Option<Pause> {
         let entry = self.entries.iter().find(|e| e.id == id);
         let (state, limit) = entry.map_or((State::Done, None), |e| (e.state, e.limit));
@@ -917,7 +1072,9 @@ impl Conversation {
         };
         let plan = self.stage_mut(n)?.plan;
         let card = plan.and_then(|plan| self.plans.iter().find(|p| p.reply == plan));
-        let built = card.filter(|c| matches!(c.state, PlanState::Review | PlanState::Unchanged));
+        let ended = card.filter(|c| matches!(c.state, PlanState::Review | PlanState::Unchanged));
+        let kept = ended.is_some();
+        let built = ended.filter(|card| card.pause.is_none());
         if let Some(card) = built {
             let sound = is_sound(card);
             let checks = card.verdict.iter().flat_map(|verdict| &verdict.checks);
@@ -930,24 +1087,27 @@ impl Conversation {
             self.settle_sizes(&used);
             return pause;
         }
-        let from = self.stage_mut(n)?.calls.start;
-        if host.mark() != from {
-            // What cannot be taken back belongs to no stage, so the user
-            // accepts none of it.
-            host.back_to(&self.context(), from);
-        }
-        let failure = match (pause, state) {
-            (Some(_), _) => None,
+        let stopped = match (pause, state) {
+            (Some(_), _) => Some(Failure::Stopped),
             (None, State::Limit) => Some(Failure::Limit),
             (None, State::CutOff) => Some(Failure::CutOff),
-            (None, _) => Some(Failure::NoPlan),
+            (None, _) => None,
         };
+        let end = host.mark();
+        let from = self.stage_mut(n)?.calls.start;
+        if !kept && end != from {
+            // It changed nothing in the end: no stage has these calls.
+            host.back_to(&self.context(), from);
+        }
         let stage = self.stage_mut(n)?;
-        stage.failure = failure;
-        // One the run was stopped in starts again when it goes on.
-        stage.state = match failure {
-            Some(_) => StageState::Failed,
-            None => StageState::Waiting,
+        stage.sound = false;
+        stage.calls.end = if kept { end.max(from) } else { from };
+        (stage.state, stage.failure) = match stopped {
+            // With nothing built it starts anew once the run goes on.
+            Some(Failure::Stopped) if !kept => (StageState::Waiting, None),
+            // The stages that need it wait with it for the user.
+            Some(why) => (StageState::Paused, Some(why)),
+            None => (StageState::Failed, Some(Failure::NoPlan)),
         };
         pause
     }
@@ -957,7 +1117,10 @@ impl Conversation {
     pub(crate) fn depth(&self) -> Depth {
         let to_come = |run: &Run| {
             let mut stages = run.stages.iter();
-            stages.any(|s| matches!(s.state, StageState::Waiting | StageState::Asked))
+            stages.any(|s| {
+                let waits = matches!(s.state, StageState::Waiting | StageState::Asked);
+                waits || s.state == StageState::Paused
+            })
         };
         match self.stage.and(self.run()) {
             Some(run) if to_come(run) => Depth::Stage,
@@ -965,12 +1128,14 @@ impl Conversation {
         }
     }
 
-    /// The cards of the stages that are built, in the plan's order.
+    /// The cards of the stages that are built, in the plan's order. One that
+    /// stopped before its end is measured anew when it goes on.
     fn built_cards(&self) -> Vec<u64> {
         let Some(run) = self.run() else {
             return Vec::new();
         };
-        run.built().filter_map(|n| run.stages[n].plan).collect()
+        let built = run.stages.iter().filter(|s| s.state == StageState::Built);
+        built.filter_map(|stage| stage.plan).collect()
     }
 
     /// The key sizes the built stages set and nothing uses yet, by name.
@@ -1044,7 +1209,8 @@ impl Conversation {
         run.pause = pause;
         let (plan, built) = (run.plan, run.built().next().is_some());
         // A plan with a piece still to come would fail for that alone.
-        let to_come = run.stages.iter().any(|s| s.state == StageState::Asked);
+        let to_come = |s: &Stage| matches!(s.state, StageState::Asked | StageState::Paused);
+        let to_come = run.stages.iter().any(to_come);
         self.waiting = Some(Waiting::Run);
         if pause.is_some() || to_come || !built || host.stopped().is_some() {
             return;
@@ -1169,6 +1335,12 @@ fn brief(run: &Run, n: usize, sizes: &[String]) -> String {
     if !to_come.is_empty() {
         text.push_str(&format!(
             "\nStill to come, and not yours to build now: {to_come}."
+        ));
+    }
+    let begun = named(|stage| stage.state == StageState::Paused);
+    if !begun.is_empty() {
+        text.push_str(&format!(
+            "\nBegun, and waiting for the user: {begun}. Leave their parts as they are."
         ));
     }
     let gone = named(|stage| matches!(stage.state, StageState::Failed | StageState::LeftOut));

@@ -47,9 +47,9 @@ export function cardAt(chat: ChatView): Map<number, ChatRun> {
 
 /** The stages of `run`, by their places, that go when the one at `n` goes. */
 export const carried = (run: ChatRun, n: number): number[] =>
-  run.stages.flatMap((stage, at) => (stage.state === 'built' && stage.rests_on.includes(n) ? [at] : []));
+  run.stages.flatMap((stage, at) => (stage.can_keep && stage.rests_on.includes(n) ? [at] : []));
 
-/** What is ticked before the user changes it: every stage that is built and whose checks hold, on ones of which the same is true. */
+/** What is ticked before the user changes it: every stage that is built to its end and whose checks hold, on ones of which the same is true. */
 export function ticked(run: ChatRun): Set<number> {
   const good = (at: number): boolean => {
     const stage = run.stages[at];

@@ -751,6 +751,22 @@ impl Harness {
                     break;
                 }
                 Some("review") => {
+                    let stopped = chat
+                        .plans
+                        .iter()
+                        .any(|p| p.state == "review" && p.pause.is_some());
+                    let last = chat.messages.last();
+                    if stopped && last.is_none_or(|m| m.verdict.is_none()) {
+                        // It stopped before Verify: this user keeps nothing of
+                        // a build that is not finished (F-209).
+                        let why = last.and_then(why_ended);
+                        trace.ended = Some(match self.wb.chat_reject(&clock::now()) {
+                            Ok(()) => ended_at(BEFORE_VERIFY, why),
+                            Err(f) => format!("not rejected: {}", f.detail),
+                        });
+                        self.settle();
+                        break;
+                    }
                     trace.corrected = self.say_yes(&chat);
                     let chat = self.wb.snapshot().slices.chat;
                     let plan = chat.plans.iter().rev().find(|p| p.state == "review");
@@ -789,7 +805,7 @@ impl Harness {
                         break;
                     }
                     let stage = if trace.planned {
-                        "the build ended before Verify"
+                        BEFORE_VERIFY
                     } else if round.plans_project {
                         "no project plan"
                     } else if trace.asked == Some(true) {
@@ -797,10 +813,7 @@ impl Harness {
                     } else {
                         "no plan"
                     };
-                    trace.ended = Some(why.map_or_else(
-                        || stage.to_string(),
-                        |why| format!("{stage}: {}", acw_tools::log::redact_text(&why)),
-                    ));
+                    trace.ended = Some(ended_at(stage, why));
                     break;
                 }
             }
@@ -1115,6 +1128,16 @@ fn by_the_model(err: &GatewayError) -> bool {
         GatewayError::Provider { status: 200, .. }
             | GatewayError::Protocol(_)
             | GatewayError::BadCall { .. }
+    )
+}
+
+const BEFORE_VERIFY: &str = "the build ended before Verify";
+
+/// How a round ended that came no further than `stage`, and `why`.
+fn ended_at(stage: &str, why: Option<String>) -> String {
+    why.map_or_else(
+        || stage.to_string(),
+        |why| format!("{stage}: {}", acw_tools::log::redact_text(&why)),
     )
 }
 
