@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { expectReason, open } from './app';
 
 // Assemble mode (F-111, F-117, F-119, AC-19): the parts in their places on
 // the project's skeleton, the forms that change both, and the parts a
@@ -89,6 +89,45 @@ test('Assemble mode shows each part at its places, and Design mode by itself', a
   await expect(canvas(page)).toHaveAttribute('data-skeleton', '0');
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
+});
+
+test('the guides go and come back with one click, and what the user works on stays (F-117)', async ({ page }) => {
+  const { errors } = await assemble(page);
+  const guides = bar(page).getByRole('button', { name: 'Guides' });
+  const legend = page.getByRole('list', { name: 'What the colours mean' });
+  await expect(guides).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas(page)).toHaveAttribute('data-skeleton', '5');
+  await guides.click();
+  await expect(guides).toHaveAttribute('aria-pressed', 'false');
+  await expect(canvas(page)).toHaveAttribute('data-skeleton', '0');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '7');
+  await expect(legend).not.toContainText('Skeleton');
+
+  // The element whose form is open shows by itself, and another mode changes nothing of the switch.
+  await row(page, 'front_axle').click();
+  await expect(canvas(page)).toHaveAttribute('data-skeleton', '1');
+  await page.keyboard.press('Escape');
+  await expect(canvas(page)).toHaveAttribute('data-skeleton', '0');
+  // So does the one a new place is to stand on, as the form has it.
+  await bar(page).getByRole('button', { name: 'Place' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-skeleton', '1');
+  await page.keyboard.press('Escape');
+  await expect(canvas(page)).toHaveAttribute('data-skeleton', '0');
+  await page.keyboard.press('Control+1');
+  await page.keyboard.press('Control+2');
+  await expect(guides).toHaveAttribute('aria-pressed', 'false');
+  await expect(canvas(page)).toHaveAttribute('data-skeleton', '0');
+
+  // The key brings them back. While the parts are apart there are none to switch.
+  await canvas(page).focus();
+  await page.keyboard.press('g');
+  await expect(canvas(page)).toHaveAttribute('data-skeleton', '5');
+  await bar(page).getByRole('button', { name: 'Explode' }).click();
+  await expect(guides).toBeDisabled();
+  await expectReason(guides, 'Put the parts together first. The guides show where they stand.');
+  // Nothing of it reached the project.
+  expect(await sent(page)).toEqual([]);
+  expect(errors).toEqual([]);
 });
 
 test('a longer wheelbase lists the wheels first, then moves them in one undo step', async ({ page }) => {

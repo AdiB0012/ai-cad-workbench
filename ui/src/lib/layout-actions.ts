@@ -1,7 +1,8 @@
 // The actions of Assemble mode (F-111, F-117, F-118): the buttons of its tool
 // bar, the tabs of its panel on the right, and the form of each element,
 // interface, joint, place and parameter the layout hangs on. The palette lists them
-// in every mode, and each one switches to Assemble mode (NF-20).
+// in every mode, and each one switches to Assemble mode (NF-20), but for the
+// guides, which are grey elsewhere since only that mode draws them.
 import type { Actions } from './actions';
 import { ASSEMBLY, layoutParameters, unplaced } from './assembly';
 import type { CoreState } from './core-state.svelte';
@@ -48,6 +49,23 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
       const waits = now?.kind === 'place' && now.place === null && core.skeleton.length === 0;
       view.openLayout({ kind: 'element', name: null, ...(waits ? { then: { ...now } } : {}) });
     },
+  });
+  /** Why the guides cannot be switched now: none would show or go. */
+  const noGuides = (): MessageKey | null => {
+    if (core.project === null) return 'bar.noProject';
+    if (view.mode !== 'assemble') return 'layout.guidesMode';
+    if (core.skeleton.length === 0) return 'layout.noSkeleton';
+    return view.apart === null ? null : 'layout.guidesApart';
+  };
+  actions.register({
+    id: 'layout.guides',
+    label: () => 'layout.guides',
+    title: () => 'layout.guidesTitle',
+    shortcut: 'G',
+    enabled: () => ready() && noGuides() === null,
+    why: noGuides,
+    pressed: () => view.guides,
+    run: () => (view.guides = !view.guides),
   });
   actions.register({
     id: 'layout.scale',

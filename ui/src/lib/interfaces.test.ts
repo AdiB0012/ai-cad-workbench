@@ -157,6 +157,13 @@ describe('two parts that share an interface (F-118, F-119)', () => {
     expect(skeletonMarks(core, window).at(-1)).toEqual({ frame: { kind: 'point', point: [-75, -10, 26] }, label: 'd', accent: true });
     window.openLayout({ kind: 'element', name: 'deck' });
     expect(names()).toEqual(['deck', 'middle']);
+    // With the guides off, a place on it keeps the element it lies on.
+    window.guides = false;
+    window.openLayout({ kind: 'place', place: null, part: 'mount', face: null, on: 'interface.motor_mount' });
+    expect(names()).toEqual(['deck']);
+    window.openLayout({ kind: 'interface', name: 'motor_mount' });
+    expect(names()).toEqual(['a', 'b', 'c', 'd']);
+    window.guides = true;
   });
 
   it('answers an edit of one hole with both parts, in one step', async () => {

@@ -84,15 +84,16 @@ export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' |
  * parameter the layout hangs on, or the project's scale (F-103).
  * `null` as a name makes a new one. `face` is the face a new place holds
  * the part by, when the user pointed at one. `component` is one of the
- * library that a new place is for, by itself (F-404), and `then` the form
- * that comes back once a new element is there.
+ * library that a new place is for, by itself (F-404), `on` what the form has
+ * the place stand on now, as `standsOn` writes it, and `then` the form that
+ * comes back once a new element is there.
  */
 export type LayoutForm =
   | { kind: 'element'; name: string | null; then?: LayoutForm }
   | { kind: 'interface'; name: string | null }
   | { kind: 'joint'; name: string | null }
   | { kind: 'steering'; name: string | null }
-  | { kind: 'place'; place: string | null; part: string | null; face: string | null; component?: string | null }
+  | { kind: 'place'; place: string | null; part: string | null; face: string | null; component?: string | null; on?: string }
   | { kind: 'parameter'; name: string }
   | { kind: 'scale' };
 
@@ -226,6 +227,8 @@ export class View {
   clash = $state<string | null>(null);
   /** The form Assemble mode has open in the project panel, or `null`. */
   layoutForm = $state<LayoutForm | null>(null);
+  /** Whether Assemble mode draws the whole skeleton over the parts (F-117). It belongs to the window, as the labels on the model do. */
+  guides = $state(true);
   /**
    * How far the parts are apart in Assemble mode's exploded view: a share of
    * their whole way from 0 to 1, or `null` while it is off (F-109). It

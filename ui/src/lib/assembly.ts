@@ -244,7 +244,8 @@ export function placeCall({ part, component, stands, length, place, held, face, 
  * element, in the accent colour too (F-205). The holes of the interface
  * whose form is open are marked by their names, with an arrow where a hook
  * or a tail points (F-118), and so is the axis of the joint `moving`, or the
- * point a ball swings about (F-111).
+ * point a ball swings about (F-111). With the guides off, only what is in
+ * the accent colour is left, and what the place in the open form stands on.
  */
 export function skeletonMarks(core: CoreState, view: View, moving: JointView | null = null): SkeletonMark[] {
   const changes = core.pendingChange?.skeleton ?? [];
@@ -253,10 +254,14 @@ export function skeletonMarks(core: CoreState, view: View, moving: JointView | n
   const shared = form?.kind === 'interface' ? core.interfaces.find(({ name }) => name === form.name) : undefined;
   // The joint's name stands where the element's would, on the same line.
   const named = moving && (moving.input.at as { skeleton?: string } | undefined)?.skeleton;
+  // What a place stands on is an element, or an interface that lies on one.
+  const on = form?.kind === 'place' ? form.on : undefined;
+  const under = core.interfaces.find(({ name }) => INTERFACE + name === on)?.input.on as { skeleton?: string } | undefined;
+  const wanted = (name: string) => view.guides || name === open || name === (under?.skeleton ?? on);
   return [
     ...core.skeleton.flatMap(({ name, frame }) => {
       const change = changes.find((c) => c.name === name);
-      return frame ? [{ frame, label: change?.after || name === named ? null : name, accent: open === name }] : [];
+      return frame && wanted(name) ? [{ frame, label: change?.after || name === named ? null : name, accent: open === name }] : [];
     }),
     ...changes.flatMap(({ name, after }) => (after ? [{ frame: after, label: name, accent: true }] : [])),
     ...(moving?.axle ? [{ frame: axleFrame(moving.kind, moving.axle), label: moving.joint, accent: true }] : []),
