@@ -46,6 +46,14 @@ const LABEL: &str = "filament.toml";
 /// library stands more; the bound catches a typing error.
 pub const MAX_TEMPERATURE_C: f64 = 400.0;
 
+/// How far a soft ring may be stretched to sit on something, as a share of
+/// its own width, as for an O-ring: "between 1%-5% with 2% as the ideal", and
+/// more than 5 % "will cause accelerated aging and cross section reduction"
+/// (Apple Rubber, "Seal Design Guide",
+/// <https://applerubber.com/seal-design-guide/oring-basics/dimensional-considerations>,
+/// read 2027-01-01). Nobody was found who publishes it for a printed tyre.
+pub const STRETCHED: f64 = 0.05;
+
 /// What a part has to stand. The order is the one reasons are given in and
 /// values are compared in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -559,6 +567,13 @@ impl FilamentRules {
     pub fn is_flexible(&self, material: &Material) -> bool {
         let filament = self.filament.get(material.fit_key());
         filament.is_some_and(|f| f.stiffness.mpa <= self.limits.flexible.good_mpa)
+    }
+
+    /// Whether a ring of `material` holds on something it is too small for by
+    /// being stretched, such as a tyre on its rim: its bore is `round_mm` wide,
+    /// and `tight_mm` smaller to a side than what is in it.
+    pub fn holds_stretched(&self, material: &Material, round_mm: f64, tight_mm: f64) -> bool {
+        self.is_flexible(material) && 2.0 * tight_mm <= STRETCHED * round_mm
     }
 
     /// `materials`, ranked by how well they stand what is `wanted`, without

@@ -96,8 +96,9 @@ pub use balance::{
 };
 pub use checks::PartChecked;
 pub(crate) use checks::rules;
+pub(crate) use collisions::bends;
 pub(crate) use collisions::components_in;
-pub use collisions::{Collision, Collisions, Meets, NotCompared, Shape, Side, Touch};
+pub use collisions::{Collision, Collisions, Meets, NotCompared, Shape, Side, TakenIn, Touch};
 pub use loops::{links, poses};
 pub use orientation::PartOrientations;
 pub use passing::{OnTheWay, OnTheWays, Passes};

@@ -814,6 +814,89 @@ fn a_drive_shaft_reaches_no_deeper_into_a_differential_in_its_holder() {
     car.run.stop();
 }
 
+/// ACW-275 (F-112): the ready-made tyre is stretched over the ready-made wheel,
+/// which is how it holds. Beside its place, in the chassis or in a stiff
+/// material it is in the way.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_ready_made_tyre_belongs_on_its_wheel() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = Assembly::new(dir.path());
+    for (ready, part) in [("wheel", "rim"), ("tyre", "slick")] {
+        let input = json!({ "ready_part": ready, "part": part });
+        car.edit("add_ready_part", input);
+    }
+    let axle = [90.0, 0.0, 0.0];
+    let found = || {
+        let compared = car.compared();
+        let of = |list: &str| -> Vec<[String; 2]> {
+            let list = compared[list].as_array().unwrap();
+            list.iter().map(names).collect()
+        };
+        (of("findings"), of("touching"))
+    };
+    let on = vec![["rim".to_owned(), "slick".to_owned()]];
+    car.place("rim", "rim", [0.0; 3], axle);
+    car.place("slick", "slick", [0.0; 3], axle);
+    assert_eq!(found(), (vec![], on.clone()));
+    assert_eq!(car.put_together()["findings"], json!([]));
+
+    // The wheel turns in the tyre, and the two share no more than before.
+    car.edit(
+        "set_moving_joint",
+        json!({ "name": "roll", "kind": "revolute", "moves": "rim", "at": { "axis": "Z" },
+                "intent": "The wheel rolls" }),
+    );
+    let done = |slices: &Value| slices["on_the_way"]["state"] == "checked";
+    let way = car.run.wait_for(done)["on_the_way"].clone();
+    assert_eq!(way["moving_count"], 1, "{way}");
+    assert_eq!(way["findings"], json!([]), "{way}");
+    assert_eq!(way["not_compared"], json!([]), "{way}");
+    // Nothing takes the tyre along when the wheel is steered, and that is said.
+    car.edit(
+        "set_moving_joint",
+        json!({ "name": "roll", "kind": "revolute", "moves": "rim", "at": { "axis": "Y" },
+                "range_deg": [-20, 20], "intent": "The wheel is steered" }),
+    );
+    let left = |slices: &Value| {
+        let way = &slices["on_the_way"];
+        way["state"] == "checked" && way["not_compared"] != json!([])
+    };
+    let way = car.run.wait_for(left)["on_the_way"].clone();
+    assert_eq!(way["not_compared"][0]["places"], json!(["rim", "slick"]));
+
+    // 2 mm along the axle and 2 mm to the side.
+    for at in [[0.0, 2.0, 0.0], [0.0, -2.0, 0.0], [2.0, 0.0, 0.0]] {
+        car.place("slick", "slick", at, axle);
+        assert_eq!(found(), (on.clone(), vec![]), "{at:?}");
+    }
+    car.place("slick", "slick", [0.0; 3], axle);
+    assert_eq!(found(), (vec![], on.clone()));
+
+    // A wider rim takes its tyre along, and one that is made tighter by hand
+    // still holds.
+    for (size, value) in [("rim_rim_d", "90 mm"), ("slick_grip", "1 mm")] {
+        car.edit("set_parameter", json!({ "name": size, "value": value }));
+        assert_eq!(found(), (vec![], on.clone()), "{size}");
+    }
+
+    // Its tread is 1 mm deep in a chassis, and on the rim as before.
+    car.part("chassis", rect([0.0, 0.0], [40.0, 60.0]), 5.0);
+    car.place("chassis", "chassis", [0.0, 0.0, -56.0], [0.0; 3]);
+    let (findings, touching) = found();
+    assert_eq!(findings, [["chassis".to_owned(), "slick".to_owned()]]);
+    assert_eq!(touching, on);
+
+    // One of PLA does not go on.
+    car.place("chassis", "chassis", [0.0, 0.0, -90.0], [0.0; 3]);
+    assert_eq!(found(), (vec![], on.clone()));
+    let pla = json!({ "tool": "set_target", "input": { "part": "slick", "material": "pla" },
+                      "label": "A stiff tyre", "confirmed": true });
+    car.run.change("edit_call", pla);
+    assert_eq!(found(), (on, vec![]));
+    car.run.stop();
+}
+
 /// The left side of the car with suspension on its joints, with the steering
 /// in front and the drive shaft at the rear. A push rod, a tie rod and what
 /// slides have no shape: the layout says where they are held.
