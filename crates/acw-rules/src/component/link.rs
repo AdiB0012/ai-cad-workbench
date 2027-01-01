@@ -43,10 +43,10 @@ const RIM_GAP_MM: f64 = 0.5;
 /// Two lengths this near each other are one (mm).
 const SAME_MM: f64 = 1e-6;
 
-/// How much of a differential's length the cup of an output takes at most.
-/// The outputs stand out of the case at both ends, and no maker was found that
-/// publishes how deep their cups are. In more than half of it, two shafts
-/// would leave no room for the gears between them.
+/// How much of a differential's length over both outputs the cup of one takes
+/// at most. The outputs stand out of the case at both ends, and no maker was
+/// found that publishes how deep their cups are. In more than half of it, two
+/// shafts would leave no room for the gears between them.
 const CUP_SHARE: f64 = 0.25;
 
 /// How far the two ends are apart: from the middle of one eye or ball to the
@@ -264,20 +264,31 @@ impl Component {
         Ok(set)
     }
 
+    /// From the one end to the other along its axis, with the shafts that come
+    /// out on both sides, such as the outputs of a differential. One whose
+    /// outputs nobody has measured is as long as that by itself.
+    pub fn over_outputs_mm(&self) -> [f64; 2] {
+        let both = (self.shaft.as_ref()).filter(|shaft| shaft.side == ShaftSide::Both);
+        let out = both.map_or(0.0, |shaft| shaft.length_mm);
+        [0.0 - out, self.envelope.length_mm + out]
+    }
+
     /// Whether it is a differential, and what it shares with the drive shaft
     /// `shaft` is no more than an end of the shaft in the cup of an output,
     /// where it belongs. `at_mm` is the middle of what they share in the
     /// differential's own space, and `at_shaft_mm` in the shaft's.
     pub fn takes_end_of(&self, shaft: &Self, at_mm: [f64; 3], at_shaft_mm: [f64; 3]) -> bool {
-        // What reaches from an end inwards is twice as long as its middle is
-        // deep.
-        let deep = |of: &Self, [_, _, z]: [f64; 3]| 2.0 * z.min(of.envelope.length_mm - z);
-        let most = CUP_SHARE * self.envelope.length_mm + SAME_MM;
+        // The shaft reaches in from the end of the output to the middle of what
+        // they share, and on from there to its own end. The two are not the
+        // same where the rod is thinner than the ends.
+        let from_end = |[low, high]: [f64; 2], [_, _, z]: [f64; 3]| (z - low).min(high - z);
+        let [low, high] = self.over_outputs_mm();
+        let deep =
+            from_end([low, high], at_mm) + from_end([0.0, shaft.envelope.length_mm], at_shaft_mm);
         let shaft_r = shaft.envelope.diameter_mm.map_or(0.0, |d| d / 2.0);
         self.category == Category::Differential
             && shaft.category == Category::DriveShaft
-            && deep(self, at_mm) <= most
-            && deep(shaft, at_shaft_mm) <= most
+            && deep <= CUP_SHARE * (high - low) + SAME_MM
             && at_mm[0].hypot(at_mm[1]) <= shaft_r
     }
 
