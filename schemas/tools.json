@@ -3188,7 +3188,7 @@
           },
           "tool": {
             "$ref": "#/$defs/id",
-            "description": "The helper body, such as a cutter. The boolean uses it up."
+            "description": "Such as a cutter."
           }
         },
         "required": [
@@ -10090,7 +10090,7 @@
           },
           "part": {
             "$ref": "#/$defs/id",
-            "description": "The new part's id, which names its file."
+            "description": "The new part's id."
           }
         },
         "required": [
@@ -10325,8 +10325,7 @@
             "description": "Why it goes."
           },
           "part": {
-            "$ref": "#/$defs/id",
-            "description": "The part to remove, with its file parts/<part>.feat.json."
+            "$ref": "#/$defs/id"
           }
         },
         "required": [
@@ -10706,7 +10705,7 @@
         "F-501"
       ],
       "risk": "safe",
-      "summary": "Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer why.",
+      "summary": "Why a value or a check's limit is what it is (F-208): its reason, rule or fit table, who set it when. Call it before you answer why.",
       "version": 1
     },
     {
@@ -12258,7 +12257,7 @@
               },
               {
                 "const": "inputs",
-                "description": "Also the inputs of each feature, as set_feature takes them.",
+                "description": "Also each feature's inputs, as set_feature takes them.",
                 "type": "string"
               },
               {
@@ -14972,8 +14971,7 @@
             "$ref": "#/$defs/id"
           },
           "to": {
-            "$ref": "#/$defs/id",
-            "description": "The new name."
+            "$ref": "#/$defs/id"
           }
         },
         "required": [
@@ -18124,7 +18122,7 @@
         "additionalProperties": false,
         "properties": {
           "follow_default": {
-            "description": "true: the part drops its own target and follows the project's\ndefault again. Takes a part alone.",
+            "description": "true: the part follows the project's default again. Takes a part\nalone.",
             "type": "boolean"
           },
           "material": {
@@ -18151,7 +18149,7 @@
           },
           "part": {
             "$ref": "#/$defs/id",
-            "description": "The part that gets a target of its own. Without it, the project's\ndefault changes."
+            "description": "The part that gets a target of its own. Default: the project."
           },
           "plate": {
             "description": "The id of one of the printer's plates, such as textured_pei.",
@@ -18162,7 +18160,7 @@
             "type": "string"
           },
           "refresh": {
-            "description": "true: take its printer, material and fit table values from the\nlibrary again, for every part made for it.",
+            "description": "true: take its values from the library again, for every part made for\nit.",
             "type": "boolean"
           }
         },
@@ -18406,6 +18404,13 @@
           },
           "part": {
             "$ref": "#/$defs/id"
+          },
+          "pieces": {
+            "description": "Ids for them, in order along the part. Default: floor_1, floor_2.",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -19053,7 +19058,7 @@
                   "$ref": "#/$defs/id"
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nposition: likewise the middle of its box in the project, at `place`.\nhole: every hole of `feature`, or the one at its point or circle\n`point`, is built, of `hole_kind` and `size` where given. Only a\nplain hole takes min_mm and max_mm, its diameter: the app sizes the\nothers.\nclearance: the shortest distance from face `ref` to face `to`, at\nleast min_mm; no max_mm to the wall or floor of a hole the app\nsizes. axis_distance: as measure does, from the middle of the\nhole whose wall is `ref`.\nfits_target: the part fits its printer. checks_pass: no print\ncheck fails or warns; not where an overhang is meant, as a snap\nhook's barb.\nno_collisions: no placed part, or not `part`, overlaps another or is\nnearer than min_mm. moves_freely: nor while the joints move.\ncan_be_assembled: each can be put in, each screw reached.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nposition: likewise the middle of its box in the project, at `place`.\nhole: every hole of `feature`, or the one at `point`, is built, of\n`hole_kind` and `size` where given. Only a plain one takes min_mm and\nmax_mm, its diameter.\nclearance: from face `ref` to face `to`, at least min_mm; no max_mm to\nthe wall or floor of a hole the app sizes. axis_distance: as measure\ndoes, from the middle of the hole whose wall is `ref`.\nfits_target: the part fits its printer. checks_pass: no print\ncheck fails or warns; not where an overhang is meant, as a snap\nhook's barb.\nno_collisions: no placed part, or not `part`, overlaps another or is\nnearer than min_mm. moves_freely: nor while the joints move.\ncan_be_assembled: each can be put in, each screw reached.",
                   "enum": [
                     "size",
                     "hole",
@@ -19066,6 +19071,10 @@
                     "can_be_assembled",
                     "moves_freely"
                   ],
+                  "type": "string"
+                },
+                "material": {
+                  "description": "fits_target: its material, such as asa. On a new part, set_target then\nneeds no click.",
                   "type": "string"
                 },
                 "max_mm": {
@@ -19087,7 +19096,7 @@
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face it is from, by name or alias. An extrude\n`base` has `base.start` on its sketch's plane, `base.end` at its far\nend and `base.side[e]` for each curve `e`. A rect or slot `e` has\n`base.side[e.south]`, east, north and west, its length running east,\nand `e.south_east` at a round corner; a polygon `e.s1` and so on; a\nwing `e.upper`, `e.lower`. A pocket is an extrude: its floor is its\n`.end`, or `.start` when symmetric. A hole feature `bolt` has\n`bolt[a].wall` at its point `a` and, unless through, a floor\n`bolt[a].floor`, a bearing's `bolt[a].seat` or a nut's `bolt[a].nut`."
+                  "description": "A face by its name or alias. An extrude\n`base` has `base.start` on its sketch's plane, `base.end` at its far\nend and `base.side[e]` for each curve `e`. A rect or slot `e` has\n`base.side[e.south]`, east, north and west, its length running east,\nand `e.south_east` at a round corner; a polygon `e.s1` and so on; a\nwing `e.upper`, `e.lower`. A pocket is an extrude: its floor is its\n`.end`, or `.start` when symmetric. A hole feature `bolt` has\n`bolt[a].wall` at its point `a` and, unless through, a floor\n`bolt[a].floor`, a bearing's `bolt[a].seat` or a nut's `bolt[a].nut`."
                 },
                 "size": {
                   "description": "hole: such as M3 or 608.",
@@ -19172,7 +19181,7 @@
             "type": "array"
           },
           "parameters": {
-            "description": "The key sizes, such as plate_length at 60 mm.",
+            "description": "The key sizes.",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -19285,7 +19294,6 @@
             "type": "array"
           },
           "summary": {
-            "maxLength": 500,
             "type": "string"
           },
           "tools": {
@@ -20139,7 +20147,7 @@
         "F-800"
       ],
       "risk": "safe",
-      "summary": "Which filament suits a part, best first, and why (F-502). Ask it before you plan a part that has something to stand, such as a motor's heat, if the user named no filament. Plan set_target for the one it recommends, and say why.",
+      "summary": "Which filament suits a part, best first, and why (F-502). Ask it before you plan a part that has something to stand, such as a motor's heat, if the user named no filament. Plan the one it recommends as `material`, and say why.",
       "version": 1
     },
     {

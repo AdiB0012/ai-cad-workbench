@@ -742,11 +742,23 @@ pub trait Host {
     /// their order. A correction of the plan's checks is held against the
     /// build with it before the user sees it (AD-18).
     fn measure(&mut self, checks: &[Assertion]) -> Vec<Check>;
+    /// Measures the key sizes `names` that earlier stages of a run set for the
+    /// later ones (F-215): one answer for each, in their order.
+    fn sizes(&mut self, names: &[String], depth: Depth) -> Vec<Check> {
+        let _ = (names, depth);
+        Vec::new()
+    }
     /// Why `call` waits for the user's click before it runs, if it does: a
     /// tool that deletes, overwrites or leaves the project, or one that
     /// acts outside the model after the turn read outside text (F-209,
     /// NF-12).
     fn confirm(&mut self, ctx: &Context, call: &ToolCall) -> Option<Confirm>;
+    /// Whether the user gave that click with `plan`, which they approved: it
+    /// names just what `call` sets on a part the build made (F-209).
+    fn is_approved(&self, plan: &PlanInput, call: &ToolCall) -> bool {
+        let _ = (plan, call);
+        false
+    }
     /// Why the turn was stopped from outside: the user's Stop, or its time
     /// limit. `None` while it runs.
     fn stopped(&self) -> Option<Cause>;
@@ -1681,6 +1693,16 @@ impl Conversation {
         self.plans.last().filter(|p| p.state == PlanState::Building)
     }
 
+    /// The plan the user approved for what is built now. Of a run that is the
+    /// whole plan: the app approves those of its stages (F-215).
+    fn approved(&self) -> Option<&PlanInput> {
+        let card = match self.stage {
+            Some(stage) => self.plans.iter().find(|p| p.reply == stage.run),
+            None => self.building(),
+        };
+        card.map(Plan::current)
+    }
+
     /// The card that is building, to change: it counts as changed.
     fn building_mut(&mut self) -> Option<&mut Plan> {
         let reply = self.building()?.reply;
@@ -2570,7 +2592,12 @@ impl Conversation {
                 (None, None) => {
                     // F-209, NF-12: a call that waits for the user's click
                     // pauses the turn, with the reply's later calls.
-                    if let Some(why) = host.confirm(&context, &call) {
+                    let why = host.confirm(&context, &call);
+                    if why.is_some()
+                        && (self.approved()).is_some_and(|plan| host.is_approved(plan, &call))
+                    {
+                        Ok(true)
+                    } else if let Some(why) = why {
                         self.pending = Some(Pending {
                             reply: id,
                             calls: std::iter::once(call).chain(calls).collect(),
@@ -2579,8 +2606,9 @@ impl Conversation {
                         });
                         self.waiting = Some(Waiting::Confirmation);
                         return Finished::Idle;
+                    } else {
+                        Ok(false)
                     }
-                    Ok(false)
                 }
             };
             // F-212: an offer the user has seen already is not made again.
@@ -2809,7 +2837,8 @@ impl Conversation {
             self.halt(id, cause, host);
             return Finished::Idle;
         }
-        let verdict = host.verify(plan, Depth::Full, None);
+        let mut verdict = host.verify(plan, self.depth(), None);
+        self.measure_sizes(&mut verdict, host);
         let corrected = self.measure_corrections(host);
         // A stop that came while Verify measured may have cut it short.
         if let Some(cause) = host.stopped() {
@@ -4204,6 +4233,10 @@ fn warns(verdict: &Verdict) -> bool {
 }
 
 fn check_line(c: &Check) -> String {
+    // F-215: only once the build is done does a key size of a stage wait.
+    if let (Status::Pending, Some(_), Some(detail)) = (c.status, c.size(), &c.detail) {
+        return format!("{}: waits ({detail})", c.id);
+    }
     let status = match c.status {
         Status::Passed => "passed",
         Status::Failed => "failed",
@@ -5998,7 +6031,7 @@ mod tests {
                 .push((plan.clone(), depth, parts.map(<[String]>::to_vec)));
             match depth {
                 Depth::Quick => verdict(&[("thick", Status::Passed), ("holes", Status::Pending)]),
-                Depth::Full => self.full.remove(0),
+                Depth::Stage | Depth::Full => self.full.remove(0),
             }
         }
 

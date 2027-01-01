@@ -23,7 +23,11 @@ struct Bench {
     staged: Vec<String>,
     /// The parts whose checks fail.
     bad: Vec<&'static str>,
+    /// The sizes that cannot be changed once something uses them.
+    stuck: Vec<&'static str>,
     stop: Option<Cause>,
+    /// The calls that ran with the user's click.
+    clicked: Vec<String>,
     /// The parts each summary showed.
     summaries: Vec<Vec<String>>,
     /// The mark every look and every question about changes went by.
@@ -31,10 +35,17 @@ struct Bench {
 }
 
 impl Host for Bench {
-    fn run(&mut self, _: &Context, call: &ToolCall, _: bool) -> Option<Answered> {
+    fn run(&mut self, _: &Context, call: &ToolCall, confirmed: bool) -> Option<Answered> {
+        if confirmed {
+            self.clicked.push(call.name.clone());
+        }
         let mut envelope = json!({ "ok": true, "measure": {}, "warnings": [], "affected": [] });
         if let Some(part) = call.input["part"].as_str() {
             self.staged.push(part.to_string());
+            // A feature written with a size uses it.
+            if let Some(size) = call.input["size"].as_str() {
+                self.staged.push(format!("uses {size}"));
+            }
             envelope["affected"] = json!([part]);
             envelope["change"] = json!({ "ops": [] });
         }
@@ -46,23 +57,33 @@ impl Host for Bench {
             let part = a.part.as_ref().map_or("", |part| part.as_str());
             match depth {
                 Depth::Quick => Status::Pending,
-                Depth::Full if self.bad.contains(&part) => Status::Failed,
-                Depth::Full if self.staged.iter().any(|made| made == part) => Status::Passed,
-                Depth::Full => Status::Failed,
+                _ if self.bad.contains(&part) => Status::Failed,
+                _ if self.staged.iter().any(|made| made == part) => Status::Passed,
+                _ => Status::Failed,
             }
         };
-        Verdict {
-            checks: plan
-                .assertions
-                .iter()
-                .map(|a| Check {
-                    id: a.id.as_str().into(),
-                    status: status(a),
-                    measured_mm: None,
-                    detail: None,
-                })
-                .collect(),
+        let asserted = plan
+            .assertions
+            .iter()
+            .map(|a| check(a.id.as_str(), status(a)));
+        let mut checks: Vec<Check> = asserted.collect();
+        if depth != Depth::Quick {
+            let sizes = plan.key_sizes();
+            let unused = match depth {
+                Depth::Stage => Status::Pending,
+                _ => Status::Failed,
+            };
+            checks.extend(sizes.map(|p| self.size(p.name.as_str(), unused)));
         }
+        Verdict { checks }
+    }
+
+    fn sizes(&mut self, names: &[String], depth: Depth) -> Vec<Check> {
+        let unused = match depth {
+            Depth::Full => Status::Warned,
+            _ => Status::Pending,
+        };
+        names.iter().map(|name| self.size(name, unused)).collect()
     }
 
     fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
@@ -70,7 +91,15 @@ impl Host for Bench {
     }
 
     fn confirm(&mut self, _: &Context, call: &ToolCall) -> Option<Confirm> {
-        (call.name == "delete_part").then_some(Confirm::Risky)
+        ["delete_part", "set_target"]
+            .contains(&call.name.as_str())
+            .then_some(Confirm::Risky)
+    }
+
+    fn is_approved(&self, plan: &PlanInput, call: &ToolCall) -> bool {
+        let field = |name: &str| call.input[name].as_str();
+        call.name == "set_target"
+            && field("part").is_some_and(|part| plan.material_of(part) == field("material"))
     }
 
     fn stopped(&self) -> Option<Cause> {
@@ -102,6 +131,33 @@ impl Host for Bench {
             features: json!({ "parts": self.staged }),
             ..Summary::default()
         })
+    }
+}
+
+impl Bench {
+    /// As the core's Verify: a size that nothing uses is `unused`.
+    fn size(&self, name: &str, unused: Status) -> Check {
+        let uses = format!("uses {name}");
+        let status = if !self.staged.contains(&uses) {
+            unused
+        } else if self.stuck.contains(&name) {
+            Status::Failed
+        } else {
+            Status::Passed
+        };
+        let mut check = check(&format!("parameters.{name}"), status);
+        check.detail =
+            (status == Status::Pending).then(|| format!("nothing uses {name} yet: a later stage"));
+        check
+    }
+}
+
+fn check(id: &str, status: Status) -> Check {
+    Check {
+        id: id.into(),
+        status,
+        measured_mm: None,
+        detail: None,
     }
 }
 
@@ -337,6 +393,89 @@ fn an_approved_plan_builds_its_stages_one_after_the_other() {
     );
 }
 
+/// The plan of a stage that sets `sizes` beside the part it makes.
+fn plan_with_sizes(part: &str, sizes: &[&str]) -> Value {
+    let mut plan = stage_plan(part);
+    let sizes = sizes
+        .iter()
+        .map(|name| json!({ "name": name, "value": "40 mm" }));
+    plan["parameters"] = sizes.collect();
+    plan
+}
+
+/// How the key size `name` stands on the card of the stage `n`.
+fn size_on(run: &Script, n: usize, name: &str) -> Option<Status> {
+    let plan = run.chat.runs().last().unwrap().stages[n].plan;
+    let card = run.chat.plans().iter().find(|p| Some(p.reply) == plan);
+    let id = format!("parameters.{name}");
+    let checks = &card.unwrap().verdict.as_ref().unwrap().checks;
+    checks.iter().find(|c| c.id == id).map(|c| c.status)
+}
+
+/// F-215, F-102: a stage may set the sizes that only later ones use. They
+/// wait, the stage that uses one is measured with it, and what nothing uses
+/// in the end is a warning that stops no stage.
+#[test]
+fn the_sizes_of_a_stage_wait_for_the_later_ones() {
+    let mut run = Script::trailer();
+    let sizes = ["frame_length", "bed_width", "spare"];
+    run.says(&[("submit_plan", plan_with_sizes("axle", &sizes))]);
+    run.says(&[("create_part", json!({ "part": "axle" }))]);
+    run.says(&[]);
+    assert_eq!(run.states()[..2], [Built, Working], "no repair, no stop");
+    assert!(run.chat.runs()[0].stages[0].sound);
+    for size in sizes {
+        assert_eq!(size_on(&run, 0, size), Some(Status::Pending), "{size}");
+    }
+    let note = run.asked();
+    assert!(
+        note.contains("nothing uses yet: bed_width, frame_length, spare."),
+        "{note}"
+    );
+
+    // The frame is the first to use its length, and has the answer as well.
+    run.says(&[("submit_plan", stage_plan("frame"))]);
+    let frame = json!({ "part": "frame", "size": "frame_length" });
+    run.says(&[("create_part", frame)]);
+    run.says(&[]);
+    assert_eq!(size_on(&run, 0, "frame_length"), Some(Status::Passed));
+    assert_eq!(size_on(&run, 1, "frame_length"), Some(Status::Passed));
+    assert_eq!(size_on(&run, 1, "spare"), None, "not its own");
+    assert!(run.asked().contains("nothing uses yet: bed_width, spare."));
+
+    // A bed that cannot follow its width hears of it while it can mend it.
+    run.host.stuck = vec!["bed_width"];
+    run.says(&[("submit_plan", stage_plan("bed"))]);
+    run.says(&[("create_part", json!({ "part": "bed", "size": "bed_width" }))]);
+    run.says(&[]);
+    assert_eq!(run.states()[2], Working);
+    assert!(run.asked().contains("parameters.bed_width: failed"));
+    run.host.stuck.clear();
+    run.says(&[("create_part", json!({ "part": "bed" }))]);
+    run.says(&[]);
+
+    run.builds("hitch");
+    assert_eq!(run.states(), [Built; 4]);
+    assert_eq!(size_on(&run, 0, "bed_width"), Some(Status::Passed));
+    assert_eq!(size_on(&run, 0, "spare"), Some(Status::Warned));
+    let stages = &run.chat.runs()[0].stages;
+    assert!(stages.iter().all(|stage| stage.sound));
+}
+
+/// F-102: nothing comes after the last stage, so a size it sets itself and
+/// does not use fails there.
+#[test]
+fn the_last_stage_leaves_no_size_to_a_later_one() {
+    let mut run = Script::trailer();
+    run.builds("axle").builds("frame").builds("bed");
+    run.says(&[("submit_plan", plan_with_sizes("hitch", &["ball"]))]);
+    run.says(&[("create_part", json!({ "part": "hitch" }))]);
+    run.says(&[]);
+    assert_eq!(run.states()[3], Working);
+    let text = run.asked();
+    assert!(text.contains("parameters.ball: failed"), "{text}");
+}
+
 /// NF-12, F-209: a stage's plan is approved by the app, and the model hears
 /// that it was not the user. A call that asks for a click still waits for it.
 #[test]
@@ -362,6 +501,51 @@ fn a_stage_has_no_more_rights_than_a_request() {
     run.says(&[("create_part", json!({ "part": "axle" }))]);
     run.says(&[]);
     assert_eq!(run.states()[..2], [Built, Working]);
+}
+
+/// A plan with what the part `part` is printed in.
+fn printed_in(mut plan: Value, part: &str, material: &str) -> Value {
+    let id = format!("{part}_material");
+    let fits = json!({ "id": id, "kind": "fits_target", "part": part, "material": material });
+    plan["assertions"].as_array_mut().unwrap().push(fits);
+    plan
+}
+
+/// F-209, F-215: a material that the plan the user approved names is set
+/// without a click in every stage. One that only a stage's own plan names
+/// waits for it: the app approved that one.
+#[test]
+fn a_material_of_the_approved_plan_needs_no_click() {
+    let set = |part: &str, material: &str| {
+        let input = json!({ "part": part, "material": material });
+        vec![("set_target", input)]
+    };
+    let mut run = Script::planned(&printed_in(trailer(), "frame", "asa"));
+    run.approve(LIMITS, &[]);
+    run.builds("axle");
+    let of_the_stage = printed_in(stage_plan("frame"), "axle", "petg");
+    run.says(&[("submit_plan", of_the_stage)]);
+    run.says(&set("frame", "asa"));
+    assert_eq!(run.chat.waiting(), None);
+    assert_eq!(run.host.clicked, ["set_target"], "as if the user clicked");
+    run.says(&set("axle", "petg"));
+    assert_eq!(run.chat.waiting(), Some(Waiting::Confirmation));
+}
+
+/// The same for a plan that is built in one go, and for what the user changed
+/// in it before they approved it.
+#[test]
+fn the_plan_counts_as_the_user_approved_it() {
+    let plan = printed_in(stage_plan("frame"), "frame", "asa");
+    let edited = printed_in(stage_plan("frame"), "frame", "petg");
+    for (version, waits) in [(None, None), (Some(edited), Some(Waiting::Confirmation))] {
+        let mut build = Script::planned(&plan);
+        let reply = build.chat.plans()[0].reply;
+        let version = version.map(|plan| serde_json::from_value(plan).unwrap());
+        build.next = Some(build.chat.approve(reply, version, vec![]).unwrap());
+        build.says(&[("set_target", json!({ "part": "frame", "material": "asa" }))]);
+        assert_eq!(build.chat.waiting(), waits);
+    }
 }
 
 /// A stage that asks waits, with those that need it. The others go on, and

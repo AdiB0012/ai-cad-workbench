@@ -41,7 +41,7 @@ use crate::tools::split_part::{
     CutAt, CutMade, JointMade, PrintedPiece, SplitMeasure, SplitPartInput, Within,
 };
 use crate::tools::suggest_joints::{JointKind, SuggestJointsInput, Suggested};
-use crate::types::BaseAxis;
+use crate::types::{BaseAxis, Id};
 
 mod keep;
 mod number;
@@ -433,7 +433,7 @@ impl Making<'_> {
         let old = keep::before(self.model, &part);
         let corners = corners(&self.gate.rebuilt(self.model, &part)?.unwrap_or_default());
         let new = keep::matched(&old, &plan.regions, &corners.unwrap_or_default());
-        let ids = ids(self.model, &part, &old, &new);
+        let ids = ids(self.model, self.input, &old, &new)?;
         let mut after = self.model.clone();
         let change = self.cut(plan, written, (&old, &new, &ids), said)?;
         after.apply(&change).map_err(from_core)?;
@@ -804,28 +804,55 @@ impl Made {
     }
 }
 
-/// The ids of the `new` pieces of `part`. One that was there before has its
-/// own, and any other the part's with its number after it, unless another
-/// part is called so.
-fn ids(model: &ProjectState, part: &str, old: &[keep::Old], new: &[keep::New]) -> Vec<String> {
-    let own = |id: &str| pieces::whole(model, id) == Some(part);
-    new.iter()
-        .map(|new| {
-            if let Some(was) = new.was.filter(|_| new.same) {
-                return old[was].id.clone();
-            }
-            let n = new.number;
-            let plain = format!("{part}_{n}");
-            let other = (1..).map(|k| match k {
-                1 => format!("{part}_piece_{n}"),
-                k => format!("{part}_piece_{n}_{k}"),
-            });
-            std::iter::once(plain)
-                .chain(other)
-                .find(|id| own(id) || model.part(id).is_none())
-                .unwrap_or_default()
-        })
-        .collect()
+/// The ids of the `new` pieces of a part: the ones the call gives them, in
+/// its order. Else a piece that was there before has its own, and so has one
+/// that lies where a piece with a name for an id did. Any other has the
+/// part's with its number after it, unless another part is called so.
+fn ids(
+    model: &ProjectState,
+    input: &SplitPartInput,
+    old: &[keep::Old],
+    new: &[keep::New],
+) -> Result<Vec<String>, ToolError> {
+    let part = input.part.as_str();
+    let free = |id: &str| pieces::whole(model, id) == Some(part) || model.part(id).is_none();
+    if let Some(given) = &input.pieces {
+        let given: Vec<&str> = given.iter().map(Id::as_str).collect();
+        if given.len() != new.len() {
+            let message = format!(
+                "the cuts make {} pieces and {} ids are given: give one for each, in order along \
+                 the part, or none",
+                new.len(),
+                given.len()
+            );
+            return Err(invalid("pieces", message).in_part(part));
+        }
+        if let Some((n, id)) = given.iter().enumerate().find(|(_, id)| !free(id)) {
+            let message = format!("there is a part {id:?} already");
+            return Err(invalid(format!("pieces[{n}]"), message).at_reference(*id));
+        }
+        return Ok(given.into_iter().map(str::to_string).collect());
+    }
+    let kept = |new: &keep::New| {
+        let id = &old[new.was?].id;
+        (new.same || !pieces::is_numbered(part, id)).then(|| id.clone())
+    };
+    let kept: Vec<Option<String>> = new.iter().map(kept).collect();
+    let numbered = |n: u32| {
+        let plain = format!("{part}_{n}");
+        let other = (1..).map(|k| match k {
+            1 => format!("{part}_piece_{n}"),
+            k => format!("{part}_piece_{n}_{k}"),
+        });
+        std::iter::once(plain)
+            .chain(other)
+            .find(|id| free(id) && !kept.iter().flatten().any(|kept| kept == id))
+            .unwrap_or_default()
+    };
+    let ids = new.iter().zip(&kept);
+    Ok(ids
+        .map(|(new, kept)| kept.clone().unwrap_or_else(|| numbered(new.number)))
+        .collect())
 }
 
 /// The id of the joint between the pieces of `part` with these numbers.

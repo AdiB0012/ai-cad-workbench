@@ -1671,7 +1671,7 @@
         "core",
         "rules"
       ],
-      "summary": "Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer why.",
+      "summary": "Why a value or a check's limit is what it is (F-208): its reason, rule or fit table, who set it when. Call it before you answer why.",
       "requirements": [
         "F-208",
         "F-207",
@@ -3713,8 +3713,7 @@
         "additionalProperties": false,
         "properties": {
           "summary": {
-            "type": "string",
-            "maxLength": 500
+            "type": "string"
           },
           "parameters": {
             "type": "array",
@@ -3849,6 +3848,10 @@
                 "to_part": {
                   "$ref": "#/$defs/id",
                   "description": "The part `to` is of, when another."
+                },
+                "material": {
+                  "type": "string",
+                  "description": "fits_target: the id of its material, such as asa. Verify holds the part's target against it, and set_target sets it on a part the build made without another click (F-209)."
                 }
               }
             },
@@ -14727,7 +14730,7 @@
       "executor": [
         "rules"
       ],
-      "summary": "Which filament suits a part, best first, and why (F-502). Ask it before you plan a part that has something to stand, such as a motor's heat, if the user named no filament. Plan set_target for the one it recommends, and say why.",
+      "summary": "Which filament suits a part, best first, and why (F-502). Ask it before you plan a part that has something to stand, such as a motor's heat, if the user named no filament. Plan the one it recommends as `material`, and say why.",
       "requirements": [
         "F-502",
         "F-800"
@@ -16286,6 +16289,13 @@
           },
           "part": {
             "$ref": "#/$defs/id"
+          },
+          "pieces": {
+            "type": "array",
+            "description": "Ids for them, in order along the part. Default: floor_1, floor_2. One that had an id of its own keeps it.",
+            "items": {
+              "$ref": "#/$defs/id"
+            }
           }
         },
         "required": [

@@ -982,6 +982,86 @@ fn fits_target_puts_the_box_in_the_usable_volume_of_the_target() {
     assert!(kernel.queries.lock().unwrap().is_empty());
 }
 
+/// F-800, F-209: the plan says what a part is printed in. Until the build has
+/// set that the check waits, and then it fails. The approval of the plan is the
+/// click for just that, on a part the build made.
+#[test]
+fn a_plan_names_the_material_of_a_part_the_build_makes() {
+    let kernel = Kernel::default();
+    let mut path = made_for_a_p1s(&kernel);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    build_box(&mut path, 120.0, 80.0, 30.0);
+    let planned = |material: &str| {
+        typed(&json!({
+            "steps": ["A plate"],
+            "assertions": [{ "id": "fits", "kind": "fits_target", "part": "plate",
+                             "material": material }]
+        }))
+    };
+    let plan = planned("ASA");
+    let check = |path: &mut CommandPath, depth| path.verify(&plan, depth, None).checks[0].clone();
+    assert_eq!(check(&mut path, Depth::Quick).status, Status::Pending);
+    let failed = check(&mut path, Depth::Full);
+    assert_eq!(
+        (failed.status, failed.detail.as_deref()),
+        (
+            Status::Failed,
+            Some("it is set to pla, and the plan says ASA: set_target sets it")
+        )
+    );
+
+    let approved = |path: &CommandPath, plan: &SubmitPlanInput, input: &Value| {
+        path.is_approved(plan, "set_target", input)
+    };
+    let set = json!({ "part": "plate", "material": "asa" });
+    assert!(path.confirm_needed(&agent, "set_target", &set).is_some());
+    assert!(approved(&path, &plan, &set));
+    // So does one that says what the part has already.
+    let same = json!({ "part": "plate", "material": "asa", "printer": "bambu-lab-p1s",
+        "nozzle_mm": 0.4, "nozzle_material": "stainless_steel", "plate": "textured_pei" });
+    assert!(approved(&path, &plan, &same));
+    for other in [
+        json!({ "material": "asa" }),
+        json!({ "part": "plate", "material": "petg" }),
+        json!({ "part": "plate", "material": "asa", "nozzle_mm": 0.6 }),
+        json!({ "part": "plate", "material": "asa", "nozzle_material": "hardened_steel" }),
+        json!({ "part": "plate", "material": "asa", "plate": "cool_plate" }),
+        json!({ "part": "plate", "material": "asa", "printer": "prusa-mk4s" }),
+        json!({ "part": "plate", "material": "asa", "refresh": true }),
+        json!({ "part": "plate", "follow_default": true }),
+        json!({ "part": "lid", "material": "asa" }),
+    ] {
+        assert!(!approved(&path, &plan, &other), "{other}");
+    }
+    assert!(!approved(&path, &planned("petg"), &set));
+    assert!(!approved(&path, &fits(), &set), "the plan names none");
+    assert!(!path.is_approved(&plan, "delete_part", &json!({ "part": "plate" })));
+
+    let click = path.user_clicked(&agent, "set_target", &set);
+    let call = Request {
+        confirmation: click.as_ref(),
+        ..request("set_target", &set)
+    };
+    assert!(path.call(&agent, call, &mut log).ok);
+    assert_eq!(check(&mut path, Depth::Full).status, Status::Passed);
+
+    // Once the user has the part, it is theirs: a new build asks again.
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut log,
+    };
+    path.accept(&Context::user(), "Build", AT, &mut sinks)
+        .unwrap();
+    path.begin(&agent, 2, AT, &mut log).unwrap();
+    assert!(!approved(
+        &path,
+        &planned("petg"),
+        &json!({ "part": "plate", "material": "petg" })
+    ));
+}
+
 #[test]
 fn a_box_that_meets_the_cutter_corner_cannot_be_checked_by_its_box() {
     // 256 x 256 fits the P1S's limits, but every place on the plate reaches
@@ -1279,6 +1359,27 @@ fn a_key_size_exists_is_used_and_moves() {
     fails(&mut path, ("thickness", "5 mm"), "the plan says 5 mm");
     fails(&mut path, ("thickness", "4"), "the plan says 4");
     fails(&mut path, ("spare", "2 mm"), "nothing uses spare");
+
+    // F-215: in a stage it waits for the later ones, and nothing else does.
+    let of_a_stage = |path: &mut CommandPath, size: (&str, &str)| {
+        let verdict = path.verify(&with_key_sizes(&[size]), Depth::Stage, None);
+        let check = verdict.checks.last().unwrap().clone();
+        (check.status, check.detail.unwrap_or_default())
+    };
+    let (status, detail) = of_a_stage(&mut path, ("spare", "2 mm"));
+    assert_eq!(status, Status::Pending);
+    assert!(detail.contains("nothing uses spare yet"), "{detail}");
+    for wrong in [("spare", "3 mm"), ("width", "10 mm")] {
+        assert_eq!(of_a_stage(&mut path, wrong).0, Status::Failed, "{wrong:?}");
+    }
+    let names = ["thickness", "spare", "width"].map(String::from);
+    let mut later = |depth| {
+        let checks = path.measure_sizes(&names, depth);
+        checks.iter().map(|c| c.status).collect::<Vec<_>>()
+    };
+    use Status::{Failed, Passed, Pending, Warned};
+    assert_eq!(later(Depth::Stage), [Passed, Pending, Failed]);
+    assert_eq!(later(Depth::Full), [Passed, Warned, Failed]);
 
     // One way is enough: a size may stand at the end of its range.
     *kernel.builds.lock().unwrap() = Some([3.0, 4.0]);

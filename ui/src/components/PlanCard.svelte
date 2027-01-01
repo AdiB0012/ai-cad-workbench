@@ -361,7 +361,7 @@
       case 'checks_pass':
         return t('plan.checksPass', { part });
       case 'fits_target':
-        return t('plan.fitsTarget', { part });
+        return a.material ? t('plan.fitsTargetIn', { part, material: materialName(a.material) }) : t('plan.fitsTarget', { part });
       case 'no_collisions': {
         const free = a.part ? t('plan.noCollisionsOf', { part }) : t('plan.noCollisions');
         return a.min_mm ? t('plan.apart', { free, min: mm(a.min_mm) }) : free;
@@ -373,6 +373,12 @@
         return a.min_mm ? t('plan.apart', { free, min: mm(a.min_mm) }) : free;
       }
     }
+  }
+
+  /** What the library calls a material that the plan names by its id. */
+  function materialName(id: string): string {
+    const known = core.materials.materials.find((m) => m.id === id.toLowerCase());
+    return known?.values?.name ?? id;
   }
 
   /** The face a distance goes to, with its part when that is another one. */
@@ -403,6 +409,10 @@
   /** What Verify's checks of the key sizes are named with. */
   const SIZE = 'parameters.';
   const sizeMark = ({ name }: PlanParameter) => marked(checks.find((c) => c.id === `${SIZE}${name}`));
+  /** Sizes an earlier stage of the run set and this one is the first to use (F-215). */
+  const earlier = $derived(
+    checks.filter((c) => c.id.startsWith(SIZE) && !shown.parameters?.some(({ name }) => c.id === `${SIZE}${name}`)),
+  );
 
   /** The core's id for a component of the plan at its place, and for a space of it. */
   const placedMark = ({ part }: PlanComponent) => marked(checks.find((c) => c.id === `layout.${part}`));
@@ -571,7 +581,7 @@
     {#if editing && draft}
       <label class="field">
         <span>{t('plan.summary')}</span>
-        <input type="text" bind:value={draft.summary} maxlength="500" />
+        <textarea rows="3" bind:value={draft.summary}></textarea>
       </label>
       <fieldset>
         <legend>{t('plan.steps')}</legend>
@@ -636,10 +646,12 @@
         {#each shown.steps as step, i (i)}<li>{step}</li>{/each}
       </ol>
       {@render around()}
-      {#if shown.parameters?.length}
+      {#if shown.parameters?.length || earlier.length > 0}
         <h4>{t('plan.sizes')}</h4>
         <ul class="checks" aria-label={t('plan.sizes')}>
-          {#each shown.parameters as p (p.name)}{@render checked(`${p.name} = ${p.value}`, sizeMark(p))}{/each}
+          <!-- One that waits for a later stage says so. -->
+          {#each shown.parameters ?? [] as p (p.name)}{@render checked(`${p.name} = ${p.value}`, sizeMark(p), true)}{/each}
+          {#each earlier as c (c.id)}{@render checked(c.id.slice(SIZE.length), marked(c), true, t('plan.sizeBefore'))}{/each}
         </ul>
       {/if}
       <h4>{t('plan.doneWhen')}</h4>
@@ -994,7 +1006,8 @@
     gap: 4px;
   }
   input[type='text'],
-  input[type='number'] {
+  input[type='number'],
+  textarea {
     font: inherit;
     color: var(--text);
     background: var(--card);
@@ -1002,6 +1015,9 @@
     border-radius: 6px;
     padding: 2px 6px;
     min-width: 0;
+  }
+  textarea {
+    resize: vertical;
   }
   .edit-steps input[type='text'] {
     flex: 1;

@@ -37,7 +37,9 @@
 //!   is a parameter with the planned value, something uses it, and the
 //!   parts still rebuild when it moves a little one way or the other. Its
 //!   check comes after the assertions, as `parameters.<name>`; an
-//!   assertion's id holds no period, so the two cannot meet.
+//!   assertion's id holds no period, so the two cannot meet. A stage of a run
+//!   may only set the sizes that later ones use (F-215): what nothing uses
+//!   yet waits then ([`Depth::Stage`]) for the stage that does ([`sizes`]).
 //! - **A component is held where its spec says.** In each part the plan's
 //!   assertions name or the build changed, code checks every bought
 //!   component on its own, as `components.<part>.<feature>`: the part's
@@ -83,7 +85,7 @@ use crate::parameter::unit_of;
 use crate::target::{imported_printer, made_for};
 use crate::tools::ParameterUnit;
 use crate::tools::measure::MeasureInput;
-use crate::tools::submit_plan::{Assertion, AssertionKind, PlanParameter, SubmitPlanInput};
+use crate::tools::submit_plan::{Assertion, AssertionKind, SubmitPlanInput};
 use crate::types::BaseAxis;
 
 /// Two lengths closer than this, in mm, are equal: the kernel's numbers
@@ -97,6 +99,9 @@ pub enum Depth {
     /// An assertion that needs the kernel's own measurement, or names a
     /// feature or a place not made yet, is pending.
     Quick,
+    /// As [`Depth::Full`], for a stage of a run with others still to come: a
+    /// key size that nothing uses yet is pending (F-215).
+    Stage,
     /// Every assertion, with the kernel's measurements: once the build is
     /// done.
     Full,
@@ -114,7 +119,8 @@ pub enum Status {
     /// for the opposite: it is no reason to call the build wrong.
     Warned,
     /// It needs the kernel's measurement, or what it names is not built
-    /// yet: both wait until the build is done ([`Depth::Quick`] only).
+    /// yet: both wait until the build is done ([`Depth::Quick`]). Or it is a
+    /// key size that a later stage of the run has to use ([`Depth::Stage`]).
     Pending,
     /// This version cannot check it, or what it is checked against is
     /// missing, such as the part's target.
@@ -141,6 +147,11 @@ pub struct Check {
 }
 
 impl Check {
+    /// The key size it is about, if it is one of those.
+    pub fn size(&self) -> Option<&str> {
+        self.id.strip_prefix(SIZE)
+    }
+
     pub(crate) fn new(
         id: &str,
         status: Status,
@@ -201,6 +212,10 @@ pub fn verify(
     depth: Depth,
     parts: Option<&[String]>,
 ) -> Verdict {
+    let (depth, unused) = match depth {
+        Depth::Stage => (Depth::Full, Unused::Waits),
+        depth => (depth, Unused::Fails),
+    };
     // A component of the plan that a part brings along has no part of its own.
     let instead = crate::along::instead(plan, before, state);
     let of_those = |part: &str| {
@@ -223,7 +238,10 @@ pub fn verify(
         })
         .collect();
     if depth == Depth::Full && parts.is_none() {
-        checks.extend(plan.key_sizes().map(|p| key_size(p, state, gate)));
+        let sizes = plan.key_sizes();
+        checks.extend(
+            sizes.map(|p| key_size(p.name.as_str(), Some(p.value.as_str()), state, gate, unused)),
+        );
         let named: BTreeSet<&str> = plan
             .assertions
             .iter()
@@ -260,16 +278,48 @@ pub fn measure(assertions: &[Assertion], state: &ProjectState, gate: &mut Gate) 
         .collect()
 }
 
+/// The key sizes `names` that the earlier stages of a run set for the later
+/// ones (F-215): one check for each, in their order. A later stage may have
+/// given one another value, so it is not held against a plan. One that nothing
+/// uses is pending at [`Depth::Stage`]; else it is a warning, since it stops
+/// no part from being right.
+pub fn sizes(names: &[String], state: &ProjectState, gate: &mut Gate, depth: Depth) -> Vec<Check> {
+    let unused = match depth {
+        Depth::Quick | Depth::Stage => Unused::Waits,
+        Depth::Full => Unused::Warns,
+    };
+    names
+        .iter()
+        .map(|name| key_size(name, None, state, gate, unused))
+        .collect()
+}
+
+/// What the id of a key size's check starts with.
+const SIZE: &str = "parameters.";
+
+/// What it means that nothing uses a key size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unused {
+    Fails,
+    Waits,
+    Warns,
+}
+
 /// How far Verify moves a key size, up first and then down: a twentieth of
 /// it, or one for a count.
 const NUDGE: f64 = 0.05;
 
-/// Whether the parameter `p` names is a size the user can change: it exists
-/// with the planned value, something uses it, and the parts that use it
+/// Whether the parameter `name` is a size the user can change: it exists with
+/// the value the plan gives it, something uses it, and the parts that use it
 /// rebuild when it moves one way or the other.
-fn key_size(p: &PlanParameter, state: &ProjectState, gate: &mut Gate) -> Check {
-    let name = p.name.as_str();
-    let id = format!("parameters.{name}");
+fn key_size(
+    name: &str,
+    planned: Option<&str>,
+    state: &ProjectState,
+    gate: &mut Gate,
+    unused: Unused,
+) -> Check {
+    let id = format!("{SIZE}{name}");
     let values = state.params().evaluate();
     let Some(value) = values.value(name) else {
         let detail = match values.errors.get(name) {
@@ -280,16 +330,16 @@ fn key_size(p: &PlanParameter, state: &ProjectState, gate: &mut Gate) -> Check {
     };
     let unit = unit_of(value);
     let measured = (unit == Some(ParameterUnit::Mm)).then_some(value.value);
-    let planned =
-        acw_core::expr::parse(p.value.as_str()).and_then(|e| e.eval(&|other| values.value(other)));
-    match planned {
-        Ok(planned)
-            if planned.dimension == value.dimension
-                && (planned.value - value.value).abs() <= SLACK_MM => {}
-        Ok(_) => {
-            return Check::failed(&id, measured, format!("the plan says {}", p.value.as_str()));
+    if let Some(source) = planned {
+        let planned =
+            acw_core::expr::parse(source).and_then(|e| e.eval(&|other| values.value(other)));
+        match planned {
+            Ok(planned)
+                if planned.dimension == value.dimension
+                    && (planned.value - value.value).abs() <= SLACK_MM => {}
+            Ok(_) => return Check::failed(&id, measured, format!("the plan says {source}")),
+            Err(err) => return Check::failed(&id, measured, err.to_string()),
         }
-        Err(err) => return Check::failed(&id, measured, err.to_string()),
     }
     let changed = state.params().dependents(name);
     let (features, left_out): (Vec<String>, Vec<String>) = features_using(state, &changed)
@@ -302,11 +352,23 @@ fn key_size(p: &PlanParameter, state: &ProjectState, gate: &mut Gate) -> Check {
         } else {
             format!("only the suppressed {} uses {name}", left_out.join(", "))
         };
-        return Check::failed(
-            &id,
-            measured,
-            format!("{who}, so changing it moves nothing: write the sizes of the features with it"),
-        );
+        let (status, detail) = match unused {
+            Unused::Fails => (
+                Status::Failed,
+                format!(
+                    "{who}, so changing it moves nothing: write the sizes of the features with it"
+                ),
+            ),
+            Unused::Waits => (
+                Status::Pending,
+                format!("{who} yet: the later stages have to"),
+            ),
+            Unused::Warns => (
+                Status::Warned,
+                format!("{who}, so changing it moves nothing"),
+            ),
+        };
+        return Check::new(&id, status, measured, Some(detail));
     }
     let parts: BTreeSet<&str> = features
         .iter()
@@ -415,7 +477,7 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
         return checks_pass(id, part, state, gate, depth);
     }
     if a.kind == AssertionKind::FitsTarget {
-        return fits_target(id, part, state, gate);
+        return fits_target(a, part, state, gate, depth);
     }
     let result = match rebuilt(id, part, state, gate) {
         Ok(result) => result,
@@ -429,6 +491,22 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
     }
 }
 
+/// Says that there is no `part`. A plan names the pieces of a part before
+/// the split gives them their ids, so the ones there are come with it (F-803).
+fn absent(part: &str, state: &ProjectState) -> String {
+    let mut text = format!("there is no part {part:?}");
+    for whole in state.part_ids() {
+        let pieces = pieces::of(state, whole);
+        if !pieces.is_empty() {
+            text.push_str(&format!("; {whole} is in the pieces {}", pieces.join(", ")));
+        }
+    }
+    if text.contains("is in the pieces") {
+        text.push_str(": split_part with `pieces` gives them other ids");
+    }
+    text
+}
+
 /// What the kernel made of `part`, or the check that says why there is
 /// nothing to measure.
 fn rebuilt(
@@ -439,11 +517,7 @@ fn rebuilt(
 ) -> Result<Arc<Value>, Check> {
     match gate.rebuilt(state, part) {
         Ok(Some(result)) => Ok(result),
-        Ok(None) => Err(Check::failed(
-            id,
-            None,
-            format!("there is no part {part:?}"),
-        )),
+        Ok(None) => Err(Check::failed(id, None, absent(part, state))),
         Err(err) => Err(Check::failed(
             id,
             None,
@@ -506,7 +580,7 @@ fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, dept
                 "part {part:?} has no manufacturing target: neither it nor the project names one"
             ));
         }
-        None => return Check::failed(id, None, format!("there is no part {part:?}")),
+        None => return Check::failed(id, None, absent(part, state)),
     }
     let checked = match gate.part_checks(state, part, &PrintCheck::ALL, depth == Depth::Full) {
         Ok(checked) => checked,
@@ -721,9 +795,18 @@ const MAX_PLACES: usize = 6;
 /// kept rebuild, so it needs no kernel and holds after each step as after
 /// the build. A part without a usable target is not checked: a target is
 /// the user's choice (F-800), not something the model fixes by building.
-fn fits_target(id: &str, part: &str, state: &ProjectState, gate: &mut Gate) -> Check {
+fn fits_target(
+    a: &Assertion,
+    part: &str,
+    state: &ProjectState,
+    gate: &mut Gate,
+    depth: Depth,
+) -> Check {
+    let id = a.id.as_str();
     if pieces::is_split(state, part) {
-        return of_the_pieces(id, part, state, |piece| fits_target(id, piece, state, gate));
+        return of_the_pieces(id, part, state, |piece| {
+            fits_target(a, piece, state, gate, depth)
+        });
     }
     let result = match rebuilt(id, part, state, gate) {
         Ok(result) => result,
@@ -753,6 +836,18 @@ fn fits_target(id: &str, part: &str, state: &ProjectState, gate: &mut Gate) -> C
             ));
         }
     };
+    // What the plan has it printed in is set by a step of the build (F-800).
+    let set = target.material.id.as_str();
+    if let Some(planned) = a.material.as_deref()
+        && !planned.eq_ignore_ascii_case(set)
+    {
+        let status = match depth {
+            Depth::Quick => Status::Pending,
+            Depth::Stage | Depth::Full => Status::Failed,
+        };
+        let detail = format!("it is set to {set}, and the plan says {planned}: set_target sets it");
+        return Check::new(id, status, None, Some(detail));
+    }
     let size = match acw_checks::orientation::print_size(&result) {
         Ok(size) => size,
         // How the part lies is the user's choice too, and the check of the

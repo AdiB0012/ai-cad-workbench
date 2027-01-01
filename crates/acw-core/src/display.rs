@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::names::is_device;
-use crate::pieces::{PIECE, joint_of, whole_in};
+use crate::pieces::{PIECE, is_numbered, joint_of, whole_in};
 use crate::state::ProjectState;
 
 /// The most characters a name has.
@@ -89,9 +89,12 @@ pub fn of_feature(feature: &Value) -> String {
 fn own(model: &ProjectState, id: &str) -> Option<String> {
     let graph = model.part(id)?;
     let called = |id: &str| Some(given(model.part(id)?).unwrap_or_else(|| from_id(id)));
-    // A piece of a split part without a name is called after the part, with
-    // the number that is engraved on it (F-803).
-    let piece = || Some(format!("{} {}", called(whole_in(graph)?)?, number(graph)?));
+    // A piece of a split part without a name or an id of its own is called
+    // after the part, with the number that is engraved on it (F-803).
+    let piece = || {
+        let whole = whole_in(graph).filter(|whole| is_numbered(whole, id))?;
+        Some(format!("{} {}", called(whole)?, number(graph)?))
+    };
     // So is a pin or key that joins two pieces, with both their numbers. Its
     // id says which of the two it is.
     let loose = || {

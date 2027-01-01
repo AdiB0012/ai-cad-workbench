@@ -171,6 +171,17 @@ pub fn whole_in(graph: &Value) -> Option<&str> {
     graph.get(PIECE)?.get("of")?.as_str()
 }
 
+/// Whether `id` is one the app gives a piece of `whole` by its number, such as
+/// `floor_2`, or `floor_piece_2` where another part has that id.
+pub fn is_numbered(whole: &str, id: &str) -> bool {
+    let rest = id.strip_prefix(whole).and_then(|id| id.strip_prefix('_'));
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    rest.is_some_and(|rest| {
+        let rest = rest.strip_prefix("piece_").unwrap_or(rest);
+        rest.split('_').all(digits)
+    })
+}
+
 /// The pieces of `part`, in the order of their numbers.
 pub fn of<'s>(state: &'s ProjectState, part: &str) -> Vec<&'s str> {
     let mut pieces: Vec<(u64, &str)> = state

@@ -223,24 +223,29 @@ fn say_once_of_fields(schema: &mut Value) {
     }
 }
 
-/// `split_part` lists the kinds of joint that `add_joint` lists, and the
-/// screw, the count and the side of one as the window asks for them: a model
-/// leaves those to the app. So it does the cuts through a part of the part
-/// alone, which the window draws.
+/// `split_part` lists the kinds of joint that `add_joint` lists, and the side
+/// of one as the window asks for it: a model leaves that to the app. So it
+/// does the cuts through a part of the part alone, which the window draws.
 fn without_the_joints_own(schema: &mut Value) {
     let fields = schema.pointer_mut("/properties/cuts/items/properties");
     let Some(fields) = fields.and_then(Value::as_object_mut) else {
         return;
     };
-    for own in ["within", "screw", "count", "flip"] {
+    for own in ["within", "flip"] {
         fields.remove(own);
     }
-    if let Some(joint) = fields.get_mut("joint").and_then(Value::as_object_mut) {
-        joint.remove("enum");
-        joint.insert(
-            "description".into(),
-            json!("A kind of add_joint. Default: one that fits."),
-        );
+    for (name, said) in [
+        ("joint", "A kind of add_joint. Default: one that fits."),
+        (
+            "count",
+            "Of a `joint` given: how many screws, pins or keys.",
+        ),
+        ("screw", "Of a flange. Default: M3."),
+    ] {
+        if let Some(field) = fields.get_mut(name).and_then(Value::as_object_mut) {
+            field.remove("enum");
+            field.insert("description".into(), json!(said));
+        }
     }
 }
 
@@ -716,6 +721,19 @@ mod tests {
                 .check(&user, SUGGEST_MATERIAL, &picker)
                 .is_ok()
         );
+    }
+
+    /// A user may ask for two screws at a cut, or for M4. Which side a joint is
+    /// on is the window's to ask (ACW-273).
+    #[test]
+    fn a_model_can_say_how_many_screws_hold_a_cut() {
+        let tools = offered(Phase::Act);
+        let tool = tools.iter().find(|t| t.name == SPLIT_PART).unwrap();
+        let cut = &tool.input_schema["properties"]["cuts"]["items"]["properties"];
+        let fields = cut.as_object().unwrap().keys();
+        assert!(fields.eq(["across", "at_mm", "count", "id", "joint", "screw"]));
+        assert_eq!(cut["count"]["maximum"], 12);
+        assert!(tool.input_schema["properties"]["pieces"].is_object());
     }
 
     /// The Anthropic API refuses a request whose tool has `allOf`, `anyOf`

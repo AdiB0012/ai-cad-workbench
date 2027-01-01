@@ -278,7 +278,7 @@ impl Tool for SuggestMaterial {
         risk: Risk::Safe,
         executor: &[Runs::Rules],
         fit_critical: false,
-        summary: "Which filament suits a part, best first, and why (F-502). Ask it before you plan a part that has something to stand, such as a motor's heat, if the user named no filament. Plan set_target for the one it recommends, and say why.",
+        summary: "Which filament suits a part, best first, and why (F-502). Ask it before you plan a part that has something to stand, such as a motor's heat, if the user named no filament. Plan the one it recommends as `material`, and say why.",
         requirements: &["F-502", "F-800"],
         errors: &[ErrorCode::InvalidInput],
     };

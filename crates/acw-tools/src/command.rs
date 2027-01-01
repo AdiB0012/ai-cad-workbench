@@ -709,6 +709,16 @@ impl CommandPath {
         crate::verify::measure(assertions, self.transactions.view(), &mut self.gate)
     }
 
+    /// Measures the key sizes `names` that earlier stages of a run set, on the
+    /// model the turn sees (F-215; [`crate::verify::sizes`]).
+    pub fn measure_sizes(
+        &mut self,
+        names: &[String],
+        depth: crate::verify::Depth,
+    ) -> Vec<crate::verify::Check> {
+        crate::verify::sizes(names, self.transactions.view(), &mut self.gate, depth)
+    }
+
     /// The print checks among `wanted` of `part` in the committed model,
     /// against its target (F-504, F-802): see [`Gate::part_checks`]. With
     /// `run`, a rebuild or a worker check that is not kept is made now.
@@ -2056,6 +2066,27 @@ impl CommandPath {
         };
         let (kept, open) = (self.transactions.state(), self.transactions.view());
         self.turn.is_some() && crate::delete::only_in(open, input.part.as_str(), kept)
+    }
+
+    /// Whether the user's approval of `plan` is the click for `tool` with
+    /// `input` (F-209): it sets a part that the open workspace made to the
+    /// material the plan has for it, and changes nothing else. A part the user
+    /// had before, the project's own target and any other choice wait.
+    pub fn is_approved(&self, plan: &SubmitPlanInput, tool: &str, input: &Value) -> bool {
+        let agent = Context::agent(crate::Phase::Act);
+        let Ok(checked) = self.registry.check(&agent, tool, input) else {
+            return false;
+        };
+        let Call::SetTarget(input) = checked.call() else {
+            return false;
+        };
+        let (kept, open) = (self.transactions.state(), self.transactions.view());
+        self.turn.is_some()
+            && input.part.as_ref().is_some_and(|part| {
+                let part = part.as_str();
+                crate::delete::only_in(open, part, kept)
+                    && crate::target::sets_only(input, open, part, plan.material_of(part))
+            })
     }
 
     /// The user's click on the confirmation of `tool` with `input`, for

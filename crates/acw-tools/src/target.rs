@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use acw_core::fits::{self, FitUse};
 use acw_core::gist::Named;
 use acw_core::{ChangeSet, ProjectState};
-use acw_print::{Catalog, Error, Selection, SelectionChange, Target};
+use acw_print::{Catalog, Error, NozzleMaterial, Selection, SelectionChange, Target};
 use acw_rules::Material;
 use acw_rules::component::Component;
 use acw_rules::fit::FitTable;
@@ -192,6 +192,42 @@ pub fn imported_printer(model: &ProjectState, name: &str) -> bool {
         .and_then(|target| target.get("printer"))
         .and_then(|printer| printer.get("imported"))
         .is_some_and(|imported| !imported.is_null())
+}
+
+/// Whether `input` sets `part` to the material `planned` and nothing else: a
+/// choice it names beside that is the one the part has already.
+pub(crate) fn sets_only(
+    input: &SetTargetInput,
+    model: &ProjectState,
+    part: &str,
+    planned: Option<&str>,
+) -> bool {
+    let same = |planned: &str| {
+        let material = input.material.as_deref();
+        material.is_some_and(|set| set.eq_ignore_ascii_case(planned))
+    };
+    if !planned.is_some_and(same)
+        || input.refresh == Some(true)
+        || input.follow_default == Some(true)
+    {
+        return false;
+    }
+    let has = made_for(model, part).and_then(|(_, target)| target.ok());
+    has.is_some_and(|has| {
+        let printer = input
+            .printer
+            .as_deref()
+            .is_none_or(|id| id == has.printer.id);
+        let plate = input.plate.as_deref().is_none_or(|id| id == has.plate);
+        let nozzle = input
+            .nozzle_mm
+            .is_none_or(|mm| mm == has.nozzle.diameter_mm);
+        let tip = input.nozzle_material.map(Into::into);
+        printer
+            && plate
+            && nozzle
+            && tip.is_none_or(|tip: NozzleMaterial| tip == has.nozzle.material)
+    })
 }
 
 /// `set_target@1`, pinning from `catalog`. Its result and its errors quote

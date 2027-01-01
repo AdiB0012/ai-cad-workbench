@@ -91,14 +91,12 @@ pub struct Assertion {
     pub id: Id,
     /// size: the part's extent along `axis`, within min_mm and max_mm.
     /// position: likewise the middle of its box in the project, at `place`.
-    /// hole: every hole of `feature`, or the one at its point or circle
-    /// `point`, is built, of `hole_kind` and `size` where given. Only a
-    /// plain hole takes min_mm and max_mm, its diameter: the app sizes the
-    /// others.
-    /// clearance: the shortest distance from face `ref` to face `to`, at
-    /// least min_mm; no max_mm to the wall or floor of a hole the app
-    /// sizes. axis_distance: as measure does, from the middle of the
-    /// hole whose wall is `ref`.
+    /// hole: every hole of `feature`, or the one at `point`, is built, of
+    /// `hole_kind` and `size` where given. Only a plain one takes min_mm and
+    /// max_mm, its diameter.
+    /// clearance: from face `ref` to face `to`, at least min_mm; no max_mm to
+    /// the wall or floor of a hole the app sizes. axis_distance: as measure
+    /// does, from the middle of the hole whose wall is `ref`.
     /// fits_target: the part fits its printer. checks_pass: no print
     /// check fails or warns; not where an overhang is meant, as a snap
     /// hook's barb.
@@ -119,7 +117,7 @@ pub struct Assertion {
     // hole: the one at this point or circle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point: Option<Id>,
-    /// clearance: the face it is from, by name or alias. An extrude
+    /// A face by its name or alias. An extrude
     /// `base` has `base.start` on its sketch's plane, `base.end` at its far
     /// end and `base.side[e]` for each curve `e`. A rect or slot `e` has
     /// `base.side[e.south]`, east, north and west, its length running east,
@@ -149,6 +147,10 @@ pub struct Assertion {
     /// hole: such as M3 or 608.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Size>,
+    /// fits_target: its material, such as asa. On a new part, set_target then
+    /// needs no click.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
 }
 
 impl Assertion {
@@ -166,6 +168,7 @@ impl Assertion {
             ("max_mm", self.max_mm.is_some()),
             ("hole_kind", self.hole_kind.is_some()),
             ("size", self.size.is_some()),
+            ("material", self.material.is_some()),
         ];
         fields
             .into_iter()
@@ -290,9 +293,17 @@ impl Assertion {
                 }
                 &["min_mm"]
             }
-            AssertionKind::ChecksPass
-            | AssertionKind::FitsTarget
-            | AssertionKind::CanBeAssembled => &[],
+            AssertionKind::FitsTarget => {
+                if self
+                    .material
+                    .as_ref()
+                    .is_some_and(|id| id.trim().is_empty())
+                {
+                    return Err(("material", "name the material by its id".into()));
+                }
+                &["material"]
+            }
+            AssertionKind::ChecksPass | AssertionKind::CanBeAssembled => &[],
         };
         if let Some(field) = self.given().into_iter().find(|f| !takes.contains(f)) {
             return Err((
@@ -499,9 +510,9 @@ impl JsonSchema for BuildTool {
 #[serde(deny_unknown_fields)]
 pub struct SubmitPlanInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<Text<0, 500>>,
+    pub summary: Option<Text<0, ANY>>,
     // Never a size the app's rules decide: the instructions say so.
-    /// The key sizes, such as plate_length at 60 mm.
+    /// The key sizes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameters: Option<List<PlanParameter, 0, MAX_PARAMETERS>>,
     /// What is bought and built around.
@@ -530,6 +541,18 @@ impl SubmitPlanInput {
     /// The key sizes the plan names.
     pub fn key_sizes(&self) -> impl Iterator<Item = &PlanParameter> {
         self.parameters.iter().flat_map(|list| list.iter())
+    }
+
+    /// What `part` is printed in, as far as the plan says: the id of the
+    /// material. A plan that says two says none.
+    pub fn material_of(&self, part: &str) -> Option<&str> {
+        let about = |a: &&Assertion| a.part.as_ref().is_some_and(|p| p.as_str() == part);
+        let of_it = self.assertions.iter().filter(about);
+        let mut named = of_it.filter_map(|a| a.material.as_deref());
+        let first = named.next()?;
+        named
+            .all(|other| other.eq_ignore_ascii_case(first))
+            .then_some(first)
     }
 
     /// The components the build is made around.

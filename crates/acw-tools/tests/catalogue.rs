@@ -537,8 +537,9 @@ fn the_schema_and_the_rust_checks_agree_on_every_tool() {
         ),
         (
             "submit_plan@1",
-            json!({"summary": "x".repeat(501), "steps": ["Floor"], "assertions": [{"id": "a", "kind": "size"}]}),
-            false,
+            json!({"summary": "x".repeat(1200), "steps": ["Floor"],
+                   "assertions": [{"id": "a", "kind": "fits_target", "part": "c", "material": "asa"}]}),
+            true,
         ),
         (
             "mass_properties@1",
@@ -953,6 +954,26 @@ fn rules_only_rust_can_check() {
             json!({"parameters": [{"name": "t", "value": "3 mm +"}],
                    "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
             "parameters[0].value",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "checks_pass", "part": "c", "material": "asa"}]}),
+            "assertions[0].material",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c", "material": " "}]}),
+            "assertions[0].material",
+        ),
+        (
+            "split_part@1",
+            json!({"part": "c", "pieces": ["rear", "front", "rear"]}),
+            "pieces[2]",
+        ),
+        (
+            "split_part@1",
+            json!({"part": "c", "cuts": [], "pieces": ["rear"]}),
+            "pieces",
         ),
         ("get_model_summary@1", json!({"feature": "floor"}), "part"),
         (
