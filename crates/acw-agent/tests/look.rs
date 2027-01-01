@@ -74,6 +74,10 @@ impl Host for App {
         verdict(self.verdicts.remove(0))
     }
 
+    fn standing(&mut self, _: &PlanInput) -> Verdict {
+        verdict(Status::Pending)
+    }
+
     fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
         Vec::new()
     }
@@ -86,7 +90,7 @@ impl Host for App {
         self.stopped
     }
 
-    fn look(&mut self, _: usize) -> Option<Look> {
+    fn look(&mut self, _: &[std::ops::Range<usize>]) -> Option<Look> {
         if self.nothing_to_see {
             return None;
         }
@@ -489,11 +493,11 @@ fn a_build_with_no_way_back_is_not_shown_as_passed() {
         assert_eq!(build.chat.waiting(), Some(Waiting::Review));
         let card = build.card();
         assert_eq!((card.pause, card.seen), (pause, Some(false)));
-        assert!(card.verdict.as_ref().unwrap().failed());
+        assert!(!card.verdict.as_ref().unwrap().passed());
         assert!(!build.chat.entries().last().unwrap().taken_back);
     };
     waits(
-        &[Status::Passed, Status::Failed],
+        &[Status::Passed],
         vec![step("a repair"), Outcome::Stopped(Cause::User)],
         Some(Pause::Stopped),
     );

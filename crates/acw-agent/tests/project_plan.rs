@@ -41,7 +41,7 @@ impl Host for App {
     fn stopped(&self) -> Option<Cause> {
         self.stopped.then_some(Cause::User)
     }
-    fn look(&mut self, _: usize) -> Option<Look> {
+    fn look(&mut self, _: &[std::ops::Range<usize>]) -> Option<Look> {
         None
     }
     fn mark(&self) -> usize {

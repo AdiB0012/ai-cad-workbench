@@ -949,11 +949,11 @@ impl Conversation {
         None
     }
 
-    /// Whether the stage under way built something before others were built,
-    /// and went on after them.
-    pub(crate) fn stage_has_earlier_work(&self) -> bool {
+    /// The calls the stage under way made before others were built, when it
+    /// went on after them. None for a build alone.
+    pub(crate) fn earlier_pieces(&self) -> &[Range<usize>] {
         let stage = self.stage.and_then(|of| self.run()?.stages.get(of.stage));
-        stage.is_some_and(|stage| !stage.earlier.is_empty())
+        stage.map_or(&[], |stage| &stage.earlier)
     }
 
     /// The turn of a stage ended with the reply `id`, or waits: what the

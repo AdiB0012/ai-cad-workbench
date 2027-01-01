@@ -745,6 +745,7 @@
   "plan.paused.failed": "The assistant stopped: the model did not answer.",
   "plan.paused.cut_off": "The assistant stopped: the model’s reply reached its length limit.",
   "plan.paused.closed": "The project was closed before the build was finished.",
+  "plan.pausedUnmeasured": "It stopped at once, so what the app measures at the end is still open.",
   "plan.pausedHint": "The viewport shows what is built so far, see-through over the saved model. Go on lets the assistant finish it, within the same limits again. Or keep it as it is, as one step you can undo.",
   "plan.pausedOtherWay": "The app tells the assistant to take another way first.",
   "plan.pausedLocked": "Locked while the build waits. Let it go on, keep it or reject it first.",

@@ -745,6 +745,7 @@
   "plan.paused.failed": "Der Assistent hat angehalten: Das Modell hat nicht geantwortet.",
   "plan.paused.cut_off": "Der Assistent hat angehalten: Die Antwort des Modells hat ihre Längengrenze erreicht.",
   "plan.paused.closed": "Das Projekt wurde geschlossen, bevor der Bau fertig war.",
+  "plan.pausedUnmeasured": "Das ging sofort. Was die App erst am Ende misst, ist deshalb noch offen.",
   "plan.pausedHint": "Die Ansicht zeigt durchscheinend über dem gespeicherten Modell, was bis jetzt gebaut ist. „Weiter“ lässt den Assistenten es fertigstellen, wieder innerhalb derselben Grenzen. Oder behalten Sie es so, als einen Schritt, den Sie rückgängig machen können.",
   "plan.pausedOtherWay": "Die App sagt dem Assistenten, dass er zuerst einen anderen Weg nehmen soll.",
   "plan.pausedLocked": "Gesperrt, solange der Bau wartet. Lassen Sie ihn weitergehen, behalten oder verwerfen Sie ihn zuerst.",

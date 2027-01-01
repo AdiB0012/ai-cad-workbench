@@ -110,6 +110,19 @@ impl Host for App {
         }
     }
 
+    /// Each needs the kernel, so it is open.
+    fn standing(&mut self, plan: &PlanInput) -> Verdict {
+        let open = |a: &Assertion| Check {
+            id: a.id.as_str().to_string(),
+            status: Status::Pending,
+            measured_mm: None,
+            detail: None,
+        };
+        Verdict {
+            checks: plan.assertions.iter().map(open).collect(),
+        }
+    }
+
     fn measure(&mut self, checks: &[Assertion]) -> Vec<Check> {
         self.measured += 1;
         checks.iter().map(|a| self.check(a)).collect()
@@ -123,7 +136,7 @@ impl Host for App {
         None
     }
 
-    fn look(&mut self, _: usize) -> Option<Look> {
+    fn look(&mut self, _: &[std::ops::Range<usize>]) -> Option<Look> {
         self.pictures.then(|| Look {
             parts: vec![Pictured {
                 part: "wishbone".into(),
@@ -693,8 +706,9 @@ fn a_build_that_was_cut_off_shows_no_correction() {
     assert!(card(&back).corrections.is_empty());
 }
 
-/// What a build made waits when it stops, with the correction that holds on
-/// it. One that changed nothing is over, and asks nothing (F-209).
+/// What a build made waits when it stops, with the correction that held when
+/// it was proposed, although the stop leaves the plan's own check open. One
+/// that changed nothing is over, and asks nothing (F-209).
 #[test]
 fn a_build_that_stops_waits_with_its_corrections() {
     let stopped = |unchanged: bool| {
@@ -722,5 +736,7 @@ fn a_build_that_stops_waits_with_its_corrections() {
     assert_eq!(waits.waiting(), Some(Waiting::Review));
     let plan = card(&waits).reply;
     waits.correct(plan, "length_x", true).unwrap();
-    assert!(card(&waits).result().unwrap().passed());
+    let verdict = card(&waits).result().unwrap();
+    let corrected = |c: &Check| c.id == "length_x" && c.status == Status::Passed;
+    assert!(verdict.checks.iter().any(corrected), "{verdict:?}");
 }

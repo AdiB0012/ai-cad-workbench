@@ -685,6 +685,8 @@ test('a build at its limit waits with what it built, and goes on, is kept or is 
   await expect(steps(page)).toHaveCount(before + 2);
 
   await ask({ ...thicker('9 mm'), limit: { limit: 'time', allowed: 15, used: 15 } });
+  // NF-05: at the end of its time it stops at once, so the kernel has measured nothing for the card.
+  await expect(page.getByTestId('plan-paused')).toContainText('what the app measures at the end is still open');
   await cards.last().getByRole('button', { name: 'Reject' }).click();
   await expect(cards.last().getByText('Rejected')).toBeVisible();
   await expect(steps(page)).toHaveCount(before + 2);

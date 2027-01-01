@@ -4,6 +4,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::ops::Range;
+
 use acw_agent::run::{Asked, Failure, Pause, RunLimits, RunState, StageState};
 use acw_agent::saved::{Gone, Origin, Unfinished};
 use acw_agent::{
@@ -32,6 +34,8 @@ struct Bench {
     summaries: Vec<Vec<String>>,
     /// The mark every look and every question about changes went by.
     since: std::cell::RefCell<Vec<usize>>,
+    /// The calls each look was about.
+    looked: Vec<Vec<Range<usize>>>,
 }
 
 impl Host for Bench {
@@ -106,8 +110,10 @@ impl Host for Bench {
         self.stop
     }
 
-    fn look(&mut self, since: usize) -> Option<Look> {
-        self.since.borrow_mut().push(since);
+    fn look(&mut self, pieces: &[Range<usize>]) -> Option<Look> {
+        let last = pieces.last().map_or(0, |calls| calls.start);
+        self.since.borrow_mut().push(last);
+        self.looked.push(pieces.to_vec());
         None
     }
 
@@ -880,6 +886,8 @@ fn a_stage_that_stops_waits_with_what_it_built_and_goes_on() {
     assert_eq!(card(&run).pause, None);
     run.says(&[("add_hole", json!({ "part": "frame" }))]);
     run.says(&[]);
+    // F-206: it looks at what it built before the hitch too.
+    assert_eq!(run.host.looked.last().unwrap(), &[1..2, 3..4]);
     assert_eq!(run.states(), [Built, Built, Working, Built]);
     assert_eq!(run.chat.run().unwrap().stages[1].failure, None);
     run.builds("bed");

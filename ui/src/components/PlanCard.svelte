@@ -66,6 +66,8 @@
   const reviewing = $derived(plan.state === 'review' && chat.waiting === 'review');
   /** Why the build stopped before its end, while what it made waits for the user (F-209). */
   const paused = $derived(plan.state === 'review' ? plan.pause : null);
+  /** It stopped at once, so the app has not measured what needs the kernel (NF-05). */
+  const unmeasured = $derived(paused === 'stopped' || plan.limit?.limit === 'time');
   /** It went in circles, so the assistant has to take another way first. */
   const circled = $derived(plan.limit?.limit === 'repeated' || plan.limit?.limit === 'stalled');
   /** The user can say yes to a corrected check: also in a stage of a run that waits. */
@@ -686,7 +688,7 @@
   {/if}
   {#if paused}
     <p class="paused" role="note" data-testid="plan-paused">
-      {paused === 'limit' ? (plan.limit ? limitNote(plan.limit, ofStage !== null) : '') : t(`plan.paused.${paused}`)}
+      {paused === 'limit' ? (plan.limit ? limitNote(plan.limit, ofStage !== null) : '') : t(`plan.paused.${paused}`)}{#if unmeasured}{` ${t('plan.pausedUnmeasured')}`}{/if}
     </p>
   {/if}
   {#if plan.state !== 'rejected' && !editing}

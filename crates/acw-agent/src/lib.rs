@@ -91,6 +91,7 @@ mod toolbox;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Range;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -781,9 +782,10 @@ pub trait Host {
     /// limit. `None` while it runs.
     fn stopped(&self) -> Option<Cause>;
     /// Draws the parts whose shape the turn changed, for the model to look
-    /// at (F-206). `None` when there is nothing to see. A turn that builds one
-    /// stage of a run started at the mark `since`, any other at 0.
-    fn look(&mut self, since: usize) -> Option<Look>;
+    /// at (F-206). `None` when there is nothing to see. `pieces` are the calls
+    /// of the staged workspace that belong to the build, in their order: of a
+    /// stage that went on after others were built, those before them too.
+    fn look(&mut self, pieces: &[Range<usize>]) -> Option<Look>;
     /// How far the turn has changed the model, for [`Host::back_to`].
     fn mark(&self) -> usize;
     /// Takes back what the turn changed since `mark`. Answers whether the
@@ -3062,9 +3064,9 @@ impl Conversation {
         if !self.turn_looks || !self.turn_abilities.images || self.pictures.len() >= MAX_LOOKS {
             return None;
         }
-        let look = host
-            .look(self.turn_base)
-            .filter(|look| !look.parts.is_empty())?;
+        let mut pieces = self.earlier_pieces().to_vec();
+        pieces.push(self.turn_base..host.mark());
+        let look = host.look(&pieces).filter(|look| !look.parts.is_empty())?;
         // A stop that came while the app drew: the build waits as it is.
         if host.stopped().is_some() {
             return None;
@@ -3315,7 +3317,7 @@ impl Conversation {
     /// Whether the build under way changed anything in the model, before it
     /// went on too.
     fn has_built(&self, host: &impl Host) -> bool {
-        host.changed(self.turn_base) || self.stage_has_earlier_work()
+        host.changed(self.turn_base) || !self.earlier_pieces().is_empty()
     }
 
     /// The build of the turn stopped at the reply `id` before its end: at a
@@ -3343,7 +3345,7 @@ impl Conversation {
             return;
         }
         let pause = self.pause_at(id);
-        let verdict = self.standing(&plan, host);
+        let verdict = self.standing(&plan, pause, host);
         if let Some(card) = self.building_mut() {
             card.pause = Some(pause);
             card.verdict = Some(verdict);
@@ -3365,10 +3367,16 @@ impl Conversation {
     }
 
     /// How the checks of `plan` stand on a build that stopped before its end:
-    /// measured as Verify does, and after a stop from what the app knows
-    /// already, so that a stop takes no time (NF-05).
-    fn standing(&mut self, plan: &PlanInput, host: &mut impl Host) -> Verdict {
-        if host.stopped().is_none() {
+    /// measured as Verify does. After the user's Stop and at the end of the
+    /// time, which `pause` says, they come from what the app knows already:
+    /// neither waits for the kernel (NF-05), nor could a second Stop end it.
+    fn standing(&mut self, plan: &PlanInput, pause: Pause, host: &mut impl Host) -> Verdict {
+        let at_once = match pause {
+            Pause::Stopped => true,
+            Pause::Limit(reached) => reached.limit == Limit::Time,
+            Pause::Failed | Pause::CutOff | Pause::Closed => false,
+        };
+        if !at_once && host.stopped().is_none() {
             let verdict = host.verify(plan, self.depth(), None);
             self.measure_corrections(host);
             // A stop that came meanwhile may have cut it short.
@@ -4705,7 +4713,7 @@ mod tests {
             None
         }
 
-        fn look(&mut self, _: usize) -> Option<Look> {
+        fn look(&mut self, _: &[Range<usize>]) -> Option<Look> {
             None
         }
 
@@ -5867,7 +5875,7 @@ mod tests {
             (self.ran.len() >= self.after).then_some(self.cause)
         }
 
-        fn look(&mut self, _: usize) -> Option<Look> {
+        fn look(&mut self, _: &[Range<usize>]) -> Option<Look> {
             None
         }
 
@@ -6090,6 +6098,7 @@ mod tests {
         );
         chat.finish(turn, String::new(), outcome, &mut host);
         assert_eq!(chat.waiting(), Some(Waiting::Confirmation));
+        assert_eq!(host.stopped(), None, "no turn runs that could be stopped");
         assert!(chat.stop_waiting(Cause::User, &mut host));
         assert!(
             !chat.stop_waiting(Cause::User, &mut host),
@@ -6101,6 +6110,8 @@ mod tests {
             (card.state, card.pause),
             (PlanState::Review, Some(Pause::Stopped))
         );
+        // NF-05: the stop waits for no kernel here either.
+        assert_eq!(card.verdict, Some(host.standing(card.current())));
         let entry = chat.entries().last().unwrap();
         assert_eq!(entry.state, State::Stopped);
         assert_eq!(entry.calls.len(), 3);
@@ -6267,7 +6278,7 @@ mod tests {
             None
         }
 
-        fn look(&mut self, _: usize) -> Option<Look> {
+        fn look(&mut self, _: &[Range<usize>]) -> Option<Look> {
             None
         }
 
@@ -6290,6 +6301,10 @@ mod tests {
                 Depth::Quick => verdict(&[("thick", Status::Passed), ("holes", Status::Pending)]),
                 Depth::Stage | Depth::Full => self.full.remove(0),
             }
+        }
+
+        fn standing(&mut self, plan: &PlanInput) -> Verdict {
+            self.verify(plan, Depth::Quick, None)
         }
 
         fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
@@ -6794,16 +6809,17 @@ mod tests {
     }
 
     /// F-209, ACW-277: however a build stops before its end, what it made
-    /// waits for the user, with the checks as they stand.
+    /// waits for the user, with the checks as they stand. Only a Stop leaves
+    /// open what the kernel has to measure (NF-05).
     #[test]
     fn a_build_that_stops_before_its_end_waits_with_what_it_made() {
         let failed = Outcome::Failed(GatewayError::Protocol("half an event".into()));
         let endings = [
-            (Outcome::Stopped(Cause::User), Pause::Stopped),
-            (ended(Stop::MaxTokens), Pause::CutOff),
-            (failed, Pause::Failed),
+            (Outcome::Stopped(Cause::User), Pause::Stopped, Depth::Quick),
+            (ended(Stop::MaxTokens), Pause::CutOff, Depth::Full),
+            (failed, Pause::Failed, Depth::Full),
         ];
-        for (outcome, why) in endings {
+        for (outcome, why, depth) in endings {
             let (mut chat, reply) = planned();
             let (turn, _) = chat.approve(reply, None, vec![]).unwrap();
             let stands = verdict(&[("thick", Status::Passed), ("holes", Status::Failed)]);
@@ -6812,6 +6828,15 @@ mod tests {
                 chat.finish(turn, "Half".into(), outcome.clone(), &mut host),
                 Finished::Idle
             );
+            let depths: Vec<Depth> = host.measured.iter().map(|m| m.1).collect();
+            assert_eq!(depths, [depth]);
+            let (stands, holes) = match depth {
+                Depth::Quick => (
+                    verdict(&[("thick", Status::Passed), ("holes", Status::Pending)]),
+                    "- holes: measured when the build is done",
+                ),
+                _ => (stands, "- holes: failed"),
+            };
             let card = &chat.plans()[0];
             assert_eq!((card.state, card.ended), (PlanState::Review, Some(turn)));
             assert_eq!(card.pause, Some(why));
@@ -6831,7 +6856,7 @@ mod tests {
             let all: Vec<String> = request.messages.iter().flat_map(texts).collect();
             let all = all.join("\n");
             assert!(all.contains("so do not call it done"), "{all}");
-            assert!(all.contains("- holes: failed"), "{all}");
+            assert!(all.contains(holes), "{all}");
             assert!(all.contains("1 of 2 hold."), "{all}");
         }
     }

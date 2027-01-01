@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -6748,7 +6749,9 @@ impl Host for TurnHost<'_> {
     fn standing(&mut self, plan: &PlanInput) -> Verdict {
         // Not under the turn's stop: it reads what the rebuilds have kept, and
         // asks the kernel nothing.
-        self.path.verify(plan, Depth::Quick, None)
+        let mut verdict = self.path.verify(plan, Depth::Quick, None);
+        verdict.checks.extend(acw_tools::verify::sizes_to_try(plan));
+        verdict
     }
 
     fn measure(&mut self, checks: &[Assertion]) -> Vec<Check> {
@@ -6783,13 +6786,13 @@ impl Host for TurnHost<'_> {
         self.control.and_then(TurnControl::stopped)
     }
 
-    fn look(&mut self, since: usize) -> Option<acw_agent::Look> {
+    fn look(&mut self, pieces: &[Range<usize>]) -> Option<acw_agent::Look> {
         let (path, project) = (&mut *self.path, self.project);
         // What is built again for its pictures is no change of the model.
         self.meter
             .unless(
                 |_| true,
-                || Self::work(self.control, || pictured(path, project, since)),
+                || Self::work(self.control, || pictured(path, project, pieces)),
             )
             .flatten()
     }
@@ -6838,16 +6841,26 @@ impl Host for TurnHost<'_> {
     }
 }
 
-/// The pictures of the parts the turn changed, in the model's order (F-206).
-/// A part whose rebuild the gate let go of is built again. One without a
-/// rebuild has no picture, and is named. A stage of a run looks at what it
-/// changed itself, so from the change number `since` on (F-215).
-fn pictured(path: &mut CommandPath, project: &Path, since: usize) -> Option<acw_agent::Look> {
-    let before = path.shown_before(since).ok()?;
-    let changed: Vec<String> = altered(&keys(&before), path.staged_shown(&[])?)
-        .into_iter()
-        .map(|(part, _)| part)
-        .collect();
+/// The pictures of the parts the changes in `pieces` altered, in the model's
+/// order for each piece (F-206). A part whose rebuild the gate let go of is
+/// built again. One without a rebuild has no picture, and is named. A stage of
+/// a run looks at what it changed itself, also before others were built
+/// (F-215).
+fn pictured(
+    path: &mut CommandPath,
+    project: &Path,
+    pieces: &[Range<usize>],
+) -> Option<acw_agent::Look> {
+    let mut changed: Vec<String> = Vec::new();
+    for calls in pieces {
+        let before = path.shown_before(calls.start).ok()?;
+        let after = path.shown_before(calls.end).ok()?;
+        for (part, _) in altered(&keys(&before), after) {
+            if !changed.contains(&part) {
+                changed.push(part);
+            }
+        }
+    }
     let mut meshes = Vec::new();
     for part in changed {
         let shown = path.staged_shown(&[&part])?;
@@ -11306,6 +11319,72 @@ mod tests {
         assert!(wb.chat_go_on(AT).unwrap().is_some());
         assert!(!wb.chat.build_paused());
         assert_eq!(wb.chat.plans()[0].state, acw_agent::PlanState::Building);
+    }
+
+    /// A Stop leaves open what the app measures at the end, also the sizes of
+    /// the plan, so none of it reads as held or is missing (F-209, NF-05).
+    #[test]
+    fn a_stopped_build_shows_its_sizes_as_open() {
+        use acw_gateway::testing::Scripted;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        let plan = serde_json::json!({
+            "summary": "A thicker plate", "steps": ["Its thickness"],
+            "parameters": [{ "name": "base_t", "value": "5 mm" }],
+            "assertions": [{ "id": "fits", "kind": "fits_target", "part": "plate" }]
+        });
+        let turn = wb.chat_send("Thicker.", AT).unwrap();
+        let planned = calling("The plan.", &[("submit_plan", plan)]);
+        wb.chat_finish(turn.id, String::new(), planned, AT);
+        let reply = wb.chat.plans()[0].reply;
+        let turn = wb.chat_approve(reply, None, AT).unwrap();
+        let base = serde_json::json!({ "name": "base_t", "value": "5 mm", "intent": "The base" });
+        let built = calling("", &[("set_parameter", base)]);
+        let next = wb.chat_finish(turn.id, String::new(), built, AT).unwrap();
+        wb.chat_stop(next.id, String::new(), |_| String::new(), Cause::User, AT);
+        assert!(wb.chat.build_paused());
+        let verdict = wb.chat.plans()[0].verdict.clone().unwrap();
+        let size = verdict.checks.iter().find(|c| c.id == "parameters.base_t");
+        assert_eq!(size.unwrap().status, acw_tools::verify::Status::Pending);
+        assert_eq!(verdict.checks.len(), 2, "{verdict:?}");
+    }
+
+    /// A stage that goes on after others were built looks at the parts of its
+    /// own calls, also those before the others, and at none of theirs (F-206,
+    /// F-215).
+    #[test]
+    fn a_look_goes_by_the_calls_of_the_build() {
+        let dir = TempDir::new().unwrap();
+        let circle =
+            serde_json::json!({ "id": "c", "circle": { "centre_mm": [0, 0], "d_mm": 20 } });
+        let size = |value: &str| serde_json::json!({ "name": "base_t", "value": value, "intent": "The base" });
+        let calls = [
+            ("set_parameter", size("5 mm")),
+            ("create_part", serde_json::json!({ "part": "lid" })),
+            (
+                "add_sketch",
+                serde_json::json!({ "part": "lid", "id": "outline", "intent": "The lid",
+                    "on": { "plane": "XY" }, "entities": [circle] }),
+            ),
+            (
+                "add_extrude",
+                serde_json::json!({ "part": "lid", "id": "body", "intent": "The lid",
+                    "profile": "outline", "distance_mm": 3, "operation": "new" }),
+            ),
+        ];
+        let mut wb = reviewing_with(&dir, Meshes::default(), &calls);
+        let Phase::Open(open) = &mut wb.phase else {
+            panic!("open");
+        };
+        let mut seen = |pieces: &[Range<usize>]| {
+            let look = pictured(&mut open.path, dir.path(), pieces).unwrap();
+            [look.names(), look.others].concat()
+        };
+        assert_eq!(seen(&[1..4, 4..4]), ["lid"]);
+        assert_eq!(seen(&[0..1, 4..4]), ["plate"]);
+        assert_eq!(seen(&[0..1, 1..4]).len(), 2);
     }
 
     /// F-305: a reply can end as a stop or a closing project takes its
