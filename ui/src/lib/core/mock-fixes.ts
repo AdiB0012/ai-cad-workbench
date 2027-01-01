@@ -132,7 +132,7 @@ export function mockFindingFixes(part: string, result: CheckResult, model: Model
       found.push({ fix: { kind: 'roof', holes, shape, result: { ...passed, limit_mm: result.limit_mm } }, model: closed });
     }
   }
-  const way = ways.find((w) => !w.chosen && w.fits && w.face !== null && w.overhang_deg <= (result.limit_deg ?? 45));
+  const way = ways.find((w) => !w.chosen && w.fits && w.holds && w.face !== null && w.overhang_deg <= (result.limit_deg ?? 45));
   if (way?.face) {
     const laid = { ...model.laid, [part]: { ...model.laid?.[part], face: way.face, up: undefined } };
     found.push({

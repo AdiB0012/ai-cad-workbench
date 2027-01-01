@@ -161,6 +161,17 @@ cite = ["sovol-gears", "igus-gears"]
 #   foot is what lies flat on the plate: as wide as that is at its
 #   narrowest, and no wider than a square of the same area. At a height of
 #   `half_slenderness` times the foot, the point is one half.
+#
+# A way that does not hold at all counts after every one that does, whatever
+# its points. It holds while the plate keeps the foot down when the nozzle
+# pushes the top aside with `push_n`, in N: the pull at the foot's edge, push
+# times height over the foot's section modulus, stays within `hold_mpa`. Both
+# come from PrusaSlicer's check for parts that come loose. It reckons with a
+# push of 10 g, and with 0.02 MPa for PLA, 0.1 MPa for ABS and 0.3 MPa for
+# PETG. The app takes the highest for every material and leaves out the push
+# of a moving bed, so it turns down little. Feet that stand apart count as one
+# of their whole area, since each has to stick by itself: that is stricter than
+# the sums for a part on a few small points.
 [orientation]
 support_weight = 0.4
 strength_weight = 0.2
@@ -168,7 +179,9 @@ surface_weight = 0.2
 bed_weight = 0.2
 half_support_share = 0.25
 half_slenderness = 5.0
-cite = ["livesu-2017", "prusa-modeling", "hankinson", "bambu-auto-brim"]
+push_n = 0.1
+hold_mpa = 0.3
+cite = ["livesu-2017", "prusa-modeling", "hankinson", "bambu-auto-brim", "prusaslicer-stability"]
 
 [sources.prusa-modeling]
 title = "Modeling with 3D printing in mind, section Overhangs and support material (Prusa Knowledge Base)"
@@ -269,6 +282,11 @@ checked = "2026-12-23"
 title = "Hankinson's equation (Wikipedia)"
 url = "https://en.wikipedia.org/wiki/Hankinson%27s_equation"
 checked = "2026-12-23"
+
+[sources.prusaslicer-stability]
+title = "PrusaSlicer, SupportSpotsGenerator.hpp: the force that can push a model over, and how strongly each material sticks to the plate"
+url = "https://github.com/prusa3d/PrusaSlicer/blob/version_2.9.0/src/libslic3r/SupportSpotsGenerator.hpp#L76"
+checked = "2027-01-01"
 
 [sources.bambu-auto-brim]
 title = "Auto brim, on tall parts with a small footprint (Bambu Lab Wiki)"

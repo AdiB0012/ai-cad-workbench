@@ -114,7 +114,7 @@ export class MockOptimization<M extends Model> {
     this.#checks = checks;
     this.#left = left;
     const { ways } = checks.orientation;
-    const others = ways.filter((way) => !way.chosen && way.fits && way.contact_mm2 > 0).slice(0, WAYS);
+    const others = ways.filter((way) => !way.chosen && way.fits && way.holds).slice(0, WAYS);
     this.#ways = [...ways.filter((way) => way.chosen), ...others];
   }
 

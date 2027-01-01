@@ -246,12 +246,14 @@
       </li>
     {/if}
   {/if}
-  {#if core.onTheWay.state !== 'nothing' && (view.mode === 'assemble' || passes.length > 0)}
+  <!-- Without a joint the parts were compared where they stand, and the row says that nothing was moved. -->
+  {#if view.mode === 'assemble' ? core.onTheWay.state !== 'nothing' || core.collisions.state !== 'nothing' : passes.length > 0}
     <li data-check="ways" data-state={core.onTheWay.state} data-status={ways.status}>
       <span class={['badge', ways.status]} aria-hidden="true"></span>
       <span class="label">{t('way.title')}</span>
       <span class="detail" role="status">{ways.detail}</span>
-      {#if view.mode !== 'assemble'}<ActionButton id="layout.interference" variant="text">{t('clash.look')}</ActionButton>{/if}
+      {#if view.mode !== 'assemble'}<ActionButton id="layout.interference" variant="text">{t('clash.look')}</ActionButton>
+      {:else if core.onTheWay.state === 'nothing'}<ActionButton id="layout.joint" variant="text">{t('moving.add')}</ActionButton>{/if}
       <span class="status">{t(ways.status === 'none' ? 'checks.status.notChecked' : `checks.status.${ways.status}`)}</span>
     </li>
   {/if}

@@ -91,13 +91,14 @@ impl Tool for ScoreOrientations {
                         "overhang_deg": 0.0,
                         "support_mm3": 0.0,
                         "contact_mm2": 292.0,
+                        "holds": true,
                         "size_mm": [60.0, 10.3, 180.0],
                         "fits": true,
                         "chosen": false
                     },
                     {
                         "up": "+Z",
-                        "score": 40.7,
+                        "score": 37.0,
                         "support_score": 48.1,
                         "strength_score": 99.9,
                         "surface_score": 7.4,
@@ -105,6 +106,7 @@ impl Tool for ScoreOrientations {
                         "overhang_deg": 88.2,
                         "support_mm3": 14210.0,
                         "contact_mm2": 0.0,
+                        "holds": false,
                         "size_mm": [60.0, 180.0, 10.3],
                         "fits": true,
                         "chosen": true

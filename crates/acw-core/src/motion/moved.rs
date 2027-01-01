@@ -140,6 +140,11 @@ impl<'l> Graph<'l> {
             .collect();
     }
 
+    /// Whether the place `name` stands still, since no joint moves it.
+    pub(super) fn stands(&self, name: &str) -> bool {
+        self.number(name).is_none()
+    }
+
     /// Whether the piece `name` hangs on the project, over other parts or
     /// itself. A part that no joint moves stands there.
     pub(super) fn holds(&self, name: &str) -> bool {

@@ -136,7 +136,7 @@ export function mockPrintFixes(cause: FailureCause, part: string, model: Model, 
     return [{ ...made, fix: { ...fix, remedy, sources: [by] } as Fix }];
   };
   const turned = (wanted: (way: (typeof ways)[number]) => boolean): MockFix | undefined => {
-    const way = ways.find((one) => !one.chosen && one.fits && one.face !== undefined && wanted(one));
+    const way = ways.find((one) => !one.chosen && one.fits && one.holds && one.face !== undefined && wanted(one));
     if (!way?.face) return undefined;
     const laid = { ...model.laid, [part]: { ...model.laid?.[part], face: way.face, up: undefined } };
     return { fix: { kind: 'turn', face: way.face }, model: { ...model, laid } };

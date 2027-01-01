@@ -12,9 +12,9 @@
 //! A [`Way`] is a drive that goes through its travel, alone or with a second
 //! one held somewhere. [`walk`] says where the parts stand at each step of it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::moved::Graph;
+use super::moved::{Graph, place_of};
 use super::{Asked, Kind, Link, Moved, OpenLoop, moved};
 use crate::assembly::Pose;
 
@@ -159,6 +159,76 @@ pub fn drives(links: &[Link], placed: &BTreeMap<String, Pose>) -> (Vec<Drive>, V
     (found, rest.open)
 }
 
+/// Joints of one loop that turn or slide by their own ranges, and that the
+/// other parts of the loop hold where they are.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Locked {
+    pub joints: Vec<String>,
+    /// The places at these joints that would go along.
+    pub places: Vec<String>,
+    /// The places of the loop that stand still, since no joint moves them.
+    pub still: Vec<String>,
+}
+
+/// The joints that nothing moves: none of `drives`, which [`drives`] found,
+/// and not they themselves. So whoever looks at the ways of these drives can
+/// say what stood still: a push rod that only carries joints and is moved by
+/// none stays where it is, and locks the rocker and the arm at its ends.
+pub fn locked(links: &[Link], placed: &BTreeMap<String, Pose>, drives: &[Drive]) -> Vec<Locked> {
+    let ends: Vec<_> = links
+        .iter()
+        .map(|link| (link.moves.as_str(), link.on.as_deref()))
+        .collect();
+    let graph = Graph::of(&ends);
+    let rest = moved(links, placed, &[]);
+    let gone = |drive: &Drive| {
+        [drive.lowest, drive.highest].map(|at| moved(links, placed, &[drive.asked(at)]))
+    };
+    let looped = drives.iter().filter(|drive| drive.in_loop);
+    let there: Vec<Moved> = looped.flat_map(gone).collect();
+    let goes = |own: &Drive, there: &[Moved]| {
+        let at = |moved: &Moved| own.position(moved).unwrap_or_default();
+        let was = at(&rest);
+        there.iter().any(|there| (at(there) - was).abs() > STAYS)
+    };
+    let mut found = Vec::new();
+    for group in graph.groups.iter().filter(|group| group.len() > 1) {
+        let links = || group.iter().map(|edge| &links[*edge]);
+        // Nothing moves a loop that is open or waits for one of its joints,
+        // and that is said of the loop or the joint.
+        let open = |link: &Link| rest.open.iter().any(|open| open.joint == link.name);
+        let waits = |link: &Link| {
+            link.kind != Kind::Fixed && (link.axles.is_none() || link.range.is_none())
+        };
+        if links().any(|link| open(link) || waits(link)) {
+            continue;
+        }
+        let held = |link: &&Link| {
+            own_drive(link).is_some_and(|own| {
+                let travels = own.highest - own.lowest > STAYS;
+                travels && !goes(&own, &there) && !goes(&own, &gone(&own))
+            })
+        };
+        let held: Vec<&Link> = links().filter(held).collect();
+        if held.is_empty() {
+            continue;
+        }
+        let places = |stand: bool, of: &mut dyn Iterator<Item = &Link>| -> Vec<String> {
+            let sides = of.flat_map(|link| [Some(link.moves.as_str()), link.on.as_deref()]);
+            let places: BTreeSet<&str> = sides.flatten().map(place_of).collect();
+            let places = places.into_iter();
+            let places = places.filter(|place| graph.stands(place) == stand);
+            places.map(str::to_string).collect()
+        };
+        found.push(Locked {
+            joints: held.iter().map(|link| link.name.clone()).collect(),
+            places: places(false, &mut held.iter().copied()),
+            still: places(true, &mut links()),
+        });
+    }
+    found
+}
+
 /// The drives of a joint in no loop.
 fn alone(link: &Link) -> Vec<Drive> {
     let (Some(range), true) = (link.range, link.axles.is_some()) else {
@@ -223,24 +293,7 @@ fn of_loop(
             found.push(lift);
         }
     }
-    let joints = group.iter().filter_map(|edge| {
-        let link = &links[*edge];
-        let range = link.range.filter(|_| link.axles.is_some())?;
-        // A shock is pushed and pulls nothing: its length only follows.
-        let moves =
-            matches!(link.kind, Kind::Revolute | Kind::Slider) && !link.name.contains(super::HALF);
-        moves.then(|| Drive {
-            track: Track::Joint {
-                joint: link.name.clone(),
-                zero: link.zero,
-            },
-            lowest: if range.free { -ROUND_DEG } else { range.lowest },
-            highest: if range.free { ROUND_DEG } else { range.highest },
-            turns: link.kind == Kind::Revolute,
-            free: range.free,
-            in_loop: true,
-        })
-    });
+    let joints = group.iter().filter_map(|edge| own_drive(&links[*edge]));
     let mut joints: Vec<Drive> = joints.collect();
     joints.sort_by(|a, b| a.name().cmp(b.name()));
     while found.len() < MOST_DRIVES {
@@ -264,6 +317,25 @@ fn of_loop(
         found.push(drive);
     }
     found
+}
+
+/// A joint of a loop that turns or slides, through its own range.
+fn own_drive(link: &Link) -> Option<Drive> {
+    let range = link.range.filter(|_| link.axles.is_some())?;
+    // A shock is pushed and pulls nothing: its length only follows.
+    let moves =
+        matches!(link.kind, Kind::Revolute | Kind::Slider) && !link.name.contains(super::HALF);
+    moves.then(|| Drive {
+        track: Track::Joint {
+            joint: link.name.clone(),
+            zero: link.zero,
+        },
+        lowest: if range.free { -ROUND_DEG } else { range.lowest },
+        highest: if range.free { ROUND_DEG } else { range.highest },
+        turns: link.kind == Kind::Revolute,
+        free: range.free,
+        in_loop: true,
+    })
 }
 
 /// `drive` with the travel it has while each of `held` stays at 0, and how far

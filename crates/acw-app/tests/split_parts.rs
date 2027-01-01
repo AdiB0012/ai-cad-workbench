@@ -630,3 +630,78 @@ fn each_piece_goes_its_own_way_to_the_printer() {
             .contains("chassis_1, chassis_2")
     );
 }
+
+/// A tray 440 mm long and 5 mm thick. Its first 100 mm are 16 mm above the
+/// plate, and the next 100 mm slope down to it, so its near end needs support
+/// under most of it, whichever side it lies on. Its long sides bulge, so it
+/// stands on none.
+fn raised_tray() -> App {
+    let mut app = App::new();
+    let corners = [
+        [0, 16],
+        [100, 16],
+        [200, 0],
+        [440, 0],
+        [440, 5],
+        [200, 5],
+        [100, 21],
+        [0, 21],
+    ];
+    let side: Vec<Value> = (0..corners.len())
+        .map(|n| {
+            let to = corners[(n + 1) % corners.len()];
+            json!({ "id": format!("l{n}"), "line": { "from_mm": corners[n], "to_mm": to } })
+        })
+        .collect();
+    let above = json!([
+        { "id": "near", "line": { "from_mm": [0, -10], "to_mm": [0, -130] } },
+        { "id": "right", "arc": { "from_mm": [0, -130], "through_mm": [220, -140], "to_mm": [440, -130] } },
+        { "id": "far", "line": { "from_mm": [440, -130], "to_mm": [440, -10] } },
+        { "id": "left", "arc": { "from_mm": [440, -10], "through_mm": [220, 0], "to_mm": [0, -10] } }]);
+    app.make(&[
+        ("create_part", json!({ "part": WHOLE, "name": "Tray" })),
+        (
+            "add_sketch",
+            json!({ "part": WHOLE, "id": "side", "intent": "The tray from the side",
+                "on": { "plane": "XZ" }, "entities": side }),
+        ),
+        (
+            "add_extrude",
+            json!({ "part": WHOLE, "id": "tray", "intent": "The tray", "profile": "side",
+                "distance_mm": 140, "operation": "new" }),
+        ),
+        (
+            "add_sketch",
+            json!({ "part": WHOLE, "id": "above", "intent": "The tray from above",
+                "on": { "plane": "XY" }, "entities": above }),
+        ),
+        (
+            "add_extrude",
+            json!({ "part": WHOLE, "id": "sides", "intent": "Sides that bulge",
+                "profile": "above", "distance_mm": 30, "operation": "intersect" }),
+        ),
+    ]);
+    app
+}
+
+/// A piece that needs much support lying down does not stand tall on the tips
+/// of the cones of its joint instead: nothing would hold it there (F-506).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_long_piece_does_not_stand_on_the_tips_of_its_joint() {
+    let mut app = raised_tray();
+    app.make(&[(
+        "split_part",
+        json!({ "part": WHOLE, "cuts": [
+            { "id": "middle", "across": "X", "at_mm": 240, "joint": "screw_flange" }] }),
+    )]);
+    let scores = app.read("score_orientations", json!({ "part": "chassis_1" }));
+    let ways = scores["ways"].as_array().unwrap();
+    let best = &ways[0];
+    assert_eq!(best["holds"], json!(true), "{ways:#?}");
+    assert!(best["size_mm"][2].as_f64().unwrap() < 40.0, "{best}");
+    assert!(best["contact_mm2"].as_f64().unwrap() > 1000.0, "{best}");
+    // Nor did the split lay it on them.
+    let lies = ways.iter().find(|way| way["chosen"] == json!(true));
+    assert_eq!(lies.unwrap()["holds"], json!(true), "{lies:?}");
+}

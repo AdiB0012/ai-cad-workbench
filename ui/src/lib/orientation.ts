@@ -70,13 +70,14 @@ export function orientationDetail(view: OrientationView): string {
   const words = { way, now: points(now.score), best: wayText(best), score: points(best.score) };
   // A way that does not print at all may still have points, so those say nothing then.
   if (!now.fits) return t(best.fits ? 'orientation.detail.tooBig' : 'orientation.detail.better', words);
-  return t(now.contact_mm2 > 0 ? 'orientation.detail.better' : 'orientation.detail.noFoot', words);
+  if (now.holds) return t('orientation.detail.better', words);
+  return t(now.contact_mm2 > 0 ? 'orientation.detail.topples' : 'orientation.detail.noFoot', words);
 }
 
 /** What stands in a way's way, or how much support it needs. */
 export function wayNote(way: OrientationWay): string {
   if (!way.fits) return t('orientation.note.tooBig');
-  if (way.contact_mm2 <= 0) return t('orientation.note.noFoot');
+  if (!way.holds) return t(way.contact_mm2 > 0 ? 'orientation.note.topples' : 'orientation.note.noFoot');
   if (way.support_mm3 <= 0) return t('orientation.note.noSupport');
   const volume = way.support_mm3 / 1000;
   if (volume < 0.05) return t('orientation.note.supportTiny');

@@ -1084,7 +1084,7 @@ impl FindingSearch {
             .limit_deg
             .filter(|_| self.finding.check == Check::Overhang);
         ways.iter()
-            .filter(|way| !way.chosen && way.fits && way.contact_mm2 > 0.0)
+            .filter(|way| !way.chosen && way.prints())
             .filter(|way| steep.is_none_or(|limit| way.overhang_deg <= limit + SAME_DEG))
             .take(WAYS)
             .filter_map(|way| {

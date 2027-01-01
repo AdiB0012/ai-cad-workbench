@@ -388,6 +388,7 @@ test('the Checks tab says of the assembly what is checked, and what is not yet',
     /Take out Battery in Battery tray\s*Comes out upwards, with nothing else taken off\s*Show…\s*Pass/,
     /Collisions\s*No two placed parts run into each other\s*Clearance\s*mm\s*Pass/,
     /Touching\s*Without an overlap: .*Chassis and Motor mount.*Pass/,
+    /Motion\s*No joint moves a part yet, so nothing was moved\s*Add a joint…\s*Not checked/,
     /Putting it together\s*A key reaches the screw\. Every part has a straight way in\.\s*Pass/,
     /Not checked yet\s*Gear mesh\s*Not checked/,
   ]);

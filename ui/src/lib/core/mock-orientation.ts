@@ -24,6 +24,8 @@ const SIDES = ['start', 'end', 'side[front]', 'side[right]', 'side[back]', 'side
 const SHOWN = 4;
 /** The points one way needs over another to be better (crates/acw-checks/src/orientation.rs). */
 const BETTER_BY = 1;
+/** What push at the top the plate holds a part against, in N, and how strongly, in MPa (crates/acw-rules/data/printability.toml). */
+const [PUSH_N, HOLD_MPA] = [0.1, 0.3];
 
 /** How a part lies that nobody laid down and no worker measured. */
 export function mockLies(laid: Laid = {}): OrientationView {
@@ -68,6 +70,7 @@ function wayOn(box: MockBox, face: string, axis: 0 | 1 | 2, side: 1 | -1, laid: 
     overhang_deg: 0,
     support_mm3: 0,
     contact_mm2: contact,
+    holds: 6 * PUSH_N * height <= HOLD_MPA * contact * foot,
     size_mm: size,
     fits: true,
     chosen: false,
@@ -75,7 +78,7 @@ function wayOn(box: MockBox, face: string, axis: 0 | 1 | 2, side: 1 | -1, laid: 
 }
 
 /** 0 for a way that prints, more for one that does not, as the core orders them. */
-const trouble = (way: OrientationWay) => (!way.fits ? 2 : way.contact_mm2 > 0 ? 0 : 1);
+const trouble = (way: OrientationWay) => (!way.fits ? 2 : way.holds ? 0 : 1);
 
 /** Whether a part is worth turning from `other` to `way`. */
 export function beats(way: OrientationWay, other: OrientationWay): boolean {

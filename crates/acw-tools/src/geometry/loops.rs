@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use acw_core::assembly::Pose;
 use acw_core::linkage::MEETS;
 use acw_core::motion::shocks::Shock;
+use acw_core::motion::ways::Locked;
 use acw_core::motion::{Asked, HALF, Kind, Link, MovingJoint, Net, OpenLoop, Stopped, moved};
 use acw_core::{Evaluation, ProjectState};
 use serde_json::{Map, Value, json};
@@ -217,5 +218,26 @@ pub(super) fn said(open: &OpenLoop) -> String {
          They stay in their places until a part or a joint of the loop is changed",
         open.places.join(", "),
         open.joint
+    )
+}
+
+/// Why the joints of `locked` move nothing, in words for the user and the
+/// model.
+pub(super) fn said_locked(locked: &Locked) -> String {
+    let joint = match locked.joints.len() {
+        1 => "joint",
+        _ => "joints",
+    };
+    let held = format!(
+        "the {joint} {} cannot move, since the parts there hold each other",
+        locked.joints.join(" and ")
+    );
+    if locked.still.is_empty() {
+        return held;
+    }
+    format!(
+        "{held}. No joint moves {}: if one of them should go along, such as a push rod, it needs a \
+         joint that names it under `moves`",
+        locked.still.join(" or ")
     )
 }
