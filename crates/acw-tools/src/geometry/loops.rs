@@ -232,14 +232,12 @@ pub(super) fn said_locked(locked: &Locked) -> String {
         "the {joint} {} cannot move, since the parts there hold each other",
         locked.joints.join(" and ")
     );
-    let (stand, them) = match locked.still.len() {
-        0 => return held,
-        1 => ("stands", "it"),
-        _ => ("stand", "them"),
-    };
+    if locked.still.is_empty() {
+        return held;
+    }
     format!(
-        "{held}. {} {stand} still, since no joint moves {them}: a part that should go along, such \
-         as a push rod, needs a joint that names it under `moves`",
-        locked.still.join(" and ")
+        "{held}. No joint moves {}: if one of them should go along, such as a push rod, it needs a \
+         joint that names it under `moves`",
+        locked.still.join(" or ")
     )
 }

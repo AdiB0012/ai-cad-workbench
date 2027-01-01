@@ -164,9 +164,9 @@ pub fn drives(links: &[Link], placed: &BTreeMap<String, Pose>) -> (Vec<Drive>, V
 #[derive(Debug, Clone, PartialEq)]
 pub struct Locked {
     pub joints: Vec<String>,
-    /// The places that the loop links.
+    /// The places at these joints that would go along.
     pub places: Vec<String>,
-    /// Those of them that stand still, since no joint moves them.
+    /// The places of the loop that stand still, since no joint moves them.
     pub still: Vec<String>,
 }
 
@@ -194,30 +194,36 @@ pub fn locked(links: &[Link], placed: &BTreeMap<String, Pose>, drives: &[Drive])
     let mut found = Vec::new();
     for group in graph.groups.iter().filter(|group| group.len() > 1) {
         let links = || group.iter().map(|edge| &links[*edge]);
-        // Why an open loop moves nothing is said of that loop.
+        // Nothing moves a loop that is open or waits for one of its joints,
+        // and that is said of the loop or the joint.
         let open = |link: &Link| rest.open.iter().any(|open| open.joint == link.name);
-        if links().any(open) {
+        let waits = |link: &Link| {
+            link.kind != Kind::Fixed && (link.axles.is_none() || link.range.is_none())
+        };
+        if links().any(|link| open(link) || waits(link)) {
             continue;
         }
-        let joints: Vec<String> = links()
-            .filter_map(own_drive)
-            .filter(|own| own.highest - own.lowest > STAYS)
-            .filter(|own| !goes(own, &there) && !goes(own, &gone(own)))
-            .map(|own| own.name().to_string())
-            .collect();
-        if joints.is_empty() {
+        let held = |link: &&Link| {
+            own_drive(link).is_some_and(|own| {
+                let travels = own.highest - own.lowest > STAYS;
+                travels && !goes(&own, &there) && !goes(&own, &gone(&own))
+            })
+        };
+        let held: Vec<&Link> = links().filter(held).collect();
+        if held.is_empty() {
             continue;
         }
-        let places: BTreeSet<&str> = links()
-            .flat_map(|link| [Some(link.moves.as_str()), link.on.as_deref()])
-            .flatten()
-            .map(place_of)
-            .collect();
-        let still = places.iter().filter(|place| graph.stands(place));
+        let places = |stand: bool, of: &mut dyn Iterator<Item = &Link>| -> Vec<String> {
+            let sides = of.flat_map(|link| [Some(link.moves.as_str()), link.on.as_deref()]);
+            let places: BTreeSet<&str> = sides.flatten().map(place_of).collect();
+            let places = places.into_iter();
+            let places = places.filter(|place| graph.stands(place) == stand);
+            places.map(str::to_string).collect()
+        };
         found.push(Locked {
-            joints,
-            still: still.map(ToString::to_string).collect(),
-            places: places.into_iter().map(str::to_string).collect(),
+            joints: held.iter().map(|link| link.name.clone()).collect(),
+            places: places(false, &mut held.iter().copied()),
+            still: places(true, &mut links()),
         });
     }
     found

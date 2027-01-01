@@ -290,8 +290,29 @@ fn a_rod_that_no_joint_moves_locks_what_hangs_on_it() {
     let held = locked(&links, &places, &found);
     let joints: Vec<_> = held.iter().map(|one| one.joints.join(" ")).collect();
     assert_eq!(joints, ["lower_in upper_in", "pivot"]);
-    assert_eq!(held[1].places, ["rocker", "rod"]);
+    // The rack is in the loop of the arms and moves, so it is not named.
+    assert_eq!(held[0].places, ["lower", "upper"]);
+    assert_eq!(held[1].places, ["rocker"]);
     assert!(held.iter().all(|one| one.still == ["rod"]), "{held:?}");
+
+    // Screwed to the rod, the arm is held as well, and the joint has no axis.
+    let mut screwed = links.clone();
+    let low = screwed.iter_mut().find(|link| link.name == "rod_low");
+    let low = low.unwrap();
+    (low.kind, low.axles, low.range) = (Kind::Fixed, None, None);
+    let (found, _) = drives(&screwed, &places);
+    let held = locked(&screwed, &places, &found);
+    assert_eq!(held[0].joints, ["lower_in", "upper_in"]);
+
+    // A joint that waits for its part holds nothing: its loop was not solved.
+    let mut waiting = links.clone();
+    let tie = waiting.iter_mut().find(|link| link.name == "tie_out");
+    tie.unwrap().axles = None;
+    let (found, _) = drives(&waiting, &places);
+    assert_eq!(names(&found), ["roll"]);
+    let held = locked(&waiting, &places, &found);
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].joints, ["pivot"]);
 
     // Moved by one of its two joints, it goes along.
     let links = linkage(["rod", "lower"], ["rocker", "rod"]);

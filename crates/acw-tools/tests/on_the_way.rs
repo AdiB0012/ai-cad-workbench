@@ -640,15 +640,12 @@ fn a_joint_that_the_other_parts_hold_is_named_and_not_called_free() {
         hand(path, "set_moving_joint", ball);
     };
     hold(&mut path, "cart", "post");
-    let said = "the joint slide cannot move, since the parts there hold each other. post and \
-                table stand still, since no joint moves them: a part that should go along, such \
-                as a push rod, needs a joint that names it under `moves`";
+    let said = "the joint slide cannot move, since the parts there hold each other. No joint \
+                moves post or table: if one of them should go along, such as a push rod, it needs \
+                a joint that names it under `moves`";
     let (status, detail) = verified(&mut path, free, Depth::Full).remove(0);
     assert_eq!(status, Status::Unchecked, "{detail:?}");
-    assert_eq!(
-        detail.unwrap(),
-        format!("cart and post and table could not be moved: {said}")
-    );
+    assert_eq!(detail.unwrap(), format!("cart could not be moved: {said}"));
     let now = check(&mut path, json!({ "moving": true }));
     let way = &now.measure["on_the_way"];
     assert_eq!(way["moving_count"], 0);
