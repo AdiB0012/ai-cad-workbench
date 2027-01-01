@@ -925,7 +925,10 @@ impl Conversation {
         entry.stage = Some(of);
         // The note that started the stage, and what it said since.
         let starts = |e: &Entry| {
-            e.stage == Some(of) && e.role == Role::User && e.approval.is_none() && e.goes_on.is_none()
+            e.stage == Some(of)
+                && e.role == Role::User
+                && e.approval.is_none()
+                && e.goes_on.is_none()
         };
         let starts = self.entries.iter().rposition(starts);
         self.stage = Some(of);

@@ -2083,10 +2083,7 @@ impl Conversation {
     /// a new turn, with the limits of one, on what is staged. The model hears
     /// why it had stopped, what is there and which checks are open, and after
     /// the same mistake again and again it has to take another way first.
-    pub fn go_on_build(
-        &mut self,
-        host: &mut impl Host,
-    ) -> Result<(u64, ChatRequest), AgentError> {
+    pub fn go_on_build(&mut self, host: &mut impl Host) -> Result<(u64, ChatRequest), AgentError> {
         if self.turn.is_some() {
             return Err(AgentError::TurnRunning);
         }
@@ -2187,9 +2184,11 @@ impl Conversation {
                 }
             }
             (None, State::Stopped) => "the user stopped it".into(),
-            (None, State::CutOff) => "your reply was cut off at its token limit, and its calls did \
+            (None, State::CutOff) => {
+                "your reply was cut off at its token limit, and its calls did \
                                       not run. Keep your replies short"
-                .into(),
+                    .into()
+            }
             (None, State::Interrupted) => "the project was closed".into(),
             (None, _) => "no answer came from the model's provider".into(),
         };

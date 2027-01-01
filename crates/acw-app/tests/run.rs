@@ -649,12 +649,7 @@ fn a_stage_at_its_limit_goes_on_after_the_others() {
     assert_eq!(done["runs"][0]["stages"][0]["rests_on"], json!([2]));
     assert_eq!(s.accept(&[0]).unwrap_err()["code"], "refused");
     s.accept(&[0, 1, 2]).unwrap();
-    let steps = [
-        "The bed",
-        "The frame (2/2)",
-        "The hitch",
-        "The frame (1/2)",
-    ];
+    let steps = ["The bed", "The frame (2/2)", "The hitch", "The frame (1/2)"];
     assert_eq!(s.slices()["history"]["undo"], json!(steps));
 }
 

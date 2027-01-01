@@ -751,9 +751,10 @@ impl Harness {
                     break;
                 }
                 Some("review") => {
-                    let stopped = chat.plans.iter().any(|p| {
-                        p.state == "review" && p.pause.is_some()
-                    });
+                    let stopped = chat
+                        .plans
+                        .iter()
+                        .any(|p| p.state == "review" && p.pause.is_some());
                     let last = chat.messages.last();
                     if stopped && last.is_none_or(|m| m.verdict.is_none()) {
                         // It stopped before Verify: this user keeps nothing of

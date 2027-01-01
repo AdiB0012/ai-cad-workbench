@@ -504,11 +504,7 @@ fn a_build_with_no_way_back_is_not_shown_as_passed() {
         Status::Failed,
     ];
     // This one came to its end, and Verify had the last word.
-    waits(
-        &never,
-        vec![step("a repair"), done(), done(), done()],
-        None,
-    );
+    waits(&never, vec![step("a repair"), done(), done(), done()], None);
 }
 
 #[test]

@@ -320,7 +320,10 @@ fn a_program_hears_what_was_kept_of_a_build_that_stopped() {
         if goes_on {
             run.invoke("chat_go_on", json!({})).unwrap();
             let heard = claude.answer(last);
-            for said in ["lets the build of this plan go on", "Do not send that call again"] {
+            for said in [
+                "lets the build of this plan go on",
+                "Do not send that call again",
+            ] {
                 assert!(heard.text().contains(said), "{said}: {heard:?}");
             }
             let finished = claude.call("finish_work", json!({ "message": "It stands." }));
@@ -333,7 +336,10 @@ fn a_program_hears_what_was_kept_of_a_build_that_stopped() {
             run.invoke("chat_accept", json!({ "label": "The top" }))
                 .unwrap();
             let heard = claude.answer(last);
-            for said in ["The user kept what the build had made", "do not call it done"] {
+            for said in [
+                "The user kept what the build had made",
+                "do not call it done",
+            ] {
                 assert!(heard.text().contains(said), "{said}: {heard:?}");
             }
         }

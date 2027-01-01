@@ -858,7 +858,10 @@ fn a_stage_that_stops_waits_with_what_it_built_and_goes_on() {
         card.unwrap().clone()
     };
     assert_eq!(card(&run).pause, Some(Pause::CutOff));
-    assert!(card(&run).verdict.unwrap().passed(), "as far as it is built");
+    assert!(
+        card(&run).verdict.unwrap().passed(),
+        "as far as it is built"
+    );
 
     // It goes on with its own words in view and none of the other stage's.
     run.next = run.chat.go_on(&mut run.host).unwrap();

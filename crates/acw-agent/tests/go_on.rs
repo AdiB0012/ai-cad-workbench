@@ -502,7 +502,9 @@ fn the_conversation_keeps_how_a_build_stopped_and_went_on() {
             _ => None,
         });
         // The summary of the model comes from the app, not from the file.
-        texts.filter(|t| !t.contains("summarised by the core")).collect()
+        texts
+            .filter(|t| !t.contains("summarised by the core"))
+            .collect()
     };
     assert_eq!(texts(&after), texts(&before));
 }
