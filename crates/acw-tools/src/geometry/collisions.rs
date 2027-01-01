@@ -23,12 +23,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
-use acw_checks::collisions::{self, Compared, Counts, How, Met, Stretched};
+use acw_checks::collisions::{self, Compared, Counts, How, Met};
 use acw_checks::spaces::{Free, Of, Remedy, remedy};
 use acw_core::ProjectState;
 use acw_core::assembly::Pose;
 use acw_core::rebuild::as_modeled;
 use acw_print::Target;
+use acw_rules::Material;
 use acw_rules::component::{Category, Component, ZoneKind};
 use acw_rules::filament::FilamentRules;
 use serde::Serialize;
@@ -125,14 +126,23 @@ pub struct Collision {
 }
 
 /// Two things that touch, and nothing is wrong with that.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Touch {
     pub a: Side,
     pub b: Side,
-    /// They share room where the one is made to take the other in, or to be
-    /// stretched over it.
+    /// They share room, as they are made to.
     #[serde(skip)]
-    pub taken_in: bool,
+    pub taken_in: Option<TakenIn>,
+}
+
+/// How one thing takes another in that it shares room with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TakenIn {
+    /// The end of a drive shaft is in a differential.
+    Cup,
+    /// A soft ring is stretched over what is in it, about the line through
+    /// these two points of the project.
+    Ring([[f64; 3]; 2]),
 }
 
 /// A place, or two, that could not be compared, and why.
@@ -608,11 +618,14 @@ impl Gate {
                 }),
                 Some(Ok(compared)) => {
                     for met in &compared.found {
-                        if in_its_cup(met, one, other) || stretched_on(state, met, one, other) {
+                        let taken_in = in_its_cup(met, one, other)
+                            .then_some(TakenIn::Cup)
+                            .or_else(|| stretched_on(state, met, one, other));
+                        if taken_in.is_some() {
                             out.touching.push(Touch {
                                 a: side(one, &(met.a.clone(), met.a_body.clone()), &[]),
                                 b: side(other, &(met.b.clone(), met.b_body.clone()), &[]),
-                                taken_in: true,
+                                taken_in,
                             });
                             continue;
                         }
@@ -825,31 +838,40 @@ fn in_its_cup(met: &Met, one: &Standing, other: &Standing) -> bool {
     a.spec.takes_end_of(&b.spec, in_a, in_b) || b.spec.takes_end_of(&a.spec, in_b, in_a)
 }
 
-/// Whether two items share no more than a soft ring that is stretched over
-/// what is in it, such as a tyre on its rim. What its part is made for says
-/// whether it is soft (F-800), since a part's shape does not.
-fn stretched_on(state: &ProjectState, met: &Met, one: &Standing, other: &Standing) -> bool {
-    static RULES: OnceLock<Option<FilamentRules>> = OnceLock::new();
-    let Some(Stretched {
-        of,
-        round_mm,
-        tight_mm,
-        ..
-    }) = met.stretched()
-    else {
-        return false;
-    };
-    let ring = match of {
+/// The ring that two items share room in, when it is a soft one that is
+/// stretched over what is in it, such as a tyre on its rim, and they share no
+/// more than that.
+fn stretched_on(
+    state: &ProjectState,
+    met: &Met,
+    one: &Standing,
+    other: &Standing,
+) -> Option<TakenIn> {
+    let found = met.stretched()?;
+    let ring = match found.of {
         Of::A => one,
         Of::B => other,
     };
-    let soft = || {
-        let name = state.target_of(&state.placement(&ring.place)?.part)?;
-        let target = Target::read(name, state.target(name)?).ok()?;
-        let rules = RULES.get_or_init(|| FilamentRules::builtin().ok()).as_ref();
-        Some(rules?.holds_stretched(&target.material, round_mm, tight_mm))
-    };
-    soft().unwrap_or(false)
+    let (rules, material) = made_of(state, &state.placement(&ring.place)?.part)?;
+    rules
+        .holds_stretched(&material, found.round_mm, found.tight_mm)
+        .then(|| TakenIn::Ring(found.axis_mm.map(|end| one.pose.apply(end))))
+}
+
+/// Whether `part` is made for a filament that bends, such as TPU, so that it
+/// may be stretched over another.
+pub(crate) fn bends(state: &ProjectState, part: &str) -> bool {
+    made_of(state, part).is_some_and(|(rules, material)| rules.is_flexible(&material))
+}
+
+/// The material that `part` is made for, with the rules that know it: a part's
+/// shape does not say it (F-800). None for a part without a target.
+fn made_of(state: &ProjectState, part: &str) -> Option<(&'static FilamentRules, Material)> {
+    static RULES: OnceLock<Option<FilamentRules>> = OnceLock::new();
+    let name = state.target_of(part)?;
+    let target = Target::read(name, state.target(name)?).ok()?;
+    let rules = RULES.get_or_init(|| FilamentRules::builtin().ok());
+    Some((rules.as_ref()?, target.material))
 }
 
 /// Lists what two items come to, in the project's space.
@@ -942,7 +964,7 @@ fn place_met(
         How::Gap { .. } => out.touching.push(Touch {
             a: side(one, &a, &[]),
             b: side(other, &b, &[]),
-            taken_in: false,
+            taken_in: None,
         }),
     }
 }

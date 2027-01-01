@@ -435,7 +435,7 @@ impl Gate {
             // stretches a tyre over the lip of its rim.
             .chain(
                 (collisions.touching.iter())
-                    .filter(|touch| touch.taken_in)
+                    .filter(|touch| touch.taken_in.is_some())
                     .map(|touch| (&touch.a, &touch.b)),
             )
             .collect();

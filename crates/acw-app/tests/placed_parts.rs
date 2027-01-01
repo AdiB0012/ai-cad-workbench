@@ -852,6 +852,18 @@ fn the_ready_made_tyre_belongs_on_its_wheel() {
     assert_eq!(way["moving_count"], 1, "{way}");
     assert_eq!(way["findings"], json!([]), "{way}");
     assert_eq!(way["not_compared"], json!([]), "{way}");
+    // Nothing takes the tyre along when the wheel is steered, and that is said.
+    car.edit(
+        "set_moving_joint",
+        json!({ "name": "roll", "kind": "revolute", "moves": "rim", "at": { "axis": "Y" },
+                "range_deg": [-20, 20], "intent": "The wheel is steered" }),
+    );
+    let left = |slices: &Value| {
+        let way = &slices["on_the_way"];
+        way["state"] == "checked" && way["not_compared"] != json!([])
+    };
+    let way = car.run.wait_for(left)["on_the_way"].clone();
+    assert_eq!(way["not_compared"][0]["places"], json!(["rim", "slick"]));
 
     // 2 mm along the axle and 2 mm to the side.
     for at in [[0.0, 2.0, 0.0], [0.0, -2.0, 0.0], [2.0, 0.0, 0.0]] {

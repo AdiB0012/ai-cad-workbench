@@ -157,12 +157,14 @@ pub enum How {
 pub struct Stretched {
     /// Which of the two is the ring.
     pub of: Of,
-    /// How wide its bore is, and how much smaller that is than what is in it,
-    /// to a side.
+    /// How wide its bore is where it is narrowest, and how much it has to widen
+    /// for what is in it, to a side.
     pub round_mm: f64,
     pub tight_mm: f64,
     /// How much of what the two share lies deeper than that.
     past_mm3: f64,
+    /// The two ends of the axis of its bore, in the space of the first.
+    pub axis_mm: [[f64; 3]; 2],
 }
 
 /// What a meeting counts as.
@@ -228,6 +230,7 @@ impl Met {
                     && sizes.chain(past_fit_mm3).all(length)
                     && room.iter().all(|room| room.sound())
                     && stretched.iter().flat_map(of_ring).all(|n| length(&n))
+                    && stretched.iter().flat_map(|s| &s.axis_mm).all(place)
             }
             How::KeepOut {
                 volume_mm3,
@@ -370,8 +373,8 @@ mod tests {
     fn a_ring_is_stretched_when_the_two_share_no_more_than_that() {
         let on = |past_mm3: f64| {
             let mut on = overlap(Value::Null);
-            on["stretched"] =
-                json!({ "of": "b", "round_mm": 55.0, "tight_mm": 0.5, "past_mm3": past_mm3 });
+            on["stretched"] = json!({ "of": "b", "round_mm": 55.0, "tight_mm": 0.5,
+                "past_mm3": past_mm3, "axis_mm": [[0, 0, 4], [0, 0, 22]] });
             on
         };
         let read = |what: Value| one(what).unwrap()[0].found[0].stretched();
@@ -383,6 +386,9 @@ mod tests {
         // It stays an overlap for who does not ask what the ring is made of.
         assert_eq!(one(on(0.0)).unwrap()[0].found[0].counts(), Counts::Overlap);
         assert!(one(on(-1.0)).is_err());
+        let mut no_axis = on(0.0);
+        no_axis["stretched"]["axis_mm"] = json!([[0, 0, 4]]);
+        assert!(one(no_axis).is_err());
     }
 
     #[test]

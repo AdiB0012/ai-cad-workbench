@@ -24,7 +24,7 @@ use acw_core::{ChangeSet, ProjectState, pieces};
 
 use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
-use crate::geometry::{Collision, Collisions, Gate, Meets, NotCompared, Placed, Side};
+use crate::geometry::{Collision, Collisions, Gate, Meets, NotCompared, Placed, Side, bends};
 use crate::spaces::NoRoom;
 use crate::tools::check_collisions::{
     CheckCollisionsInput, CollisionFinding, CollisionKind, CollisionSide, CollisionsMeasure,
@@ -372,7 +372,8 @@ pub(crate) fn stands_alone(a: &Assertion, state: &ProjectState) -> bool {
 }
 
 /// The places that the build from `before` to `state` added or moved, and
-/// those whose part it changed.
+/// those whose part it changed: its shape, or whether it is soft, which says
+/// whether it may be stretched over another.
 pub(crate) fn touched(
     before: &ProjectState,
     state: &ProjectState,
@@ -389,9 +390,9 @@ pub(crate) fn touched(
         let moved = before.placement(&place).is_none_or(|was| was.part != part)
             || stood.get(&place) != Some(&stands);
         if moved
-            || *changed
-                .entry(part)
-                .or_insert_with(|| Gate::differs(before, state, part))
+            || *changed.entry(part).or_insert_with(|| {
+                Gate::differs(before, state, part) || bends(before, part) != bends(state, part)
+            })
         {
             places.insert(place);
         }

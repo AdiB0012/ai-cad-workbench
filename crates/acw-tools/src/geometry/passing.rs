@@ -35,7 +35,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::checks::Failed;
-use super::collisions::{NotCompared, Side, Solid, Standing, near, settled};
+use super::collisions::{NotCompared, Side, Solid, Standing, TakenIn, near, settled};
 use super::loops::{links, poses, said};
 use super::places::{Corners, Jointed};
 use super::{Gate, Run};
@@ -192,6 +192,19 @@ impl Look {
     fn concerns(&self, stage: &Stage, places: Option<&BTreeSet<String>>) -> bool {
         let of = |at: usize| places.is_none_or(|all| all.contains(&stage.standing[at].place));
         of(self.a) || of(self.b)
+    }
+
+    /// Whether the two do no more against each other than turn about the line
+    /// through two points of the project, which is in both of them.
+    fn only_turns_about(&self, line: &[[f64; 3]; 2], stage: &Stage) -> bool {
+        line.iter().all(|point| {
+            let [in_a, in_b] = [self.a, self.b].map(|at| {
+                let back = Pose::AS_MODELED.seen_from(&stage.standing[at].pose);
+                back.apply(*point)
+            });
+            let mut steps = self.at.iter();
+            steps.all(|at| away(at.apply(in_b), in_a) <= STAYS_MM)
+        })
     }
 }
 
@@ -520,13 +533,24 @@ impl Gate {
         out.waiting_count = usize::from(!plan.paired);
         let mut told = Told::default();
         // What shares space where it stands is told there, and the end of a
-        // drive shaft belongs into its differential, as a tyre on its rim.
-        let findings = still.findings.iter().map(|found| (&found.a, &found.b));
-        let taken_in = still.touching.iter().filter(|touch| touch.taken_in);
-        let shares: BTreeSet<[&str; 2]> = findings
-            .chain(taken_in.map(|touch| (&touch.a, &touch.b)))
-            .flat_map(|(a, b)| [[&*a.place, &*b.place], [&*b.place, &*a.place]])
-            .collect();
+        // drive shaft belongs into its differential. So does a rim into its
+        // tyre, as long as the one only turns in the other.
+        let mut shares: BTreeSet<[&str; 2]> = BTreeSet::new();
+        let mut rings: BTreeMap<[&str; 2], Vec<[[f64; 3]; 2]>> = BTreeMap::new();
+        for found in &still.findings {
+            shares.extend(either_way(&found.a, &found.b));
+        }
+        for touch in &still.touching {
+            match touch.taken_in {
+                None => {}
+                Some(TakenIn::Cup) => shares.extend(either_way(&touch.a, &touch.b)),
+                Some(TakenIn::Ring(axis)) => {
+                    for pair in either_way(&touch.a, &touch.b) {
+                        rings.entry(pair).or_default().push(axis);
+                    }
+                }
+            }
+        }
         for planned in &mut plan.ways {
             let Some(looked) = &mut planned.looked else {
                 out.waiting_count += 1;
@@ -569,10 +593,12 @@ impl Gate {
                 if let Some(message) = &read.failed {
                     told.not_compared(places.to_vec(), message.clone());
                 }
-                if read.standing
-                    && planned.way.held.is_none()
-                    && !shares.contains(&[&*places[0], &*places[1]])
-                {
+                let pair = [&*places[0], &*places[1]];
+                let belongs = shares.contains(&pair)
+                    || rings.get(&pair).is_some_and(|rings| {
+                        rings.iter().all(|axis| look.only_turns_about(axis, stage))
+                    });
+                if read.standing && planned.way.held.is_none() && !belongs {
                     told.not_compared(
                         places.to_vec(),
                         "some of their pieces share space where they stand, so what becomes of \
@@ -585,6 +611,11 @@ impl Gate {
         }
         told.finish(out);
     }
+}
+
+/// The two places of a pair, whichever comes first.
+fn either_way<'a>(a: &'a Side, b: &'a Side) -> [[&'a str; 2]; 2] {
+    [[&a.place, &b.place], [&b.place, &a.place]]
 }
 
 /// The shapes that stand in the assembly.

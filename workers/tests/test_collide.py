@@ -295,7 +295,8 @@ def test_a_tyre_on_its_rim_is_stretched_over_it(r: float, grip: float) -> None:
     assert one["kind"] == "overlap"
     stretched = one["stretched"]
     assert stretched == {"of": "b", "round_mm": pytest.approx(2 * (r - grip)),
-                         "tight_mm": pytest.approx(grip), "past_mm3": 0.0}
+                         "tight_mm": pytest.approx(grip), "past_mm3": 0.0,
+                         "axis_mm": [pytest.approx([0.0, 0.0, z]) for z in (3.875, 22.125)]}
     # Whichever comes first, and however it stands.
     (one,) = found(tyre(r, grip), rim(r), at(z=26.0, turned=True))
     assert one["stretched"] == {**stretched, "of": "a"}
@@ -331,6 +332,49 @@ def test_what_else_a_ring_runs_into_is_not_explained_by_its_stretch() -> None:
     # In a chassis nothing is round.
     (one,) = found(CHASSIS, tyre(), at(50.0))
     assert "stretched" not in one
+
+
+def test_a_ring_is_held_to_each_bore_it_has() -> None:
+    def ring(neck: float) -> Features:
+        return turned("ring", [(neck, -6.0), (neck, 0.0), (27.5, 0.0), (27.5, 25.0), (35.0, 25.0),
+                               (35.0, -6.0)])
+
+    def core(*bump: tuple[float, float], stub: float = 8.0) -> Features:
+        return turned("core", [(0.0, -6.0), (stub, -6.0), (stub, 0.0), (28.0, 0.0), *bump,
+                               (28.0, 25.0), (0.0, 25.0)])
+
+    bump = [(28.0, 10.0), (29.5, 10.0), (29.5, 15.0), (28.0, 15.0)]
+
+    def on(ring: Features, core: Features) -> dict[str, Any]:
+        (one,) = found(core, ring, at())
+        return one["stretched"]
+
+    # The neck has to widen by as much as the bed, which is more of its width.
+    sits = on(ring(7.5), core())
+    assert (sits["round_mm"], sits["past_mm3"]) == (pytest.approx(15.0), 0.0)
+    assert sits["tight_mm"] == pytest.approx(0.5)
+    # Nothing hides in the wide bore for it: 0.8 of the 1.5 mm are past it, and
+    # the same as in a ring without a neck.
+    past = math.pi * (29.5**2 - 28.2**2) * 5.0
+    assert on(ring(7.5), core(*bump))["past_mm3"] == pytest.approx(past, rel=0.01)
+    assert on(ring(20.0), core(*bump))["past_mm3"] == pytest.approx(past, rel=0.01)
+    # And nothing in the neck for the bed.
+    assert on(ring(7.5), core(stub=9.5))["past_mm3"] == pytest.approx(
+        math.pi * (9.5**2 - 8.2**2) * 6.0, rel=0.01)
+
+
+def test_what_stands_beside_a_seated_ring_is_not_what_it_is_made_for() -> None:
+    # A collar on the rim where the tyre ends, as wide as its bore or a little
+    # wider.
+    for r in (27.5, 27.7):
+        half, collar = turned("collar", [(r, 26.0), (r, 34.0), (25.6, 34.0), (25.6, 26.0)])
+        wheel = [*rim(), half, {**collar, "operation": "add"}]
+        (one,) = found(wheel, tyre(), at())
+        assert one["stretched"]["tight_mm"] == pytest.approx(0.5)
+        assert one["stretched"]["past_mm3"] == 0.0
+        # Pushed onto it, the tyre is off its bed.
+        (one,) = found(wheel, tyre(), at(z=3.0))
+        assert one.get("stretched", {"past_mm3": 1e9})["past_mm3"] > 100.0
 
 
 def test_only_a_whole_ring_that_is_too_small_is_stretched() -> None:

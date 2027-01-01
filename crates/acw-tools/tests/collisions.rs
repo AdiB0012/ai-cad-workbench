@@ -774,12 +774,14 @@ fn only_the_user_sets_the_clearance() {
 }
 
 fn agent(path: &mut CommandPath, tool: &str, input: Value) {
+    let ctx = Context::agent(Phase::Act);
+    let click = path.user_clicked(&ctx, tool, &input);
     let done = path.call(
-        &Context::agent(Phase::Act),
+        &ctx,
         Request {
             tool,
             input: &input,
-            confirmation: None,
+            confirmation: click.as_ref(),
             at: AT,
         },
         &mut MemoryLog::default(),
@@ -903,15 +905,18 @@ fn a_soft_ring_belongs_on_what_it_is_stretched_over() {
             "kind": "overlap", "volume_mm3": 900.0, "at_mm": [0, 0, 1], "size_mm": [56, 56, 18],
             "deep_mm": tight_mm, "a_faces": ["core.side"], "b_faces": ["core.side"],
             "stretched": { "of": "b", "round_mm": 55.0, "tight_mm": tight_mm,
-                           "past_mm3": past_mm3 } }] })
+                           "past_mm3": past_mm3, "axis_mm": [[0, 0, 4], [0, 0, 22]] } }] })
     };
     let says = |answer: Value| *kernel.says.lock().unwrap() = Some(answer);
-    let made_of = |path: &mut CommandPath, part: Option<&str>, material: &str| {
+    let target = |part: Option<&str>, material: &str| {
         let mut input = json!({ "printer": "bambu-lab-p1s", "material": material });
         if let Some(part) = part {
             input["part"] = json!(part);
         }
-        hand(path, "set_target", input);
+        input
+    };
+    let made_of = |path: &mut CommandPath, part: Option<&str>, material: &str| {
+        hand(path, "set_target", target(part, material));
     };
     says(shares(0.5, 0.0));
     place(&mut path, "rim", "rim", [0.0; 3]);
@@ -940,19 +945,35 @@ fn a_soft_ring_belongs_on_what_it_is_stretched_over() {
     // A build that moves it passes, as long as it is on there.
     let size = json!([{ "id": "tall", "kind": "size", "part": "tyre", "axis": "Z", "min_mm": 1 }]);
     turn(&mut path);
+    let of_build = |path: &mut CommandPath| {
+        let all = verified(path, size.clone(), Depth::Full);
+        let of_build = all.into_iter().find(|(id, ..)| id == "assembly.collisions");
+        of_build.map(|(_, status, _)| status)
+    };
     let mut build = |answer: Value, z: f64| {
         says(answer);
         stand(&mut path, "tyre", "tyre", [0.0, 0.0, z]);
-        let (id, status, _) = verified(&mut path, size.clone(), Depth::Full)
-            .pop()
-            .unwrap();
-        assert_eq!(id, "assembly.collisions");
-        status
+        of_build(&mut path)
     };
-    assert_eq!(build(shares(0.5, 0.0), 0.1), Status::Passed);
+    assert_eq!(build(shares(0.5, 0.0), 0.1), Some(Status::Passed));
     // Pushed off its bed, or stretched by more than 5 %.
-    assert_eq!(build(shares(0.5, 40.0), 2.0), Status::Failed);
-    assert_eq!(build(shares(1.4, 0.0), 3.0), Status::Failed);
+    assert_eq!(build(shares(0.5, 40.0), 2.0), Some(Status::Failed));
+    assert_eq!(build(shares(1.4, 0.0), 3.0), Some(Status::Failed));
+
+    // A build that changes nothing but the material answers for it as well,
+    // and only when that says whether the ring is soft.
+    says(shares(0.5, 0.0));
+    for (part, comes_to) in [
+        (Some("tyre"), Some(Status::Failed)),
+        (Some("rim"), Some(Status::Passed)),
+        (None, None),
+    ] {
+        let log = &mut MemoryLog::default();
+        path.reject(&Context::agent(Phase::Act), AT, log).unwrap();
+        turn(&mut path);
+        agent(&mut path, "set_target", target(part, "petg"));
+        assert_eq!(of_build(&mut path), comes_to, "{part:?}");
+    }
 }
 
 /// The model cannot leave it out: a build that moves a part is compared.
