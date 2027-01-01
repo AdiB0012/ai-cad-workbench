@@ -318,6 +318,9 @@ export class ViewportScene {
   /** The bodies a collision in view is not about (F-112). */
   private readonly faintFaces = this.faces.clone();
   private readonly faintEdges = this.edges.clone();
+  /** Of each of several bodies that stand aside. */
+  private readonly asideFaces = this.faces.clone();
+  private readonly asideEdges = this.edges.clone();
   /** The one clipping plane, moved in place as the cut moves. */
   private readonly plane = new Plane();
   private section: Section | null = null;
@@ -418,6 +421,10 @@ export class ViewportScene {
     this.renderer.setClearColor(new Color(0x000000), 0);
     // Sharp on high-DPI screens (NF-20).
     this.renderer.setPixelRatio(window.devicePixelRatio);
+
+    // The system can take the graphics card away for a while. Once it is
+    // back, the canvas is empty until the next frame, and none may be due.
+    canvas.addEventListener('webglcontextrestored', this.restored);
 
     // The scene itself never moves. Left to work out its place, it would do
     // so for every body in it, in every frame.
@@ -580,7 +587,9 @@ export class ViewportScene {
   /**
    * Gives a body the materials of its state: see-through while its part
    * waits, a change replaces it or a collision in view is about it, and
-   * faint while one is about others.
+   * faint while one is about others. Of several that stand aside, each is
+   * fainter the more there are, or what they stand aside for would be lost
+   * behind them.
    */
   private dress(key: string, drawn: Drawn): void {
     this.cutStale = true;
@@ -588,6 +597,13 @@ export class ViewportScene {
     if (clash && !clash.things.some((keys) => keys.has(key))) {
       drawn.mesh.material = this.faintFaces;
       drawn.sharp.lines.material = this.faintEdges;
+      drawn.smooth.wanted = false;
+      drawn.group.visible = !this.hidden.has(key);
+      return;
+    }
+    if (this.aside.bodies.size > 1 && this.aside.bodies.has(key) && this.replaced.has(key)) {
+      drawn.mesh.material = this.asideFaces;
+      drawn.sharp.lines.material = this.asideEdges;
       drawn.smooth.wanted = false;
       drawn.group.visible = !this.hidden.has(key);
       return;
@@ -654,6 +670,18 @@ export class ViewportScene {
    */
   setAside(bodies: ReadonlySet<string>, behind: ReadonlySet<string>, around: boolean): void {
     this.aside = { bodies, behind, around };
+    this.thinAside();
+    for (const [key, drawn] of this.bodies) {
+      this.dress(key, drawn);
+    }
+    this.requestRender();
+  }
+
+  /** Draws the bodies that stand aside so see-through that all of them in a row hide as much as one. */
+  private thinAside(): void {
+    const each = (opacity: number) => ({ transparent: true, opacity: shareOfOne(opacity, this.aside.bodies.size), depthWrite: false });
+    Object.assign(this.asideFaces, each(faceLook(this.transparent, true).opacity));
+    Object.assign(this.asideEdges, each(faceLook(false, true).opacity));
   }
 
   /** What `look` finds under a click, as {@link setAside} has it. */
@@ -1515,6 +1543,7 @@ export class ViewportScene {
     for (const [material, look] of looks) {
       Object.assign(material, look);
     }
+    this.thinAside();
     for (const material of [
       this.faces,
       this.waitingFaces,
@@ -1529,6 +1558,8 @@ export class ViewportScene {
       this.selectedEdges,
       this.faintFaces,
       this.faintEdges,
+      this.asideFaces,
+      this.asideEdges,
       this.clashFaces,
     ]) {
       material.clippingPlanes = planes;
@@ -1600,13 +1631,13 @@ export class ViewportScene {
   setColors(colors: SceneColors): void {
     this.colors = colors;
     this.drawGrid();
-    for (const material of [this.faces, this.waitingFaces, this.faintFaces]) {
+    for (const material of [this.faces, this.waitingFaces, this.faintFaces, this.asideFaces]) {
       material.color.set(colors.model);
     }
     for (const material of [this.standardFaces, this.waitingStandardFaces]) {
       material.color.set(colors.standardPart);
     }
-    for (const material of [this.edges, this.waitingEdges, this.lighterEdges, this.waitingLighterEdges, this.faintEdges]) {
+    for (const material of [this.edges, this.waitingEdges, this.lighterEdges, this.waitingLighterEdges, this.faintEdges, this.asideEdges]) {
       material.color.set(colors.modelEdge);
     }
     this.cut.setColors(colors.cut);
@@ -1952,6 +1983,8 @@ export class ViewportScene {
     }
   }
 
+  private readonly restored = (): void => this.requestRender();
+
   private requestRender(): void {
     if (this.frame !== 0) {
       return;
@@ -1970,6 +2003,7 @@ export class ViewportScene {
       cancelAnimationFrame(this.frame);
       this.frame = 0;
     }
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.restored);
     this.controls.dispose();
     if (this.grid) {
       this.grid.geometry.dispose();
@@ -2002,6 +2036,8 @@ export class ViewportScene {
       this.selectedEdges,
       this.faintFaces,
       this.faintEdges,
+      this.asideFaces,
+      this.asideEdges,
       this.clashFaces,
     ]) {
       material.dispose();
@@ -2050,6 +2086,11 @@ export function faceLook(transparent: boolean, waiting: boolean): {
 } {
   const opacity = (transparent ? TRANSPARENT_OPACITY : 1) * (waiting ? WAITING_OPACITY : 1);
   return { transparent: opacity < 1, opacity, depthWrite: opacity === 1 };
+}
+
+/** How solid each of `bodies` in a row is, when all of them together hide as much as one that is `opacity` solid. */
+export function shareOfOne(opacity: number, bodies: number): number {
+  return 1 - (1 - opacity) ** (1 / Math.max(bodies, 1));
 }
 
 /** The sphere around a box, which the view frames: at least 1 mm large, so that the camera keeps away from a tiny part. */

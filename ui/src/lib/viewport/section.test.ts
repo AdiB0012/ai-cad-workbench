@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
-import { faceLook, lighterLook } from './scene';
+import { faceLook, lighterLook, shareOfOne } from './scene';
 import { at, axisOf, clipPlane, flipped, hides, kept, KEPT_MM, placeText, sectionAt, share, sideTowards, snapped, stepFor, wayOf } from './section';
 
 describe('the section slider', () => {
@@ -77,6 +77,14 @@ describe('the scene', () => {
     expect(faceLook(true, false)).toEqual({ transparent: true, opacity: 0.3, depthWrite: false });
     expect(faceLook(false, true)).toEqual({ transparent: true, opacity: 0.4, depthWrite: false });
     expect(faceLook(true, true).opacity).toBeCloseTo(0.12);
+  });
+
+  it('hides as much behind several bodies that stand aside as behind one', () => {
+    expect(shareOfOne(0.4, 1)).toBeCloseTo(0.4);
+    for (const bodies of [2, 4, 12]) {
+      const each = shareOfOne(0.4, bodies);
+      expect(1 - (1 - each) ** bodies).toBeCloseTo(0.4);
+    }
   });
 
   it('draws a line between smooth faces lighter than a sharp edge, also while its part waits', () => {

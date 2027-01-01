@@ -138,7 +138,7 @@ suite('values in words', () => {
       /, turned by -8°, upside down, tail 1 mm thick$/,
     );
     // A chord that a parameter of that name holds says it once (ACW-274).
-    for (const [expr, says] of [['chord', 'chord'], ['rear_chord', 'rear_chord'], ['depth', 'chord depth']]) {
+    for (const [expr, says] of [['chord', 'chord'], ['rear_chord', 'rear_chord'], ['depth', 'chord depth']] as const) {
       expect(describe('entities', [{ id: 'main', wing: { ...wing, chord_mm: { expr } } }], 'cover')[0]).toContain(`wing NACA 6412, ${says}, nose at`);
     }
     const points_mm = [[0, 0], [10, 5], [{ expr: 'reach' }, 0]];
