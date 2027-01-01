@@ -108,6 +108,11 @@ test('the guides go and come back with one click, and what the user works on sta
   await expect(canvas(page)).toHaveAttribute('data-skeleton', '1');
   await page.keyboard.press('Escape');
   await expect(canvas(page)).toHaveAttribute('data-skeleton', '0');
+  // So does the one a new place is to stand on, as the form has it.
+  await bar(page).getByRole('button', { name: 'Place' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-skeleton', '1');
+  await page.keyboard.press('Escape');
+  await expect(canvas(page)).toHaveAttribute('data-skeleton', '0');
   await page.keyboard.press('Control+1');
   await page.keyboard.press('Control+2');
   await expect(guides).toHaveAttribute('aria-pressed', 'false');

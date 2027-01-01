@@ -86,6 +86,14 @@
     if (form?.kind === 'place') Object.assign(form, { part: fields.part || null, component: fields.component || null });
   }
 
+  // The view keeps what the place stands on in sight, also with the guides off (F-117).
+  $effect(() => {
+    const { on } = fields;
+    untrack(() => {
+      if (view.layoutForm?.kind === 'place') view.layoutForm.on = on;
+    });
+  });
+
   // While a face holds the part, a click on one of its faces picks that
   // one. A face the place has already gives way to a new click only.
   const before = untrack(() => core.selectedRefs);

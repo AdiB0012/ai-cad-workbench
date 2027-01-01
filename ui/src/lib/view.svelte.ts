@@ -84,15 +84,16 @@ export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' |
  * parameter the layout hangs on, or the project's scale (F-103).
  * `null` as a name makes a new one. `face` is the face a new place holds
  * the part by, when the user pointed at one. `component` is one of the
- * library that a new place is for, by itself (F-404), and `then` the form
- * that comes back once a new element is there.
+ * library that a new place is for, by itself (F-404), `on` what the form has
+ * the place stand on now, as `standsOn` writes it, and `then` the form that
+ * comes back once a new element is there.
  */
 export type LayoutForm =
   | { kind: 'element'; name: string | null; then?: LayoutForm }
   | { kind: 'interface'; name: string | null }
   | { kind: 'joint'; name: string | null }
   | { kind: 'steering'; name: string | null }
-  | { kind: 'place'; place: string | null; part: string | null; face: string | null; component?: string | null }
+  | { kind: 'place'; place: string | null; part: string | null; face: string | null; component?: string | null; on?: string }
   | { kind: 'parameter'; name: string }
   | { kind: 'scale' };
 

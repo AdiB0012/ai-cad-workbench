@@ -1,7 +1,8 @@
 // The actions of Assemble mode (F-111, F-117, F-118): the buttons of its tool
 // bar, the tabs of its panel on the right, and the form of each element,
 // interface, joint, place and parameter the layout hangs on. The palette lists them
-// in every mode, and each one switches to Assemble mode (NF-20).
+// in every mode, and each one switches to Assemble mode (NF-20), but for the
+// guides, which are grey elsewhere since only that mode draws them.
 import type { Actions } from './actions';
 import { ASSEMBLY, layoutParameters, unplaced } from './assembly';
 import type { CoreState } from './core-state.svelte';

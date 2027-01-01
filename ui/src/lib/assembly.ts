@@ -254,8 +254,10 @@ export function skeletonMarks(core: CoreState, view: View, moving: JointView | n
   const shared = form?.kind === 'interface' ? core.interfaces.find(({ name }) => name === form.name) : undefined;
   // The joint's name stands where the element's would, on the same line.
   const named = moving && (moving.input.at as { skeleton?: string } | undefined)?.skeleton;
-  const placed = form?.kind === 'place' ? core.places.find(({ place }) => place === form.place) : undefined;
-  const wanted = (name: string) => view.guides || open === name || (placed !== undefined && standsOn(placed.input) === name);
+  // What a place stands on is an element, or an interface that lies on one.
+  const on = form?.kind === 'place' ? form.on : undefined;
+  const under = core.interfaces.find(({ name }) => INTERFACE + name === on)?.input.on as { skeleton?: string } | undefined;
+  const wanted = (name: string) => view.guides || name === open || name === (under?.skeleton ?? on);
   return [
     ...core.skeleton.flatMap(({ name, frame }) => {
       const change = changes.find((c) => c.name === name);
