@@ -14,8 +14,8 @@ use acw_tools::geometry::{Collisions, Meets, Method, NotCompared, Question};
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status};
 use acw_tools::{
-    Actor, CommandPath, Context, CoreExecutor, ErrorCode, Geometry, MemoryLog, Phase, Registry,
-    Request, Sinks, ToolError,
+    Actor, CommandPath, Confirmation, Context, CoreExecutor, ErrorCode, Geometry, MemoryLog, Phase,
+    Registry, Request, Sinks, ToolError,
 };
 use serde_json::{Map, Value, json};
 
@@ -169,9 +169,8 @@ fn block(part: &str, wide: &str, high: &str) -> Value {
     ] })
 }
 
-/// A plate, a post 10 mm wide that stands at three places on it, and a lid
-/// far above.
-fn project(kernel: &Kernel) -> CommandPath {
+/// A project with these blocks, each as wide and as high as it says.
+fn of_blocks(kernel: &Kernel, blocks: &[[&str; 3]]) -> CommandPath {
     let intent = Intent {
         part: None,
         feature: None,
@@ -179,12 +178,12 @@ fn project(kernel: &Kernel) -> CommandPath {
         author: Author::User,
         at: AT.into(),
     };
-    let change = ChangeSet::default()
+    let mut change = ChangeSet::default()
         .set_parameter("gap", "0 mm")
-        .set_part("lid", block("lid", "100 mm", "5 mm"))
-        .set_part("plate", block("plate", "100 mm", "5 mm"))
-        .set_part("post", block("post", "10 mm", "20 mm"))
         .add_intent("why", intent);
+    for [part, wide, high] in blocks {
+        change = change.set_part(part, block(part, wide, high));
+    }
     let mut state = ProjectState::new();
     state.apply(&change).unwrap();
     let mut path = CommandPath::new(
@@ -198,6 +197,18 @@ fn project(kernel: &Kernel) -> CommandPath {
         "set_skeleton",
         json!({ "name": "home", "point_mm": [0, 0, 0] }),
     );
+    path
+}
+
+/// A plate, a post 10 mm wide that stands at three places on it, and a lid
+/// far above.
+fn project(kernel: &Kernel) -> CommandPath {
+    let blocks = [
+        ["lid", "100 mm", "5 mm"],
+        ["plate", "100 mm", "5 mm"],
+        ["post", "10 mm", "20 mm"],
+    ];
+    let mut path = of_blocks(kernel, &blocks);
     place(&mut path, "plate", "plate", [0.0, 0.0, 0.0]);
     place(&mut path, "lid", "lid", [0.0, 0.0, 80.0]);
     for (post, x) in [("post_l", -30.0), ("post_m", 0.0), ("post_r", 30.0)] {
@@ -206,13 +217,16 @@ fn project(kernel: &Kernel) -> CommandPath {
     path
 }
 
+/// An edit by hand, with the user's click where one is asked for.
 fn hand(path: &mut CommandPath, tool: &str, input: Value) {
     let based_on = path.transactions().revision();
+    let checked = path.registry().check(&Context::user(), tool, &input);
+    let click = checked.ok().as_ref().map(Confirmation::user_clicked);
     let envelope = path.hand(
         Request {
             tool,
             input: &input,
-            confirmation: None,
+            confirmation: click.as_ref(),
             at: AT,
         },
         "edit",
@@ -760,12 +774,14 @@ fn only_the_user_sets_the_clearance() {
 }
 
 fn agent(path: &mut CommandPath, tool: &str, input: Value) {
+    let ctx = Context::agent(Phase::Act);
+    let click = path.user_clicked(&ctx, tool, &input);
     let done = path.call(
-        &Context::agent(Phase::Act),
+        &ctx,
         Request {
             tool,
             input: &input,
-            confirmation: None,
+            confirmation: click.as_ref(),
             at: AT,
         },
         &mut MemoryLog::default(),
@@ -874,6 +890,89 @@ fn a_plan_cannot_ask_for_less_air_than_the_user() {
         // An assertion about one part leaves the build's own in place.
         assert_eq!(held[1].0, "assembly.collisions");
         assert_eq!(held[1].1, Status::Failed);
+    }
+}
+
+/// ACW-275: a tyre is stretched over its rim on purpose. The worker says how
+/// far, and the material of the ring whether it is meant.
+#[test]
+fn a_soft_ring_belongs_on_what_it_is_stretched_over() {
+    let kernel = Kernel::default();
+    let blocks = [["rim", "56 mm", "26 mm"], ["tyre", "71 mm", "26 mm"]];
+    let mut path = of_blocks(&kernel, &blocks);
+    let shares = |tight_mm: f64, past_mm3: f64| {
+        json!({ "found": [{ "a": null, "b": null, "a_body": "main", "b_body": "main",
+            "kind": "overlap", "volume_mm3": 900.0, "at_mm": [0, 0, 1], "size_mm": [56, 56, 18],
+            "deep_mm": tight_mm, "a_faces": ["core.side"], "b_faces": ["core.side"],
+            "stretched": { "of": "b", "round_mm": 55.0, "tight_mm": tight_mm,
+                           "past_mm3": past_mm3, "axis_mm": [[0, 0, 4], [0, 0, 22]] } }] })
+    };
+    let says = |answer: Value| *kernel.says.lock().unwrap() = Some(answer);
+    let target = |part: Option<&str>, material: &str| {
+        let mut input = json!({ "printer": "bambu-lab-p1s", "material": material });
+        if let Some(part) = part {
+            input["part"] = json!(part);
+        }
+        input
+    };
+    let made_of = |path: &mut CommandPath, part: Option<&str>, material: &str| {
+        hand(path, "set_target", target(part, material));
+    };
+    says(shares(0.5, 0.0));
+    place(&mut path, "rim", "rim", [0.0; 3]);
+    place(&mut path, "tyre", "tyre", [0.0; 3]);
+    let on = [("rim", "tyre")];
+    // Nobody has said what the ring is made of, and then it is of PLA.
+    assert_eq!(between(&settled(&mut path)), on);
+    made_of(&mut path, None, "pla");
+    assert_eq!(between(&settled(&mut path)), on);
+    // A soft rim makes no ring soft.
+    made_of(&mut path, Some("rim"), "tpu");
+    assert_eq!(between(&settled(&mut path)), on);
+
+    kernel.asked();
+    made_of(&mut path, Some("tyre"), "tpu");
+    let soft = settled(&mut path);
+    assert_eq!(between(&soft), []);
+    let [touch] = soft.touching.as_slice() else {
+        panic!("{soft:?}");
+    };
+    assert_eq!((&*touch.a.place, &*touch.b.place), on[0]);
+    assert_eq!(touch.b.body.as_deref(), Some("main"));
+    // No shape changed, so nobody was asked again.
+    assert_eq!(kernel.asked(), Vec::<Vec<String>>::new());
+
+    // A build that moves it passes, as long as it is on there.
+    let size = json!([{ "id": "tall", "kind": "size", "part": "tyre", "axis": "Z", "min_mm": 1 }]);
+    turn(&mut path);
+    let of_build = |path: &mut CommandPath| {
+        let all = verified(path, size.clone(), Depth::Full);
+        let of_build = all.into_iter().find(|(id, ..)| id == "assembly.collisions");
+        of_build.map(|(_, status, _)| status)
+    };
+    let mut build = |answer: Value, z: f64| {
+        says(answer);
+        stand(&mut path, "tyre", "tyre", [0.0, 0.0, z]);
+        of_build(&mut path)
+    };
+    assert_eq!(build(shares(0.5, 0.0), 0.1), Some(Status::Passed));
+    // Pushed off its bed, or stretched by more than 5 %.
+    assert_eq!(build(shares(0.5, 40.0), 2.0), Some(Status::Failed));
+    assert_eq!(build(shares(1.4, 0.0), 3.0), Some(Status::Failed));
+
+    // A build that changes nothing but the material answers for it as well,
+    // and only when that says whether the ring is soft.
+    says(shares(0.5, 0.0));
+    for (part, comes_to) in [
+        (Some("tyre"), Some(Status::Failed)),
+        (Some("rim"), Some(Status::Passed)),
+        (None, None),
+    ] {
+        let log = &mut MemoryLog::default();
+        path.reject(&Context::agent(Phase::Act), AT, log).unwrap();
+        turn(&mut path);
+        agent(&mut path, "set_target", target(part, "petg"));
+        assert_eq!(of_build(&mut path), comes_to, "{part:?}");
     }
 }
 

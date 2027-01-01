@@ -33,6 +33,8 @@ struct Kernel {
     asked: Arc<Mutex<Vec<String>>>,
     /// A question about this part stops it.
     stops_at: Arc<Mutex<Option<String>>>,
+    /// Two that overlap are a ring and what it is stretched over.
+    ring: Arc<Mutex<Option<Value>>>,
 }
 
 fn block_of(request: &Value) -> Corners {
@@ -135,7 +137,8 @@ impl Geometry for Kernel {
             }
             json!({ "found": [{ "a": null, "b": null, "kind": "overlap", "size_mm": size,
                 "volume_mm3": size[0] * size[1] * size[2], "at_mm": low, "deep_mm": 1,
-                "a_faces": [], "b_faces": [], "mesh": "0f" }] })
+                "a_faces": [], "b_faces": [], "mesh": "0f",
+                "stretched": self.ring.lock().unwrap().clone() }] })
         });
         Ok(json!({ "pairs": answers.collect::<Vec<_>>() }))
     }
@@ -242,11 +245,12 @@ fn slide(path: &mut CommandPath, name: &str, moves: &str, along: &str, range: [f
 
 fn hand(path: &mut CommandPath, tool: &str, input: Value) {
     let based_on = path.transactions().revision();
+    let click = path.user_clicked(&Context::user(), tool, &input);
     let envelope = path.hand(
         Request {
             tool,
             input: &input,
-            confirmation: None,
+            confirmation: click.as_ref(),
             at: AT,
         },
         "edit",
@@ -488,6 +492,46 @@ fn two_parts_of_one_joint_are_held_to_the_clearance() {
             assert!((gap(close) - 2.0).abs() < 1e-9, "{close:?}");
             near(&close.asked, &[("slide", 13.0)]);
         }
+    }
+}
+
+/// ACW-275: a rim shares space with its tyre, and only turns in it. What takes
+/// it out of there is not looked at, and named.
+#[test]
+fn a_rim_may_turn_in_its_tyre_and_not_leave_it() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let on = json!({ "of": "b", "round_mm": 55.0, "tight_mm": 0.5, "past_mm3": 0.0,
+                     "axis_mm": [[0, 0, 1], [0, 0, 9]] });
+    *kernel.ring.lock().unwrap() = Some(on);
+    place(&mut path, "post", "post", [0.0, 0.0, 7.0]);
+    hand(
+        &mut path,
+        "set_target",
+        json!({ "printer": "bambu-lab-p1s", "material": "tpu", "part": "post" }),
+    );
+    while path.compare_next() {}
+    let moving = [
+        ("revolute", "up", true),
+        ("revolute", "across", false),
+        ("slider", "up", false),
+    ];
+    for (kind, about, turns) in moving {
+        let mut joint = json!({ "name": "roll", "kind": kind, "moves": "cart",
+                                "at": { "skeleton": about } });
+        if kind == "slider" {
+            joint["range_mm"] = json!([0, 1]);
+        }
+        hand(&mut path, "set_moving_joint", joint);
+        let all = settled(&mut path);
+        assert_eq!(all.findings, [], "{kind} {about}");
+        let named: Vec<&[String]> = (all.not_compared.iter())
+            .filter(|one| one.message.starts_with("some of their pieces share space"))
+            .map(|one| one.places.as_slice())
+            .collect();
+        let both = ["cart".to_string(), "post".to_string()];
+        let wanted: &[&[String]] = if turns { &[] } else { &[&both] };
+        assert_eq!(named, wanted, "{kind} {about}");
     }
 }
 

@@ -62,6 +62,30 @@ fn a_tyre_is_tpu() {
     assert!(ranking.suited[1..].iter().all(|s| !s.suits()));
 }
 
+/// A tyre holds on its rim by being stretched, and nothing stiff does.
+#[test]
+fn a_soft_ring_is_stretched_by_five_percent_at_most() {
+    let materials = builtin().unwrap();
+    let holds = |id: &str, round_mm: f64, tight_mm: f64| {
+        let material = materials.iter().find(|m| m.id == id).unwrap();
+        rules().holds_stretched(material, round_mm, tight_mm)
+    };
+    // The ready-made tyre, on the smallest and on the largest wheel.
+    assert!(holds("tpu", 39.0, 0.5));
+    assert!(holds("tpu", 109.0, 0.5));
+    // 5 % and a little more.
+    assert!(holds("tpu", 40.0, 1.0));
+    assert!(!holds("tpu", 40.0, 1.01));
+    for stiff in ["pla", "petg", "abs", "asa", "pa", "pa-cf"] {
+        assert!(!holds(stiff, 109.0, 0.5), "{stiff}");
+    }
+    // A filament of the user's own counts as the one it was copied from.
+    let mut own = materials.iter().find(|m| m.id == "tpu").unwrap().clone();
+    own.id = "my-tpu".into();
+    own.fit_material = Some("tpu".into());
+    assert!(rules().holds_stretched(&own, 55.0, 0.5));
+}
+
 /// The published practice for the other needs, each alone.
 #[test]
 fn each_need_alone_puts_the_known_best_first() {

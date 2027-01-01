@@ -46,6 +46,15 @@ is found as `keep_out`, with the zone by its place in that list, whose it is
 an insert, a bearing and a shaft may be there, and so may another zone. One
 that also overlaps the component itself says no more than that.
 
+Two printed bodies give way to each other only where the one is a soft ring
+that holds by being stretched over the other, such as a tyre on its rim. So an
+overlap of a ring that is smaller all round than the round thing in it is also
+`stretched`: whose the ring is (`of`, `a` or `b`), how wide its bore is where
+it is narrowest (`round_mm`), how much it has to widen to a side (`tight_mm`),
+how much of what they share lies deeper than that (`past_mm3`), and where the
+axis of the bore begins and ends (`axis_mm`). The worker knows no material, so
+whether the ring is soft is the core's to say.
+
 An overlap of a component and a printed body also says how much `room` the
 component has there: from the middle of its body along its own axes, both ways,
 as far as the body leaves it free (`free_mm`; None where nothing is in the
@@ -78,6 +87,7 @@ from OCP.BRepAlgoAPI import BRepAlgoAPI_BooleanOperation, BRepAlgoAPI_Common, BR
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_Copy,
+    BRepBuilderAPI_GTransform,
     BRepBuilderAPI_MakeVertex,
     BRepBuilderAPI_Transform,
 )
@@ -89,7 +99,7 @@ from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import GeomAbs_Cylinder
 from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
-from OCP.gp import gp_Ax2, gp_Ax3, gp_Dir, gp_Lin, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_GTrsf, gp_Lin, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCP.Standard import Standard_Failure
@@ -126,6 +136,14 @@ SORT_SHARE = 0.001
 SORT_MM = (0.02, 0.1)
 SORT_RAD = 0.35
 SORT_ROOM = 2.0
+
+# How far a mesh may stray that tells whether a ring is clear of what is in it
+# once it is widened by `SLACK_MM` more than it has to be.
+FINE_MM = 0.02
+
+# A ring is where it belongs when it sits on what is in it with this share of
+# the length of its bore.
+SEATED = 0.5
 
 # The least volume the kernel's noise does not reach (mm³), and how much
 # larger than the smaller item a common solid may come out by rounding.
@@ -560,11 +578,16 @@ def _overlap(one: Item, other: Item, moved: TopoDS_Shape, at: TopLoc_Location,
         return None
     if _touches(shape, volume):
         return {"kind": "gap", "gap_mm": 0.0}
+    faces = one.faces, [TopoDS.Face(f.Moved(at)) for f in other.faces]
     what: dict[str, Any] = {
         "kind": "overlap", "volume_mm3": volume, **_largest(shape),
-        "a_faces": _sharing(common, one, one.faces),
-        "b_faces": _sharing(common, other, [TopoDS.Face(f.Moved(at)) for f in other.faces]),
+        "a_faces": _sharing(common, one, faces[0]),
+        "b_faces": _sharing(common, other, faces[1]),
     }
+    if not one.bought and not other.bought:
+        stretched = _stretched(common, faces, (one.shape, moved))
+        if stretched is not None:
+            what["stretched"] = stretched
     if one.bought != other.bought:
         item, stands = (one, TopLoc_Location()) if one.bought else (other, at)
         what["past_fit_mm3"] = _past_fit(shape, volume, item, stands)
@@ -757,17 +780,21 @@ def _outward(face: TopoDS_Face, point: gp_Pnt) -> tuple[gp_Pnt, gp_Dir] | None:
     return (on, gp_Dir(way)) if way.Magnitude() > 1e-12 else None
 
 
+def _borders(common: BRepAlgoAPI_BooleanOperation,
+             faces: list[TopoDS_Face]) -> list[list[TopoDS_Face]]:
+    """What of each of `faces` borders the solid that two items share."""
+    present = FaceIndex(common.Shape())
+    return [[] if common.IsDeleted(face) else
+            [image for shape in listed(common.Modified(face)) or [face]
+             if (image := present.find(shape)) is not None] for face in faces]
+
+
 def _sharing(common: BRepAlgoAPI_BooleanOperation, item: Item,
              faces: list[TopoDS_Face]) -> list[str]:
     """The names of the faces of `item` that border what the two share, those
     with the most of it first. `faces` are the item's where it stands."""
-    present = FaceIndex(common.Shape())
     areas: dict[str, float] = {}
-    for index, face in enumerate(faces):
-        if common.IsDeleted(face):
-            continue
-        images = listed(common.Modified(face)) or [face]
-        border = [image for shape in images if (image := present.find(shape)) is not None]
+    for index, border in enumerate(_borders(common, faces)):
         name = item.called[index]
         if name is not None and border:
             areas[name] = areas.get(name, 0.0) + sum(_area(image) for image in border)
@@ -815,6 +842,174 @@ def _layer(role: str, face: TopoDS_Face, depth: float) -> TopoDS_Shape:
         return ring
     return _built(BRepAlgoAPI_Cut(), ring,
                   BRepPrimAPI_MakeCylinder(axes, inner, high - low).Shape()).Shape()
+
+
+# ---- A ring stretched over what is in it -------------------------------------
+
+
+@dataclass
+class Wall:
+    """A round face of a body, or what of it borders what two bodies share."""
+
+    axis: gp_Ax1
+    radius: float
+    # Where it ends along its axis.
+    ends: tuple[gp_Pnt, gp_Pnt]
+    # It is a bore: its body lies round it, and not inside it.
+    hollow: bool
+
+    def shares_axis(self, other: Wall) -> bool:
+        line = gp_Lin(self.axis)
+        return all(line.Distance(end) <= TOUCH_MM for end in other.ends)
+
+    def goes_round(self, bore: Wall) -> bool:
+        """Whether it is the outside of something round about the axis of `bore`
+        that is no narrower than that."""
+        return (not self.hollow and self.radius >= bore.radius - TOUCH_MM
+                and bore.shares_axis(self))
+
+    def beside(self, other: Wall) -> tuple[float, float]:
+        """Where the two lie beside each other along the axis of this one. The
+        second is not above the first when they do not."""
+        ends = list(zip(self.along(self.axis), other.along(self.axis), strict=True))
+        return max(ends[0]), min(ends[1])
+
+    def along(self, axis: gp_Ax1) -> tuple[float, float]:
+        """Where it ends along `axis`, the lower end first."""
+        way, foot = gp_Vec(axis.Direction()), axis.Location()
+        low, high = sorted(gp_Vec(foot, end).Dot(way) for end in self.ends)
+        return low, high
+
+
+def _walls(faces: Iterable[TopoDS_Face]) -> list[Wall]:
+    """The round ones of `faces`."""
+    walls = []
+    for face in faces:
+        surface = BRepAdaptor_Surface(face)
+        if surface.GetType() != GeomAbs_Cylinder:
+            continue
+        axis = surface.Cylinder().Axis()
+        low, high = surface.FirstVParameter(), surface.LastVParameter()
+        on, out = gp_Pnt(), gp_Vec()
+        BRepGProp_Face(face).Normal(
+            (surface.FirstUParameter() + surface.LastUParameter()) / 2, (low + high) / 2, on, out)
+        way, foot = gp_Vec(axis.Direction()), axis.Location()
+        ends = [foot.Translated(way.Multiplied(end)) for end in (low, high)]
+        walls.append(Wall(axis, surface.Cylinder().Radius(), (ends[0], ends[1]),
+                          hollow=gp_Vec(foot, on).Dot(out) < 0.0))
+    return walls
+
+
+def _stretched(common: BRepAlgoAPI_BooleanOperation,
+               faces: tuple[list[TopoDS_Face], list[TopoDS_Face]],
+               bodies: tuple[TopoDS_Shape, TopoDS_Shape]) -> dict[str, Any] | None:
+    """How the one of two `bodies` sits round the other, when it is a ring too
+    small for it, or None when neither is."""
+    shared = common.Shape()
+    try:
+        walls = [_walls(face for border in _borders(common, its) for face in border)
+                 for its in faces]
+        found = []
+        for ring, core in ((0, 1), (1, 0)):
+            for bore in walls[ring]:
+                for seat in walls[core]:
+                    if bore.hollow and seat.goes_round(bore):
+                        low, high = bore.beside(seat)
+                        if high > low:
+                            found.append((low - high, ring, bore, (low, high)))
+        if not found:
+            return None
+        # The first of the longest, by the order of the faces (NF-09).
+        _, ring, bore, between = min(found, key=lambda one: round(one[0], 6))
+        bores = [wall for wall in _walls(faces[ring]) if wall.hollow and bore.shares_axis(wall)]
+        tight = _made_for(bore, between, bores, _walls(faces[1 - ring])) - bore.radius
+        if tight <= TOUCH_MM or not _all_round(shared, bore, between, tight):
+            return None
+        widest = max(wall.radius for wall in bores)
+        past = sum(_past_stretch(piece, bodies[1 - ring], bore, tight + SLACK_MM, widest)
+                   for piece in subshapes(shared, TopAbs_SOLID))
+    except (Standard_Failure, QueryError):
+        # What the kernel cannot work out explains no overlap.
+        return None
+    # Every bore that is in the other has to widen, the narrowest most of all.
+    least = min(wall.radius for wall in walls[ring] if wall.hollow and bore.shares_axis(wall))
+    return {"of": "ab"[ring], "round_mm": 2 * least, "tight_mm": tight, "past_mm3": past,
+            "axis_mm": [[end.X(), end.Y(), end.Z()] for end in bore.ends]}
+
+
+def _made_for(bore: Wall, between: tuple[float, float], bores: list[Wall],
+              core: list[Wall]) -> float:
+    """The radius of the round face of the `core` that the ring with this
+    `bore` is made for: the narrowest that is wider than it. One beside the ring
+    counts too, unless the ring sits well where it is, `between` these ends: a
+    tyre pushed off its bed is on the lip of the rim alone, and that is not its
+    place. `bores` are all those of the ring about that axis."""
+    low, high = between
+    own = max(end - start for start, end in (
+        wall.along(bore.axis) for wall in bores if abs(wall.radius - bore.radius) <= TOUCH_MM))
+    seats = [wall for wall in core if wall.goes_round(bore)]
+    if high - low >= SEATED * own:
+        ends = [wall.along(bore.axis) for wall in bores]
+        start, end = min(low for low, _ in ends), max(high for _, high in ends)
+        reach = [(seat, *seat.along(bore.axis)) for seat in seats]
+        seats = [seat for seat, low, high in reach
+                 if min(high, end) - max(low, start) > TOUCH_MM] or seats
+    return min(seat.radius for seat in seats)
+
+
+def _all_round(shared: TopoDS_Shape, bore: Wall, between: tuple[float, float],
+               tight: float) -> bool:
+    """Whether the layer `tight` thick on `bore` goes all the way round, at some
+    level `between` its ends: half a ring holds on to nothing."""
+    rays = IntCurvesFace_ShapeIntersector()
+    rays.Load(shared, 1e-7)
+    across = gp_Ax2(bore.axis.Location(), bore.axis.Direction())
+    x, y = gp_Vec(across.XDirection()), gp_Vec(across.YDirection())
+    ways = [gp_Dir(x.Multiplied(math.cos(turn)).Added(y.Multiplied(math.sin(turn))))
+            for turn in (math.tau * (i + 0.5) / AROUND for i in range(AROUND))]
+    low, high = between
+
+    def there(level: int, way: gp_Dir) -> bool:
+        along = low + (high - low) * (level + 0.5) / LEVELS
+        middle = across.Location().Translated(gp_Vec(across.Direction()).Multiplied(along))
+        rays.Perform(gp_Lin(middle, way), bore.radius - TOUCH_MM, bore.radius + tight + TOUCH_MM)
+        return rays.NbPnt() > 0
+
+    return any(all(there(level, way) for way in ways) for level in range(LEVELS))
+
+
+def _past_stretch(piece: TopoDS_Shape, core: TopoDS_Shape, bore: Wall, give: float,
+                  widest: float) -> float:
+    """How much of this `piece` of what a ring shares with the `core` is still
+    in it once the ring has widened round its `bore`, and is as long as before.
+    The widest bore in the piece gives way by `give`, and a narrower one by as
+    much less: so nothing goes further than that, and a bump beside a narrow bore
+    is not taken for its stretch. A piece without a bore counts as one in the
+    `widest` of the ring."""
+    here = [wall.radius for wall in _walls(faces_of(piece))
+            if wall.hollow and bore.shares_axis(wall)]
+    widen = gp_GTrsf()
+    widen.SetAffinity(bore.axis, 1.0 + give / max(here, default=widest))
+    out = BRepBuilderAPI_GTransform(piece, widen, True).Shape()
+    if _lie_apart(out, core):
+        return 0.0
+    rest = _built(BRepAlgoAPI_Common(), subshapes(out, TopAbs_SOLID), core).Shape()
+    volume = _solid(rest).Mass()
+    return 0.0 if _touches(rest, volume) else volume
+
+
+def _lie_apart(one: TopoDS_Shape, other: TopoDS_Shape) -> bool:
+    """Whether the close meshes of the two do not cross, so that they share
+    nothing, or a layer as thin as these meshes stray. That takes a fraction of
+    the time the kernel needs for the common solid of a shape it widened. `one`
+    has no mesh yet, and `other` the one that sorts out."""
+    mesh_closely(one, FINE_MM, SORT_RAD)
+    _, near = _near(one, other, SORT_ROOM * (FINE_MM + SORT_MM[1]))
+    # A copy, since the item keeps the mesh it has.
+    close = BRepBuilderAPI_Copy(_group(near), True, False).Shape()
+    mesh_closely(close, FINE_MM, SORT_RAD)
+    return not ((near and _near(one, close, 0.0) != NOTHING)
+                or _inside(one, other, box_of([other])) or _inside(other, one, box_of([one])))
 
 
 # ---- The gap -----------------------------------------------------------------

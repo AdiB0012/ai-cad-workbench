@@ -431,10 +431,11 @@ impl Gate {
         let overlaps: Vec<(&Side, &Side)> = (collisions.findings.iter())
             .filter(|found| matches!(found.how, Meets::Overlap { .. }))
             .map(|found| (&found.a, &found.b))
-            // A hand swings the end of a drive shaft out of its cup.
+            // A hand swings the end of a drive shaft out of its cup, and
+            // stretches a tyre over the lip of its rim.
             .chain(
                 (collisions.touching.iter())
-                    .filter(|touch| touch.taken_in)
+                    .filter(|touch| touch.taken_in.is_some())
                     .map(|touch| (&touch.a, &touch.b)),
             )
             .collect();
