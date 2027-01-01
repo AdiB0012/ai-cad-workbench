@@ -6,7 +6,7 @@ import { cannotOptimize, changeCount, changeReason, choiceNote, choiceText, fact
 
 afterEach(() => setLocale('en'));
 
-const way = (fields: Partial<OrientationWay> = {}) => ({ face: null, up: '+Z', chosen: true, fits: true, score: 80.4, support_mm3: 0, support_score: 100, overhang_deg: 0, contact_mm2: 100, ...fields }) as OrientationWay;
+const way = (fields: Partial<OrientationWay> = {}) => ({ face: null, up: '+Z', chosen: true, fits: true, score: 80.4, support_mm3: 0, support_score: 100, overhang_deg: 0, contact_mm2: 100, holds: true, ...fields }) as OrientationWay;
 const foot: OptimizeChange = { kind: 'foot', edges: 4, mm: 0.4, label: '', needs: [] };
 const choice = (fields: Partial<OptimizeChoice> = {}): OptimizeChoice => ({ way: way(), after: way(), turned: false, needed: true, changes: [foot], left: [], open: [], ...fields });
 const view = (fields: Partial<OptimizeView> = {}): OptimizeView => ({

@@ -502,7 +502,7 @@ mod tests {
                 "face": face, "score": score, "support_score": score,
                 "strength_score": score, "surface_score": score, "bed_score": score,
                 "overhang_deg": 0.0, "support_mm3": 0.0,
-                "contact_mm2": 10.0, "size_mm": [10.0, 10.0, 10.0], "fits": fits,
+                "contact_mm2": 10.0, "holds": true, "size_mm": [10.0, 10.0, 10.0], "fits": fits,
                 "chosen": false,
             }))
             .unwrap()

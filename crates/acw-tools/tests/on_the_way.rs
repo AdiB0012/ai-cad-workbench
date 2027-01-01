@@ -583,6 +583,28 @@ fn check_collisions_moves_the_joints_when_it_is_asked_to() {
     let mut path = project(&kernel);
     let still = check(&mut path, json!({}));
     assert_eq!(codes(&still), Vec::<&str>::new());
+
+    // Asked to move what no joint moves, it says so instead of finding
+    // nothing (ACW-278), also when a joint only holds two parts together.
+    let nothing_moved = |path: &mut CommandPath| {
+        let asked = check(path, json!({ "moving": true }));
+        assert_eq!(codes(&asked), ["NOTHING_MOVED"]);
+        let why = asked.warnings[0].message.as_deref().unwrap();
+        assert!(why.contains("nothing was moved"), "{why}");
+        let ways = &asked.measure["on_the_way"];
+        assert_eq!(
+            (&ways["moving_count"], &ways["finding_count"]),
+            (&json!(0), &json!(0))
+        );
+    };
+    nothing_moved(&mut path);
+    hand(
+        &mut path,
+        "set_moving_joint",
+        json!({ "name": "glue", "kind": "fixed", "moves": "cart", "on": "table" }),
+    );
+    nothing_moved(&mut path);
+    undo(&mut path);
     slide(&mut path, "slide", "cart", "along", [-30.0, 30.0]);
 
     // Without being asked, it says that nothing was moved.
@@ -594,6 +616,7 @@ fn check_collisions_moves_the_joints_when_it_is_asked_to() {
     let moved = check(&mut path, json!({ "moving": true }));
     assert_eq!(codes(&moved), Vec::<&str>::new());
     let ways = &moved.measure["on_the_way"];
+    assert_eq!(ways["moving_count"], 1);
     assert_eq!(ways["finding_count"], 1);
     let hit = &ways["findings"][0];
     assert_eq!(

@@ -36,6 +36,8 @@ describe('what the parts meet on the way (F-113)', () => {
     expect(waySummary(view({ clearance_mm: 2 })).detail).toContain('nothing comes nearer than 2.00 mm');
     expect(waySummary(view({ findings: [HIT, NEAR], clearance_mm: 2 }))).toEqual({ status: 'fail', detail: '1 collision while the joints move. 1 gap below 2.00 mm on the way.' });
     expect(waySummary(view({ findings: [NEAR, NEAR], clearance_mm: 2 }))).toEqual({ status: 'warn', detail: '2 gaps below 2.00 mm on the way.' });
+    // Nothing found where no joint moves anything is no good sign.
+    expect(waySummary(NO_WAYS)).toEqual({ status: 'none', detail: 'No joint moves a part yet, so nothing was moved' });
     expect(waySummary(view({ state: 'checking' }))).toEqual({ status: 'none', detail: 'Moving the joints through their ranges…' });
     expect(waySummary(view({ state: 'checking', findings: [HIT] })).status).toBe('fail');
     expect(waySummary(view({ not_compared: [{ places: ['wheel'], message: 'no shape' }] })).status).toBe('none');

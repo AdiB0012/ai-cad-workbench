@@ -8,8 +8,8 @@
 //! For the ways to lay a part down, the worker measures and
 //! [`acw_rules::orientation`] scores (AD-04). [`scored`] puts them in
 //! order: first those that print at all, that is, those that fit the
-//! target's usable volume, and among them those with something flat on the
-//! plate; then the higher score. Between equals the part stays as modeled,
+//! target's usable volume, and among them those that hold on the plate by
+//! themselves; then the higher score. Between equals the part stays as modeled,
 //! then the lower one comes first, then the first by name, so the same part
 //! gives the same order (NF-09).
 
@@ -154,7 +154,8 @@ pub struct Way {
     /// axis: +X, -X, +Y, -Y, +Z or -Z. +Z is the part as modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up: Option<String>,
-    /// 0 to 100, the weighted sum of the four points below.
+    /// 0 to 100, the weighted sum of the four points below. Less for a way
+    /// that does not hold, the taller it stands.
     pub score: f64,
     /// 0 to 100: how little support it needs.
     pub support_score: f64,
@@ -169,6 +170,9 @@ pub struct Way {
     pub support_mm3: f64,
     /// What lies flat on the plate.
     pub contact_mm2: f64,
+    /// Whether it stays on the plate by itself: false with nothing flat on
+    /// it, and when it stands too tall on too small a foot.
+    pub holds: bool,
     /// The part's box as it prints: X and Y on the plate, Z up.
     pub size_mm: [f64; 3],
     /// Whether it fits the target's usable volume.
@@ -183,10 +187,16 @@ impl Way {
         self.up.as_deref() == Some(Up::PlusZ.name())
     }
 
-    /// 0 for a way that prints, more for one that does not: one with
-    /// nothing flat on the plate, and one that does not fit the printer.
+    /// Whether the part prints this way: it fits the printer and holds on
+    /// the plate.
+    pub fn prints(&self) -> bool {
+        self.trouble() == 0
+    }
+
+    /// 0 for a way that prints, more for one that does not: one that does
+    /// not hold on the plate, and one that does not fit the printer.
     fn trouble(&self) -> u8 {
-        match (self.fits, self.contact_mm2 > 0.0) {
+        match (self.fits, self.holds) {
             (true, true) => 0,
             (true, false) => 1,
             (false, _) => 2,
@@ -236,7 +246,7 @@ pub fn turns_over(ways: &[Way]) -> bool {
     });
     match (now, over) {
         (Some(now), Some(over)) => {
-            over.trouble() == 0 && over.support_mm3 <= now.support_mm3 + MORE_SUPPORT_MM3
+            over.prints() && over.support_mm3 <= now.support_mm3 + MORE_SUPPORT_MM3
         }
         _ => false,
     }
@@ -352,6 +362,7 @@ pub fn scored(
             let laid = Laid {
                 up: way.up,
                 height_mm: way.size_mm[2],
+                room_mm2: way.size_mm[0] * way.size_mm[1],
                 contact_mm2: way.contact_mm2,
                 foot_mm: way.foot_mm,
                 support_mm3: way.support_mm3,
@@ -375,6 +386,7 @@ pub fn scored(
                 overhang_deg: way.overhang_deg,
                 support_mm3: way.support_mm3,
                 contact_mm2: way.contact_mm2,
+                holds: points.holds,
                 size_mm: way.size_mm,
                 fits: target.printer.usable.fit(way.size_mm).verdict != VolumeVerdict::TooBig,
                 chosen: now.is_some_and(|now| same_way(now, way.up)),
@@ -448,13 +460,16 @@ mod tests {
     fn a_wing_section_lies_best_on_an_end() {
         let ways = score(&wing(), &body([60.0, 180.0, 10.0]), &target());
         let order: Vec<_> = ways.iter().map(|w| w.up.as_deref().unwrap()).collect();
-        // Both ends score the same, so the first by name leads; the edge has
-        // nothing flat on the plate, so it comes after them.
-        assert_eq!(order, ["+Y", "-Y", "+X", "+Z"]);
+        // Both ends score the same, so the first by name leads. The edge and
+        // the underside have nothing flat on the plate, so they come after
+        // them, the one that stands taller last.
+        assert_eq!(order, ["+Y", "-Y", "+Z", "+X"]);
+        let holds: Vec<_> = ways.iter().map(|w| w.holds).collect();
+        assert_eq!(holds, [true, true, false, false]);
         assert_eq!(ways[0].face.as_deref(), Some("wing.end"));
         assert_eq!(ways[0].score, ways[1].score);
         assert!(ways[0].fits && !ways[0].chosen);
-        assert!(ways[3].chosen && ways[3].as_modeled());
+        assert!(ways[2].chosen && ways[2].as_modeled());
         // The same answer gives the same order each time (NF-09).
         assert_eq!(score(&wing(), &body([60.0, 180.0, 10.0]), &target()), ways);
     }
@@ -462,7 +477,7 @@ mod tests {
     #[test]
     fn a_part_is_worth_turning_for_a_point_or_to_print_at_all() {
         let ways = score(&wing(), &body([60.0, 180.0, 10.0]), &target());
-        assert!(ways[0].beats(&ways[3]) && !ways[3].beats(&ways[0]));
+        assert!(ways[0].beats(&ways[2]) && !ways[2].beats(&ways[0]));
         // The other end is no better, and neither is less than a point.
         assert!(!ways[0].beats(&ways[1]) && !ways[1].beats(&ways[0]));
         let mut close = ways[0].clone();
@@ -493,7 +508,32 @@ mod tests {
         let ways = score(&long, &body([60.0, 255.0, 10.0]), &target());
         let fits: Vec<bool> = ways.iter().map(|w| w.fits).collect();
         assert_eq!(fits, [true, true, false, false]);
-        assert_eq!(ways[0].up.as_deref(), Some("+X"));
+        assert_eq!(ways[0].up.as_deref(), Some("+Z"));
+    }
+
+    #[test]
+    fn a_way_on_a_tiny_foot_comes_after_every_one_that_holds() {
+        let mut answer = wing();
+        // The edge has the tips of two cones flat on the plate.
+        answer["orientations"][0]["contact_mm2"] = json!(6.0);
+        answer["orientations"][0]["foot_mm"] = json!(1.7);
+        // The underside is flat, and needs more support than the part is big.
+        let under = &mut answer["orientations"][3];
+        under["contact_mm2"] = json!(400.0);
+        under["foot_mm"] = json!(8.0);
+        under["support_mm3"] = json!(200_000.0);
+        let ways = score(&answer, &body([60.0, 180.0, 10.0]), &target());
+        let [under, tips] = ["+Z", "+X"].map(|up| {
+            let at = ways.iter().position(|w| w.up.as_deref() == Some(up));
+            (at.unwrap(), &ways[at.unwrap()])
+        });
+        assert!(under.0 < tips.0, "{ways:#?}");
+        assert!(under.1.prints() && under.1.beats(tips.1));
+        assert!(tips.1.fits && !tips.1.holds && !tips.1.prints());
+        // So it does whatever the two score.
+        let mut high = tips.1.clone();
+        high.score = 100.0;
+        assert!(under.1.beats(&high) && !high.beats(under.1));
     }
 
     #[test]

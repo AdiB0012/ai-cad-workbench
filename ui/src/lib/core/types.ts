@@ -1437,7 +1437,7 @@ export interface OrientationWay {
   face?: string;
   /** The direction of the model that points up, when it is along an axis. */
   up?: string;
-  /** The weighted sum of the four points below. */
+  /** The weighted sum of the four points below, and less for a way that does not hold. */
   score: number;
   support_score: number;
   strength_score: number;
@@ -1448,6 +1448,8 @@ export interface OrientationWay {
   support_mm3: number;
   /** What lies flat on the plate. */
   contact_mm2: number;
+  /** Whether it stays on the plate by itself: not with nothing flat on it, and not when it stands too tall on too small a foot. */
+  holds: boolean;
   /** The part's box as it prints: X and Y on the plate, Z up. */
   size_mm: [number, number, number];
   /** Whether it fits the target's usable volume. */

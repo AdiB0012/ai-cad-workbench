@@ -114,6 +114,7 @@ describe('what a new target changed (F-805)', () => {
       overhang_deg: 0,
       support_mm3: 0,
       contact_mm2: 100,
+      holds: true,
       size_mm: [10, 10, 10],
       fits: true,
       chosen: false,

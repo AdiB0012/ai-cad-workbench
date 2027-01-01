@@ -206,7 +206,7 @@ impl Choice {
     /// printer at all.
     fn trouble(&self) -> (bool, usize) {
         let fails = self.open.iter().filter(|r| r.status == Status::Fail);
-        (!prints(&self.after), fails.count())
+        (!self.after.prints(), fails.count())
     }
 
     /// Whether it is worth taking instead of `other`.
@@ -227,10 +227,6 @@ impl Choice {
         };
         less(self) < less(other)
     }
-}
-
-fn prints(way: &Way) -> bool {
-    way.fits && way.contact_mm2 > 0.0
 }
 
 /// The search for the best way to print a part, with every change it needs.
@@ -539,7 +535,7 @@ impl Optimization {
                 turn: None,
             });
         }
-        let others = ways.into_iter().filter(prints).filter_map(|way| {
+        let others = ways.into_iter().filter(Way::prints).filter_map(|way| {
             let turn = Some(lay(&self.part, &way)?);
             Some(Start { way, turn })
         });
@@ -547,7 +543,7 @@ impl Optimization {
         if self.waiting.is_empty() {
             return Err(ToolError::invalid(
                 "part",
-                "no way to lay the part down puts anything flat on the plate and fits the printer",
+                "no way to lay the part down holds on the plate and fits the printer",
             )
             .in_part(&self.part));
         }
@@ -595,9 +591,9 @@ impl Optimization {
         };
         let weight = acw_checks::rules().map_or(1.0, |rules| rules.orientation.support_weight);
         let most = way.score + weight * (100.0 - way.support_score);
-        let clean = best.open.is_empty() && prints(&best.after);
+        let clean = best.open.is_empty() && best.after.prints();
         let margin = if clean { BETTER_BY } else { -BETTER_BY };
-        !prints(&best.after) || most >= best.after.score + margin
+        !best.after.prints() || most >= best.after.score + margin
     }
 }
 
@@ -1380,7 +1376,8 @@ mod tests {
             "strength_score": 100.0, "surface_score": 100.0, "bed_score": 100.0,
             "overhang_deg": if hangs { 90.0 } else { 0.0 },
             "support_mm3": if hangs { 500.0 } else { 0.0 },
-            "contact_mm2": 100.0, "size_mm": [10.0, 10.0, 10.0], "fits": true, "chosen": chosen
+            "contact_mm2": 100.0, "holds": true, "size_mm": [10.0, 10.0, 10.0], "fits": true,
+            "chosen": chosen
         }))
         .unwrap()
     }
@@ -1470,9 +1467,9 @@ mod tests {
         );
         assert!(search.choices()[0].needed());
 
-        // Nothing flat goes on the plate.
+        // Nothing holds it on the plate.
         let mut round = way("top", 90.0, false, true);
-        round.contact_mm2 = 0.0;
+        round.holds = false;
         round.chosen = false;
         let search = run(&mut Shop::new(vec![round]));
         let why = search.stopped().unwrap();

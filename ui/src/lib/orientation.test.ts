@@ -14,6 +14,7 @@ function way(changes: Partial<OrientationWay>): OrientationWay {
     overhang_deg: 0,
     support_mm3: 0,
     contact_mm2: 290,
+    holds: true,
     size_mm: [60, 10, 180],
     fits: true,
     chosen: false,
@@ -22,7 +23,7 @@ function way(changes: Partial<OrientationWay>): OrientationWay {
 }
 
 const END = way({ face: 'wing.end', up: '+Y', score: 81.1 });
-const MODELED = way({ up: '+Z', score: 47.4, support_mm3: 14_000, contact_mm2: 0, size_mm: [60, 180, 10], chosen: true });
+const MODELED = way({ up: '+Z', score: 47.4, support_mm3: 14_000, contact_mm2: 0, holds: false, size_mm: [60, 180, 10], chosen: true });
 
 function lying(changes: Partial<OrientationView>): OrientationView {
   return { face: null, up: '+Z', load: null, lost: null, ways: [END, MODELED], better: true, scoring: false, ...changes };
@@ -53,12 +54,15 @@ describe('the way a part lies', () => {
 
 describe('the row on how a part lies', () => {
   it('says what would print better, with the points of both', () => {
-    const flat = { ...MODELED, contact_mm2: 40 };
+    const flat = { ...MODELED, contact_mm2: 400, holds: true };
     expect(orientationDetail(lying({ ways: [END, flat] }))).toBe('It lies as modeled: 47 of 100 points. It prints better on wing.end: 81 points.');
     expect(betterWay(lying({}))).toBe(END);
     // One that prints nowhere that way says why instead of its points.
     expect(orientationDetail(lying({}))).toBe(
       'It lies as modeled, with nothing flat on the plate. It prints better on wing.end: 81 of 100 points.',
+    );
+    expect(orientationDetail(lying({ ways: [END, { ...MODELED, contact_mm2: 6 }] }))).toBe(
+      'It lies as modeled, too tall for the small foot it stands on. It prints better on wing.end: 81 of 100 points.',
     );
     expect(orientationDetail(lying({ ways: [END, { ...flat, fits: false }] }))).toBe(
       'It lies as modeled, too big for the printer that way. It fits on wing.end: 81 of 100 points.',
@@ -92,12 +96,13 @@ describe('the row on how a part lies', () => {
   it('notes what stands in the way of each, or its support', () => {
     expect(wayNote(way({ fits: false, support_mm3: 900 }))).toBe('Too big for the printer');
     expect(wayNote(MODELED)).toBe('Nothing flat on the plate');
+    expect(wayNote(way({ contact_mm2: 6, holds: false }))).toBe('Too tall for its small foot');
     expect(wayNote(way({}))).toBe('No support');
     expect(wayNote(way({ support_mm3: 14_040 }))).toBe('14 cm³ of support');
     expect(wayNote(way({ support_mm3: 20 }))).toBe('Less than 0.1 cm³ of support');
     setLocale('de');
     expect(wayNote(way({ support_mm3: 1_260 }))).toBe('1,3 cm³ Stützmaterial');
-    expect(orientationDetail(lying({ ways: [END, { ...MODELED, contact_mm2: 40 }] }))).toBe(
+    expect(orientationDetail(lying({ ways: [END, { ...MODELED, contact_mm2: 400, holds: true }] }))).toBe(
       'Es liegt wie modelliert: 47 von 100 Punkten. Besser druckt es auf wing.end: 81 Punkte.',
     );
   });
