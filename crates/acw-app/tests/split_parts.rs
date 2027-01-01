@@ -705,3 +705,60 @@ fn a_long_piece_does_not_stand_on_the_tips_of_its_joint() {
     let lies = ways.iter().find(|way| way["chosen"] == json!(true));
     assert_eq!(lies.unwrap()["holds"], json!(true), "{lies:?}");
 }
+
+/// ACW-274: a piece is laid down before its joint is built, and the lugs of
+/// the joint can make another way the better one. It then lies that way, and
+/// a split of pieces that are there leaves each as somebody laid it.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_piece_lies_the_way_that_prints_best_with_its_joint() {
+    let mut app = App::new();
+    let corners = [
+        [0, 0],
+        [60, 0],
+        [60, 30],
+        [120, 30],
+        [120, 36],
+        [54, 36],
+        [54, 6],
+        [0, 6],
+    ];
+    let side: Vec<Value> = (0..corners.len())
+        .map(|n| {
+            let to = corners[(n + 1) % corners.len()];
+            json!({ "id": format!("l{n}"), "line": { "from_mm": corners[n], "to_mm": to } })
+        })
+        .collect();
+    app.make(&[
+        ("create_part", json!({ "part": WHOLE, "name": "Rail" })),
+        (
+            "add_sketch",
+            json!({ "part": WHOLE, "id": "side", "intent": "The rail from its end",
+                "on": { "plane": "YZ" }, "entities": side }),
+        ),
+        (
+            "add_extrude",
+            json!({ "part": WHOLE, "id": "rail", "intent": "The rail", "profile": "side",
+                "distance_mm": 440, "operation": "new" }),
+        ),
+    ]);
+    let cut = json!({ "part": WHOLE, "cuts": [
+        { "id": "middle", "across": "X", "at_mm": 220, "joint": "screw_flange" }] });
+    app.make(&[("split_part", cut.clone())]);
+    let ways = |app: &mut App| {
+        let scores = app.read("score_orientations", json!({ "part": "chassis_1" }));
+        scores["ways"].as_array().unwrap().clone()
+    };
+    let found = ways(&mut app);
+    assert_eq!(found[0]["chosen"], json!(true), "{found:#?}");
+    assert!(found[0]["size_mm"][2].as_f64().unwrap() < 60.0, "{found:#?}");
+
+    app.make(&[(
+        "set_orientation",
+        json!({ "part": "chassis_1", "up": "+X" }),
+    )]);
+    app.make(&[("split_part", cut)]);
+    let found = ways(&mut app);
+    let lies = found.iter().find(|way| way["chosen"] == json!(true));
+    assert_eq!(lies.unwrap()["up"], "+X", "{found:#?}");
+}
