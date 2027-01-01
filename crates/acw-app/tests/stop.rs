@@ -1,6 +1,7 @@
 //! A stop in the middle of an AI turn's tool call, with the real geometry
 //! worker (F-309, F-209, NF-05; ACW-49, "Done when"). The call is cancelled
-//! in the worker, the model stays as it was before the turn, the worker
+//! in the worker, the model stays as it was before the turn, what the build
+//! had made waits for the user, who rejects it here, the worker
 //! comes back for the next edit, and the next message carries a result for
 //! every call the model made.
 //!
@@ -335,8 +336,10 @@ fn a_stop_mid_tool_call_cancels_it_in_the_worker_and_keeps_the_model_as_it_was()
             break chat;
         }
     };
-    assert!(stopped["waiting"].is_null(), "{stopped}");
-    assert_eq!(stopped["plans"][0]["state"], "stopped", "{stopped}");
+    // The sketch was there before the stop, so the build waits with it.
+    assert_eq!(stopped["waiting"], "review", "{stopped}");
+    assert_eq!(stopped["plans"][0]["state"], "review", "{stopped}");
+    assert_eq!(stopped["plans"][0]["pause"], "stopped", "{stopped}");
     let built = stopped["messages"].as_array().unwrap().last().unwrap();
     assert_eq!(built["state"], "stopped", "{built}");
     assert_eq!(built["text"], "Adding the boss.");
@@ -359,7 +362,10 @@ fn a_stop_mid_tool_call_cancels_it_in_the_worker_and_keeps_the_model_as_it_was()
     assert_eq!(model.requests().len(), 2, "no reply after the stop");
 
     // The model is as it was before the turn: nothing of the build was
-    // committed or saved, and no undo step was added.
+    // committed or saved, and no undo step was added. Rejected, nothing of
+    // it is left in the preview either.
+    assert_eq!(s.part_files(), files_before);
+    s.invoke("chat_reject", json!({})).unwrap();
     let after = s.snapshot();
     assert_eq!(features(&after), features(&before));
     assert_eq!(after["slices"]["history"], before["slices"]["history"]);

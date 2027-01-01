@@ -43,7 +43,7 @@ impl Host for App {
     fn stopped(&self) -> Option<Cause> {
         self.stopped
     }
-    fn look(&mut self, _: usize) -> Option<Look> {
+    fn look(&mut self, _: &[std::ops::Range<usize>]) -> Option<Look> {
         None
     }
     fn mark(&self) -> usize {
@@ -305,7 +305,6 @@ fn a_build_goes_on_after_a_broken_call() {
     assert_eq!(ended, Finished::Idle);
     assert_eq!(chat.waiting(), Some(Waiting::Review));
 
-    // Without a try left, the build keeps nothing, as before.
     chat.reject().unwrap();
 }
 

@@ -1905,8 +1905,8 @@ export interface MockReply {
   confirm?: { call: string; why: ChatConfirming['why'] };
   /**
    * The limit the turn reaches as this reply ends (F-209): the turn stops
-   * there with a message, and a build keeps nothing. Calls beyond the limit
-   * are scripted as `not_run`.
+   * there with a message, and a build waits with what it changed. Calls
+   * beyond the limit are scripted as `not_run`.
    */
   limit?: ChatReached;
   /**
@@ -3471,7 +3471,7 @@ export function createMockCore(
       kept &&
         ((run) => {
           if (!fits) return { ...run, state: 'outdated', can_go_on: false };
-          const stages = run.stages.map((s): RunStage => (s.state === 'working' ? { ...s, state: 'waiting' } : s));
+          const stages = run.stages.map((s, n): RunStage => (s.state !== 'working' ? s : kept.run.edits.has(n) ? { ...s, state: 'paused', failure: 'stopped', can_keep: true } : { ...s, state: 'waiting' }));
           return waits({ ...run, stages }, kept.run, run.state === 'working' ? 'closed' : run.pause, kept.run.ends);
         }),
     );
@@ -3653,6 +3653,7 @@ export function createMockCore(
       stage: null,
       asks_stages: false,
       facts: null,
+      goes_on: null,
     };
   }
 
@@ -3672,6 +3673,22 @@ export function createMockCore(
         ...(plan.parameters ?? []).map((p): PlanCheck => ({ id: `parameters.${p.name}`, status: 'passed', measured_mm: null, detail: null })),
       ],
     };
+  }
+
+  /**
+   * F-209: what becomes of the card of a build that ends before Verify, at the
+   * reply `turn`. What it changed stays and waits for the user, with how its
+   * checks stand: as scripted, or not measured. One that changed nothing is over.
+   */
+  function endsEarly(card: ChatPlan, turn: number, ended: ChatMessage['state'], limit: ChatReached | null, verdict?: Verdict): Partial<ChatPlan> {
+    if (!staged || designKey(staged) === designKey(modelNow())) {
+      staged = null;
+      return { state: 'stopped', ended: turn };
+    }
+    const open = (check: PlanCheck): PlanCheck => ({ ...check, status: 'pending', measured_mm: null, detail: null });
+    const stands = verdict ?? { checks: defaultVerdict(card.approved ?? card.proposed).checks.map(open) };
+    const pause = limit ? 'limit' : ended === 'cut_off' || ended === 'failed' ? ended : 'stopped';
+    return { state: 'review', ended: turn, verdict: stands, pause, limit };
   }
 
   function currentPlans(): ChatPlan[] {
@@ -3805,7 +3822,8 @@ export function createMockCore(
     const project = ended === 'done' ? ran('propose_project_plan') : undefined;
     const plan = building();
     // F-204: each call of the build changes the staged model.
-    if (plan && staged && ended === 'done') {
+    const whole = ended === 'done' || ended === 'limit';
+    if (plan && staged && whole) {
       for (const call of calls) {
         if (call.state !== 'ok' || !EDITS.includes(call.tool)) continue;
         const { model: changed } = proposeEdit(call.tool, call.input, staged, editContext());
@@ -3813,7 +3831,7 @@ export function createMockCore(
       }
     }
     // F-206: what it changes after it looked, it has not seen.
-    const changes = ended === 'done' && calls.some((c) => c.state === 'ok' && EDITS.includes(c.tool));
+    const changes = whole && calls.some((c) => c.state === 'ok' && EDITS.includes(c.tool));
     let plans: ChatPlan[] = currentPlans().map((p) => (p === plan && changes && p.seen ? { ...p, seen: false } : p));
     const built = plans.find((p) => p.state === 'building');
     if (changes) warnedOf = null;
@@ -3832,6 +3850,8 @@ export function createMockCore(
           raises: raisesOf(structuredClone(submitted.input) as PlanInput),
           picks: null,
           verdict: null,
+          pause: null,
+          limit: null,
           corrections: [],
           rounds: 0,
           ended: null,
@@ -3840,9 +3860,9 @@ export function createMockCore(
       ];
       waiting = asked ? 'answers' : 'approval';
     } else if (plan && ended !== 'done') {
-      // A build that ends before Verify keeps nothing.
-      staged = null;
-      plans = plans.map((p) => (p === built ? { ...p, state: 'stopped', ended: turn } : p));
+      const end = endsEarly(plan, turn, ended, limit, script?.verdict);
+      if (end.state === 'review') waiting = 'review';
+      plans = plans.map((p) => (p === built ? { ...p, ...end } : p));
     } else if (built && (built.seen || built.reply === warnedOf) && calls.length === 0) {
       // F-206: it looked, or read a warning (F-112), and left the build as it is, so the verdict stands.
       waiting = 'review';
@@ -3915,7 +3935,8 @@ export function createMockCore(
     const stages = run.stages.map((s, n): RunStage => ({
       ...s,
       rests_on: [],
-      state: places.has(n) ? 'accepted' : s.state === 'built' ? 'rejected' : ['waiting', 'asked'].includes(s.state) ? 'left_out' : s.state,
+      can_keep: false,
+      state: places.has(n) ? 'accepted' : s.can_keep ? 'rejected' : s.state === 'paused' ? 'failed' : ['waiting', 'asked'].includes(s.state) ? 'left_out' : s.state,
     }));
     changeRun({ ...run, state: 'decided', can_go_on: false, stages });
     changeChat((chat) => ({
@@ -3936,7 +3957,7 @@ export function createMockCore(
     const n = nextStage(theRun(), run);
     run.at = n;
     if (n === null) {
-      const done = theRun().stages.every(({ state }) => !['waiting', 'asked'].includes(state));
+      const done = theRun().stages.every(({ state }) => !['waiting', 'asked', 'paused'].includes(state));
       changeRun({ ...waits(theRun(), run, null, run.ends), verdict: done ? defaultVerdict(run.input) : null });
       changeChat((chat) => ({ ...chat, turn: null, waiting: 'run' }));
       return;
@@ -3946,8 +3967,11 @@ export function createMockCore(
     const next = chatIds + 1;
     const note: ChatMessage = { ...streaming(chatIds), role: 'user', text: '[A note of the app]', state: 'done', model: null, stage };
     note.answers = theRun().stages[n]!.answers;
+    // F-209: a stage that stopped with something built goes on with it.
+    if (theRun().stages[n]!.state === 'paused' && run.edits.has(n)) note.goes_on = theRun().plan;
+    run.again.delete(n);
     chatIds += 2;
-    const stages = theRun().stages.map((s, at): RunStage => (at === n ? { ...s, state: 'working', rests_on: [] } : { ...s, rests_on: [] }));
+    const stages = theRun().stages.map((s, at): RunStage => (at === n ? { ...s, state: 'working', failure: null, can_keep: false, rests_on: [] } : { ...s, rests_on: [] }));
     changeRun({ ...theRun(), state: 'working', pause: null, limit: null, can_go_on: false, stages });
     changeChat((chat) => ({ ...chat, turn: next, waiting: null, messages: [...chat.messages, note, { ...streaming(next), stage }] }));
     streamReply(next, scripts.shift() ?? { pieces: ['Built.'] });
@@ -3968,18 +3992,23 @@ export function createMockCore(
     }));
     const pauses = limit !== null && ['time', 'run_cost', 'budget'].includes(limit.limit);
     if (ended !== 'done' || pauses) {
-      // Its stage starts anew with Go on; the finished ones stay.
-      staged = run.before;
+      // What is finished stays, and so does what this stage built (F-209). One that built nothing starts anew with Go on.
+      staged = madeBy(calls, run.before);
+      const made = [...(run.edits.get(n) ?? []), ...(designKey(staged) === designKey(run.before) ? [] : calls)];
+      if (made.length > 0) run.edits.set(n, made);
       run.at = null;
-      const stages = theRun().stages.map((s, at): RunStage => (at === n ? { ...s, state: 'waiting' } : s));
+      const stages = theRun().stages.map((s, at): RunStage => {
+        if (at !== n) return s;
+        return made.length > 0 ? { ...s, state: 'paused', failure: 'stopped', can_keep: true } : { ...s, state: 'waiting' };
+      });
       const pause = pauses ? 'limit' : ended === 'stopped' ? 'stopped' : 'failed';
       changeRun({ ...waits({ ...theRun(), stages }, run, pause, run.ends), limit });
       changeChat((chat) => ({ ...chat, turn: null, waiting: 'run' }));
     } else {
-      const end: MockStageEnd = limit ? { state: 'failed', failure: 'limit' } : (script.stage ?? {});
-      if ((end.state ?? 'built') === 'built') {
+      const end: MockStageEnd = limit ? { state: 'paused', failure: 'limit' } : (script.stage ?? {});
+      if (['built', 'paused'].includes(end.state ?? 'built')) {
         staged = madeBy(calls, run.before);
-        run.edits.set(n, calls);
+        run.edits.set(n, [...(run.edits.get(n) ?? []), ...calls]);
       }
       run.ends.set(n, end);
       changeRun({ ...askPlan(endStage(theRun(), run.input, n, end), run.asked), cost_usd: costs.spent().cost_usd ?? theRun().cost_usd, tokens: costs.spent().tokens });
@@ -4857,6 +4886,7 @@ export function createMockCore(
         stage: null,
         asks_stages: false,
         facts: null,
+        goes_on: null,
       };
       state.chat = {
         ...state.chat,
@@ -4922,6 +4952,7 @@ export function createMockCore(
         stage: null,
         asks_stages: false,
         facts: null,
+        goes_on: null,
       };
       state.chat = {
         ...state.chat,
@@ -4988,6 +5019,7 @@ export function createMockCore(
         stage: null,
         asks_stages: false,
         facts: null,
+        goes_on: null,
       };
       staged = modelNow();
       state.chat = {
@@ -5073,7 +5105,7 @@ export function createMockCore(
       const yes: ChatMessage = { ...streaming(chatIds++), role: 'user', state: 'done', model: null, approval: { plan, edited: edited !== null } };
       staged = modelNow();
       // F-901: what the project plan still asks about a part waits for the user.
-      running = { input, asked: askedOf(input, state.plan), at: null, ends: new Map(), edits: new Map(), before: staged };
+      running = { input, asked: askedOf(input, state.plan), at: null, ends: new Map(), edits: new Map(), again: new Set(), before: staged };
       state.chat = {
         ...state.chat,
         messages: [...state.chat.messages, yes],
@@ -5099,8 +5131,23 @@ export function createMockCore(
       else if (running.at === null) goOn(running);
       return applied();
     },
-    chat_run_go_on: () => {
+    chat_go_on: () => {
+      const card = state.chat.plans.at(-1);
+      if (state.chat.waiting === 'review' && card?.pause != null) {
+        if (!model && !guest) return fail('no_model', 'no model is connected');
+        const held = costs.startTurn(models, limits);
+        if (held) return Promise.reject(held);
+        const turn = chatIds + 1;
+        const yes: ChatMessage = { ...streaming(chatIds), role: 'user', text: 'What you built before is still there.', state: 'done', model: null, goes_on: card.reply };
+        chatIds += 2;
+        const goesOn: Partial<ChatPlan> = { state: 'building', pause: null, limit: null, ended: null, rounds: 0 };
+        state.chat = { ...state.chat, messages: [...state.chat.messages, yes, streaming(turn)], turn, plans: state.chat.plans.map((p) => (p === card ? { ...p, ...goesOn } : p)), waiting: null };
+        const result = applied();
+        streamReply(turn, scripts.shift() ?? { pieces: ['Built.'] });
+        return result;
+      }
       if (!running || state.chat.waiting !== 'run') return fail('no_run', 'no run waits');
+      theRun().stages.forEach(({ state }, n) => state === 'paused' && running!.again.add(n));
       goOn(running);
       return applied();
     },
@@ -5350,7 +5397,7 @@ export function createMockCore(
     chat_stop: () => {
       if (replying) endReply(replying.turn, 'stopped');
       else if (waitingCall) {
-        // A stop while a call waits ends the turn; a build keeps nothing.
+        // A stop while a call waits ends the turn; what a build changed waits for the user.
         const { turn, said, calls, at } = waitingCall;
         waitingCall = null;
         const notRun = (c: ChatCall): ChatCall => ({
@@ -5360,12 +5407,12 @@ export function createMockCore(
           detail: 'The user stopped the turn before this call ran.',
         });
         const plan = building();
-        if (plan) staged = null;
+        const end = plan ? endsEarly(plan, turn, 'stopped', null) : {};
         changeChat((chat) => ({
           ...chat,
-          waiting: null,
+          waiting: end.state === 'review' ? 'review' : null,
           confirming: null,
-          plans: chat.plans.map((p) => (p === plan ? { ...p, state: 'stopped', ended: turn } : p)),
+          plans: chat.plans.map((p) => (p === plan ? { ...p, ...end } : p)),
           messages: chat.messages.map((m) =>
             m.id === turn
               ? { ...m, text: said, state: 'stopped', calls: [...calls.slice(0, at), ...calls.slice(at).map(notRun)] }

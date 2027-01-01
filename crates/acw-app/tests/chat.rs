@@ -1094,6 +1094,118 @@ fn a_rejected_build_keeps_nothing() {
     );
 }
 
+/// A plan whose build sets the base's size and then makes one mistake five
+/// times, so its turn stops (F-209).
+fn stuck() -> Vec<Script> {
+    let wrong = json!({ "name": "rib_t", "value": "3 apples", "intent": "The rib" });
+    let mut scripts = vec![
+        Script::reply(&["Here is the plan."]).calling("submit_plan", plan()),
+        Script::reply(&["Building."]).calling("set_parameter", base()),
+    ];
+    for _ in 0..5 {
+        scripts.push(Script::reply(&["The rib."]).calling("set_parameter", wrong.clone()));
+    }
+    scripts
+}
+
+/// ACW-277, "Done when": a build that reached a limit waits with what it
+/// made. The card says which limit it was and how the plan's checks stand.
+/// Go on lets it come to its end, and the whole of it is one undo step
+/// (F-209, F-205).
+#[test]
+fn a_build_at_its_limit_keeps_what_it_made_and_goes_on() {
+    let model = Arc::new(Scripted::new("scripted model", stuck()));
+    let s = session(Some(Arc::clone(&model)));
+    let ended = |s: &Session| loop {
+        let chat = s.next_chat();
+        if chat["turn"].is_null() {
+            break chat;
+        }
+    };
+    let err = s.invoke("chat_go_on", json!({})).unwrap_err();
+    assert_eq!(err["code"], "no_run", "nothing waits");
+    let reply = planned(&s)["messages"][1]["id"].clone();
+    s.invoke("chat_approve", json!({ "plan": reply })).unwrap();
+    let stopped = ended(&s);
+    assert_eq!(stopped["waiting"], "review");
+    let card = &stopped["plans"][0];
+    assert_eq!(
+        [&card["state"], &card["pause"]],
+        [&json!("review"), &json!("limit")]
+    );
+    let limit = json!({ "limit": "repeated", "allowed": 5.0, "used": 5.0 });
+    assert_eq!(card["limit"], limit);
+    assert_eq!(card["verdict"]["checks"][0]["id"], "checks");
+    // The app asks the model nothing more before the user has decided.
+    assert_eq!(model.requests().len(), 7);
+    let err = s
+        .invoke("chat_send", json!({ "text": "And now?" }))
+        .unwrap_err();
+    assert_eq!(err["code"], "review_waiting");
+
+    let rib = json!({ "name": "rib_t", "value": "3 mm", "intent": "The rib" });
+    model.push(Script::reply(&["I set it in mm."]).calling("set_parameter", rib));
+    model.push(Script::reply(&["Built."]));
+    s.invoke("chat_go_on", json!({})).unwrap();
+    let started = s.next_chat();
+    assert_eq!(started["plans"][0]["state"], "building");
+    let message = started["messages"].as_array().unwrap().iter().rev();
+    let message = message.into_iter().find(|m| m["role"] == "user").unwrap();
+    assert_eq!(message["goes_on"], reply);
+    let built = ended(&s);
+    let card = &built["plans"][0];
+    assert_eq!(
+        [&card["state"], &card["pause"], &card["limit"]],
+        [&json!("review"), &Value::Null, &Value::Null]
+    );
+    s.invoke("chat_accept", json!({ "label": "The mount" }))
+        .unwrap();
+    let slices = || s.invoke("project_snapshot", json!({})).unwrap()["slices"].clone();
+    let accepted = slices();
+    assert_eq!(accepted["parameters"].as_array().unwrap().len(), 2);
+    assert_eq!(accepted["history"]["undo"], json!(["The mount"]));
+    let revision = accepted["project"]["revision"].clone();
+    s.invoke("edit_undo", json!({ "based_on": revision, "to": null }))
+        .unwrap();
+    assert_eq!(slices()["parameters"], json!([]));
+}
+
+/// The part built so far is kept as it is, as one undo step, and its card
+/// still says that the build did not come to its end. Or nothing is kept.
+#[test]
+fn what_a_build_made_before_its_limit_is_kept_or_rejected() {
+    for keep in [true, false] {
+        let model = Arc::new(Scripted::new("scripted model", stuck()));
+        let s = session(Some(model));
+        let reply = planned(&s)["messages"][1]["id"].clone();
+        s.invoke("chat_approve", json!({ "plan": reply })).unwrap();
+        while s.next_chat()["waiting"] != "review" {}
+        let slices = || s.invoke("project_snapshot", json!({})).unwrap()["slices"].clone();
+        if !keep {
+            s.invoke("chat_reject", json!({})).unwrap();
+            let after = slices();
+            assert_eq!(after["chat"]["plans"][0]["state"], "rejected");
+            assert_eq!(after["parameters"], json!([]));
+            assert_eq!(after["history"]["undo"], json!([]));
+            continue;
+        }
+        s.invoke("chat_accept", json!({ "label": "The mount" }))
+            .unwrap();
+        let after = slices();
+        let card = &after["chat"]["plans"][0];
+        assert_eq!(
+            [&card["state"], &card["pause"]],
+            [&json!("accepted"), &json!("limit")]
+        );
+        assert_eq!(after["parameters"][0]["name"], "base_t");
+        assert_eq!(after["history"]["undo"], json!(["The mount"]));
+        let revision = after["project"]["revision"].clone();
+        s.invoke("edit_undo", json!({ "based_on": revision, "to": null }))
+            .unwrap();
+        assert_eq!(slices()["parameters"], json!([]));
+    }
+}
+
 /// ACW-40, "Done when": a turn past one of its limits stops cleanly with
 /// a message; the calls beyond it do not run (F-209).
 #[test]

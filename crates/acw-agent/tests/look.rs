@@ -6,7 +6,7 @@
 use acw_agent::look::{Picture, Pictured, View};
 use acw_agent::{
     Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host, LOOK, Limit,
-    Limits, Look, Outcome, Plan, PlanInput, PlanState, State, Status, Verdict, Waiting,
+    Limits, Look, Outcome, Pause, Plan, PlanInput, PlanState, State, Status, Verdict, Waiting,
 };
 use acw_gateway::{
     Abilities, ChatRequest, GatewayError, Image, MediaType, Part, Reply, Stop, ToolCall, Usage,
@@ -74,6 +74,10 @@ impl Host for App {
         verdict(self.verdicts.remove(0))
     }
 
+    fn standing(&mut self, _: &PlanInput) -> Verdict {
+        verdict(Status::Pending)
+    }
+
     fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
         Vec::new()
     }
@@ -86,7 +90,7 @@ impl Host for App {
         self.stopped
     }
 
-    fn look(&mut self, _: usize) -> Option<Look> {
+    fn look(&mut self, _: &[std::ops::Range<usize>]) -> Option<Look> {
         if self.nothing_to_see {
             return None;
         }
@@ -464,19 +468,20 @@ fn a_build_that_verify_passed_is_never_lost_to_a_look() {
     ))));
     build.waits_with(2, Some(false));
 
-    // Before Verify passed it, a build that stops keeps nothing, as before.
-    let mut build = Build::start(App::new(&[]));
+    // Before Verify passed it, a build that stops waits as it is (F-209).
+    let mut build = Build::start(App::new(&[Status::Failed]));
     assert!(build.reply(step("rib")));
     assert!(!build.reply(Outcome::Stopped(Cause::User)));
-    assert_eq!(build.chat.waiting(), None);
-    assert_eq!(build.card().state, PlanState::Stopped);
+    assert_eq!(build.chat.waiting(), Some(Waiting::Review));
+    let card = build.card();
+    assert_eq!((card.pause, card.seen), (Some(Pause::Stopped), None));
 }
 
-/// What is staged after a failed step back is not what Verify passed, so
-/// nothing of the build is kept (AD-18).
+/// What is staged after a failed step back is not what Verify passed, so it
+/// is measured again and waits with that (AD-18).
 #[test]
 fn a_build_with_no_way_back_is_not_shown_as_passed() {
-    let stopped = |verdicts: &[Status], replies: Vec<Outcome>| {
+    let waits = |verdicts: &[Status], replies: Vec<Outcome>, pause: Option<Pause>| {
         let mut build = Build::looking(App {
             no_way_back: true,
             ..App::new(verdicts)
@@ -485,13 +490,16 @@ fn a_build_with_no_way_back_is_not_shown_as_passed() {
             build.reply(reply);
         }
         assert_eq!(build.app.went_back.len(), 1);
-        assert_eq!(build.chat.waiting(), None);
-        assert_eq!(build.card().state, PlanState::Stopped);
+        assert_eq!(build.chat.waiting(), Some(Waiting::Review));
+        let card = build.card();
+        assert_eq!((card.pause, card.seen), (pause, Some(false)));
+        assert!(!card.verdict.as_ref().unwrap().passed());
         assert!(!build.chat.entries().last().unwrap().taken_back);
     };
-    stopped(
+    waits(
         &[Status::Passed],
         vec![step("a repair"), Outcome::Stopped(Cause::User)],
+        Some(Pause::Stopped),
     );
     let never = [
         Status::Passed,
@@ -499,7 +507,8 @@ fn a_build_with_no_way_back_is_not_shown_as_passed() {
         Status::Failed,
         Status::Failed,
     ];
-    stopped(&never, vec![step("a repair"), done(), done(), done()]);
+    // This one came to its end, and Verify had the last word.
+    waits(&never, vec![step("a repair"), done(), done(), done()], None);
 }
 
 #[test]

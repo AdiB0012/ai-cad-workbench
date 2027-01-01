@@ -41,7 +41,7 @@ impl Host for Answering {
         None
     }
 
-    fn look(&mut self, _: usize) -> Option<Look> {
+    fn look(&mut self, _: &[std::ops::Range<usize>]) -> Option<Look> {
         None
     }
 

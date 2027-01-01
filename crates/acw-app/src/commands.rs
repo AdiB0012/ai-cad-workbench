@@ -2400,13 +2400,14 @@ pub async fn chat_run_answer<R: Runtime>(
     bench.start_step(&app, start).await
 }
 
-/// Lets the run that waits go on (F-215).
+/// Lets what waits go on: the run (F-215), or the build that stopped before
+/// its end (F-209).
 #[tauri::command]
-pub async fn chat_run_go_on<R: Runtime>(
+pub async fn chat_go_on<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
 ) -> Result<Applied, Failure> {
-    bench.start_step(&app, Workbench::chat_run_go_on).await
+    bench.start_step(&app, Workbench::chat_go_on).await
 }
 
 /// Accepts the stages `stages` of the run that waits, each as an undo step
