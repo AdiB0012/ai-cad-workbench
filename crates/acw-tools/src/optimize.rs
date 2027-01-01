@@ -1007,12 +1007,31 @@ impl Work {
             None
         };
         if sound && left.is_none() {
+            if extras == Extras::Foot && !self.still_holds(bench, part, &state)? {
+                self.leave(Left::Foot);
+                return Ok(());
+            }
             let check = (extras == Extras::Corners).then_some(Check::SharpCorner);
             self.keep(action, check, vec![call], state, results);
         } else {
             self.one_by_one(extras, waiting, extra, left);
         }
         Ok(())
+    }
+
+    /// Whether the plate holds the part with what is left of its foot in
+    /// `state`, as it did before.
+    fn still_holds(
+        &self,
+        bench: &mut dyn Surroundings,
+        part: &str,
+        state: &ProjectState,
+    ) -> Result<bool, ToolError> {
+        if !self.start.way.holds {
+            return Ok(true);
+        }
+        let ways = bench.ways(state, part)?;
+        Ok(ways.iter().find(|way| way.chosen).is_none_or(|w| w.holds))
     }
 
     /// Where several edges do not take `extra` together, each is tried by
@@ -1273,6 +1292,8 @@ fn takes_screw(hole: &Value) -> bool {
 mod tests {
     use std::sync::Arc;
 
+    use acw_core::ChangeSet;
+
     use super::*;
     use crate::recovery::{Bench, Size};
 
@@ -1284,6 +1305,10 @@ mod tests {
         laid: Vec<String>,
         /// What the worker says of the next thing it is asked.
         fails: Option<ToolError>,
+        /// Whether the plate still holds the part once its foot, 64 mm2 with
+        /// an edge of 32 mm, has its chamfer. `None` when it can have none.
+        holds_bevelled: Option<bool>,
+        bevelled: bool,
     }
 
     impl Shop {
@@ -1292,6 +1317,8 @@ mod tests {
                 ways,
                 laid: Vec::new(),
                 fails: None,
+                holds_bevelled: None,
+                bevelled: false,
             }
         }
 
@@ -1315,6 +1342,7 @@ mod tests {
         ) -> Result<ProjectState, ToolError> {
             self.laid
                 .extend(text(&call.input, "face").map(str::to_string));
+            self.bevelled |= call.tool == "add_chamfer";
             self.answer(state.clone())
         }
         fn rebuilt(&mut self, _: &ProjectState, _: &str) -> Result<Option<Arc<Value>>, ToolError> {
@@ -1322,14 +1350,20 @@ mod tests {
         }
         fn query(&mut self, _: &ProjectState, _: &str, asked: Value) -> Result<Value, ToolError> {
             assert_eq!(asked["what"], "foot");
-            self.answer(json!({ "foot": { "edges": [], "kept": [], "contact_mm2": 100.0 } }))
+            let edge = json!({ "body": "main", "faces": ["leg.start", "leg.side[a]"],
+                               "several": false, "length_mm": 32.0 });
+            let edges: Vec<Value> = self.holds_bevelled.map(|_| edge).into_iter().collect();
+            self.answer(json!({ "foot": { "edges": edges, "kept": [], "contact_mm2": 64.0 } }))
         }
         fn checks(&mut self, _: &ProjectState, _: &str) -> Result<Vec<CheckResult>, ToolError> {
             let hangs = self.lies().support_mm3 > 0.0;
             self.answer(if hangs { vec![overhang()] } else { Vec::new() })
         }
         fn ways(&mut self, _: &ProjectState, _: &str) -> Result<Vec<Way>, ToolError> {
-            let ways = self.ways.clone();
+            let mut ways = self.ways.clone();
+            if let (true, Some(holds)) = (self.bevelled, self.holds_bevelled) {
+                ways.iter_mut().for_each(|way| way.holds = holds);
+            }
             self.answer(ways)
         }
     }
@@ -1475,6 +1509,31 @@ mod tests {
         let why = search.stopped().unwrap();
         assert!(why.message.contains("no way to lay the part down"), "{why}");
         assert_eq!(why.part.as_deref(), Some("arm"));
+    }
+
+    /// The chamfer at the plate is good practice, and not worth the hold
+    /// (ACW-278).
+    #[test]
+    fn a_chamfer_that_loosens_the_foot_is_left_out() {
+        let arm = json!({ "schema_version": 1, "part": "arm", "bodies": ["main"],
+                          "aliases": {}, "features": [] });
+        let mut state = ProjectState::default();
+        state
+            .apply(&ChangeSet::default().set_part("arm", arm))
+            .unwrap();
+        for holds in [true, false] {
+            let mut shop = Shop::new(vec![way("leg.start", 90.0, false, true)]);
+            shop.holds_bevelled = Some(holds);
+            let mut search = Optimization::new(Context::user(), state.clone(), "arm");
+            while search.is_searching() {
+                search.step(&mut shop);
+            }
+            let choice = &search.choices()[0];
+            assert!(shop.bevelled && choice.after.holds);
+            assert_eq!(choice.changes.len(), usize::from(holds));
+            let left: &[Left] = if holds { &[] } else { &[Left::Foot] };
+            assert_eq!(choice.left, left);
+        }
     }
 
     /// A way that does not work out is no reason to stop; a worker that died

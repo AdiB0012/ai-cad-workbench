@@ -120,7 +120,9 @@ impl OrientationRules {
     /// Whether the plate holds the part that lies as `laid` when the nozzle
     /// pushes its top aside. The push turns the part over the edge of its
     /// foot, so the pull there is the push times the height over the foot's
-    /// section modulus, a sixth of its area times its width.
+    /// section modulus, a sixth of its area times its width. Feet that stand
+    /// apart count as one of their whole area ([`Laid::foot`]): a few small
+    /// points do not hold a tall part, since each has to stick by itself.
     pub fn holds(&self, laid: &Laid) -> bool {
         let section_mm3 = laid.contact_mm2 * laid.foot() / 6.0;
         section_mm3 > 0.0 && self.push_n * laid.height_mm <= self.hold_mpa * section_mm3
@@ -574,6 +576,18 @@ mod tests {
         // 6 x 0.1 N x h / side^3 = 0.3 MPa at h = side^3 / 2.
         assert!(square(4.0, 31.9) && !square(4.0, 32.1));
         assert!(square(10.0, 250.0) && !square(2.0, 5.0) && square(2.0, 3.0));
+        // Four legs of 5 mm square hold a part as high as the printer. Three
+        // cone tips 100 mm apart do not, and hold only a low one.
+        let apart = |contact_mm2: f64, height_mm: f64| {
+            rules.holds(&Laid {
+                height_mm,
+                contact_mm2,
+                foot_mm: 100.0,
+                ..FLAT
+            })
+        };
+        assert!(apart(4.0 * 25.0, 250.0));
+        assert!(!apart(9.4, 244.0) && apart(9.4, 14.0));
         // A long strip holds by its length where a square as wide does not.
         let strip = Laid {
             height_mm: 200.0,

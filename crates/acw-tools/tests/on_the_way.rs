@@ -35,6 +35,8 @@ struct Kernel {
     stops_at: Arc<Mutex<Option<String>>>,
     /// Two that overlap are a ring and what it is stretched over.
     ring: Arc<Mutex<Option<Value>>>,
+    /// The part that does not rebuild.
+    broken: Option<String>,
 }
 
 fn block_of(request: &Value) -> Corners {
@@ -115,11 +117,16 @@ impl Kernel {
 
 impl Geometry for Kernel {
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        if self.broken.as_deref() == request["part"].as_str() {
+            return Err(ToolError::new(ErrorCode::KernelFailed, "it does not build"));
+        }
         let (min, max) = block_of(request);
         let size: Vec<f64> = (0..3).map(|i| max[i] - min[i]).collect();
+        let frames = json!({ "core.end": {
+            "kind": "plane", "point": [0.0, 0.0, max[2]], "direction": [0.0, 0.0, 1.0] } });
         Ok(
             json!({ "part": request["part"], "standard_parts": {}, "references": [],
-            "bodies": { "main": { "volume_mm3": 1.0, "names": {}, "frames": {},
+            "bodies": { "main": { "volume_mm3": 1.0, "names": { "core.end": 1 }, "frames": frames,
                                   "bbox_mm": { "min": min, "max": max, "size": size } } } }),
         )
     }
@@ -575,6 +582,42 @@ fn a_way_the_worker_cannot_look_at_is_named_and_not_called_free() {
     *kernel.stops_at.lock().unwrap() = None;
     let now = check(&mut path, json!({ "moving": true }));
     assert_eq!(now.measure["on_the_way"]["finding_count"], 1);
+}
+
+/// A joint at a face of a part that does not rebuild is there, and moves
+/// nothing: the window names it. It neither waits for it nor says that no
+/// joint moves anything (ACW-278).
+#[test]
+fn a_joint_at_a_part_that_does_not_rebuild_is_named() {
+    let face = json!({ "face": "core.end" });
+    for (moves, on, at) in [("post", "table", "at"), ("cart", "post", "on_at")] {
+        let mut whole = project(&Kernel::default());
+        let mut joint = json!({ "name": "lift", "kind": "slider", "moves": moves, "on": on,
+                                "at": { "skeleton": "up" }, "range_mm": [0, 5] });
+        joint[at] = face.clone();
+        hand(&mut whole, "set_moving_joint", joint);
+        let post = Kernel {
+            broken: Some("post".into()),
+            ..Kernel::default()
+        };
+        let mut path = CommandPath::new(
+            Registry::new(),
+            Box::new(CoreExecutor),
+            Box::new(post),
+            Transactions::new(whole.transactions().state().clone(), 1),
+        );
+        // While the others are rebuilt, the joint waits with them.
+        let failed = BTreeSet::from(["post".to_string()]);
+        assert!(!path.on_the_way(&failed).done());
+        path.shown(&["cart", "lid", "table"]);
+        while path.move_next(&failed) {}
+        let found = path.on_the_way(&failed);
+        assert!(found.done(), "{found:?}");
+        assert_eq!(found.moving_count, 0);
+        let mut named = found.not_compared.iter();
+        let named = named.find(|one| one.message.contains("the joint lift moves nothing"));
+        assert_eq!(named.unwrap().places, [moves, on], "{found:?}");
+    }
 }
 
 #[test]

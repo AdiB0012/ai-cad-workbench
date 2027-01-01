@@ -168,8 +168,10 @@ cite = ["sovol-gears", "igus-gears"]
 # times height over the foot's section modulus, stays within `hold_mpa`. Both
 # come from PrusaSlicer's check for parts that come loose. It reckons with a
 # push of 10 g, and with 0.02 MPa for PLA, 0.1 MPa for ABS and 0.3 MPa for
-# PETG. The app takes the highest for every material, so it turns down only
-# what no plate would hold, and leaves out the push of a moving bed.
+# PETG. The app takes the highest for every material and leaves out the push
+# of a moving bed, so it turns down little. Feet that stand apart count as one
+# of their whole area, since each has to stick by itself: that is stricter than
+# the sums for a part on a few small points.
 [orientation]
 support_weight = 0.4
 strength_weight = 0.2

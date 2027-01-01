@@ -371,6 +371,9 @@ impl Gate {
             ..OnTheWays::default()
         };
         waits.waiting_parts.retain(|part| !left_out.contains(part));
+        // With no rebuild left to come, a joint can only wait for one that
+        // failed.
+        let in_vain = !left_out.is_empty() && waits.waiting_parts.is_empty();
         for (name, at) in &joints {
             let Some(joint) = state.joint(name) else {
                 continue;
@@ -379,6 +382,12 @@ impl Gate {
             let places: Vec<String> = places.into_iter().flatten().cloned().collect();
             match at {
                 Jointed::At { .. } => {}
+                Jointed::Waits if in_vain => waits.not_compared.push(NotCompared {
+                    places,
+                    message: format!(
+                        "the joint {name} moves nothing: a part it is at does not rebuild"
+                    ),
+                }),
                 Jointed::Waits => {
                     let parts = places.iter().filter_map(|at| state.placement(at));
                     let parts = parts.map(|at| at.part.clone());
