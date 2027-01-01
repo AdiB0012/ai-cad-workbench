@@ -38,22 +38,33 @@ pub(crate) fn in_place_only(model: &ProjectState) -> Option<Warning> {
 
 /// What the parts of `model` meet while the joints move, for
 /// `check_collisions@1`: with `places`, only what one of them has to do with.
+/// Where no joint moves anything, an empty list does not say that the parts
+/// clear each other, and the warning says so.
 pub(crate) fn tell(
     gate: &mut Gate,
     model: &ProjectState,
     clearance_mm: Option<f64>,
     places: Option<&BTreeSet<String>>,
-) -> OnTheWayMeasure {
+) -> (OnTheWayMeasure, Option<Warning>) {
     let found = gate.on_the_way(model, clearance_mm, places, &BTreeSet::new(), true);
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     let not_compared = unknown(&found);
-    OnTheWayMeasure {
+    let nothing_moved = found.moving_count == 0 && found.waiting_parts.is_empty();
+    let warning = nothing_moved.then(|| {
+        Warning::new("NOTHING_MOVED").saying(
+            "no joint moves a placed part, so nothing was moved: whether parts collide once \
+             they move is not known. set_moving_joint says what moves",
+        )
+    });
+    let measure = OnTheWayMeasure {
+        moving_count: count(found.moving_count),
         finding_count: count(found.findings.len()),
         findings: found.findings.iter().take(LISTED).map(finding).collect(),
         nearest: found.nearest.as_ref().map(finding),
         not_compared_count: count(not_compared.len()),
         not_compared: not_compared.into_iter().take(LISTED).collect(),
-    }
+    };
+    (measure, warning)
 }
 
 /// What nobody can say anything about, with the reason: also a part that does

@@ -16,6 +16,13 @@
 //! weights and the values where a point is one half are in
 //! `data/printability.toml`, with their sources.
 //!
+//! **Whether it holds.** Points that add up cannot say that a part does not
+//! stand at all: one that needs no support, is smooth and strong has 80 of
+//! them, on however small a foot. So a way holds only while the plate keeps
+//! its foot down against a push at the top ([`OrientationRules::holds`]). A way
+//! that does not hold has to be propped up, and loses points the taller it
+//! stands for the room it takes.
+//!
 //! **The main load.** A part is weakest across its layers, so a way is good
 //! when the load runs along them. The user may name the axis the part is
 //! loaded along. Without that, the longer the part is along an axis, the
@@ -102,12 +109,27 @@ pub struct OrientationRules {
     /// The height, against the width of the foot ([`Laid::foot`]), that
     /// halves the bed's point.
     pub half_slenderness: f64,
+    /// How hard the nozzle may push the top of a part aside, in N.
+    pub push_n: f64,
+    /// What the plate holds a part with, in MPa, before its foot comes off.
+    pub hold_mpa: f64,
     pub cite: Vec<String>,
 }
 
 impl OrientationRules {
-    /// The weights add up to 1 and none is negative; both halves are
-    /// numbers above zero.
+    /// Whether the plate holds the part that lies as `laid` when the nozzle
+    /// pushes its top aside. The push turns the part over the edge of its
+    /// foot, so the pull there is the push times the height over the foot's
+    /// section modulus, a sixth of its area times its width. Feet that stand
+    /// apart count as one of their whole area ([`Laid::foot`]): a few small
+    /// points do not hold a tall part, since each has to stick by itself.
+    pub fn holds(&self, laid: &Laid) -> bool {
+        let section_mm3 = laid.contact_mm2 * laid.foot() / 6.0;
+        section_mm3 > 0.0 && self.push_n * laid.height_mm <= self.hold_mpa * section_mm3
+    }
+
+    /// The weights add up to 1 and none is negative; both halves, the push
+    /// and the hold are numbers above zero.
     pub(crate) fn validate(&self) -> Result<(), String> {
         let weights = [
             ("support_weight", self.support_weight),
@@ -131,6 +153,8 @@ impl OrientationRules {
         for (name, half) in [
             ("half_support_share", self.half_support_share),
             ("half_slenderness", self.half_slenderness),
+            ("push_n", self.push_n),
+            ("hold_mpa", self.hold_mpa),
         ] {
             if !(half.is_finite() && half > 0.0) {
                 return Err(format!(
@@ -149,6 +173,8 @@ pub struct Laid {
     pub up: [f64; 3],
     /// How high the part stands.
     pub height_mm: f64,
+    /// How much of the plate the box around it takes.
+    pub room_mm2: f64,
     /// How much of the part lies flat on the plate.
     pub contact_mm2: f64,
     /// How wide that is at its narrowest, against tipping over.
@@ -165,6 +191,16 @@ impl Laid {
     /// square of the same area, so four pins that stand apart are one too.
     fn foot(&self) -> f64 {
         self.foot_mm.min(self.contact_mm2.max(0.0).sqrt())
+    }
+
+    /// How much of the points is left of a way that does not hold: half of
+    /// them when the part stands as high as the room it takes is wide.
+    fn propped(&self) -> f64 {
+        if self.room_mm2 > 0.0 {
+            halved(self.height_mm / self.room_mm2.sqrt(), 1.0)
+        } else {
+            0.0
+        }
     }
 }
 
@@ -184,6 +220,8 @@ pub struct Points {
     pub strength: f64,
     pub surface: f64,
     pub bed: f64,
+    /// Whether the plate holds it ([`OrientationRules::holds`]).
+    pub holds: bool,
 }
 
 /// The points of a part laid as `laid`, printed from a material of
@@ -212,16 +250,18 @@ pub fn points(
     };
     let surface = 1.0 - laid.rough_share.clamp(0.0, 1.0);
     let strength = strength_left(strength, across(laid.up, load_shares(whole.size_mm, load)));
-    let score = rules.support_weight * support
+    let sum = rules.support_weight * support
         + rules.strength_weight * strength
         + rules.surface_weight * surface
         + rules.bed_weight * bed;
+    let holds = rules.holds(laid);
     Points {
-        score: tenths(score),
+        score: tenths(if holds { sum } else { sum * laid.propped() }),
         support: tenths(support),
         strength: tenths(strength),
         surface: tenths(surface),
         bed: tenths(bed),
+        holds,
     }
 }
 
@@ -291,6 +331,7 @@ mod tests {
     const FLAT: Laid = Laid {
         up: [0.0, 0.0, 1.0],
         height_mm: 40.0,
+        room_mm2: 1600.0,
         contact_mm2: 1600.0,
         foot_mm: 40.0,
         support_mm3: 0.0,
@@ -455,6 +496,7 @@ mod tests {
             Laid {
                 up: [0.0, 1.0, 0.0],
                 height_mm: 180.0,
+                room_mm2: 618.0,
                 contact_mm2: 292.0,
                 foot_mm: 6.2,
                 support_mm3: 0.0,
@@ -466,6 +508,7 @@ mod tests {
             Laid {
                 up: [0.0, 0.0, 1.0],
                 height_mm: 10.3,
+                room_mm2: 10_800.0,
                 contact_mm2: 0.0,
                 foot_mm: 0.0,
                 support_mm3: 14_000.0,
@@ -477,6 +520,106 @@ mod tests {
             standing.score > lying.score + 30.0,
             "{standing:?} {lying:?}"
         );
+        assert!(standing.holds && !lying.holds);
+    }
+
+    /// A plate that needs more support lying down than its own volume, and
+    /// none when it stands on the tips of two cones (ACW-278).
+    #[test]
+    fn a_tall_part_on_a_tiny_foot_does_not_hold() {
+        let whole = Whole {
+            volume_mm3: 140_000.0,
+            size_mm: [240.0, 120.0, 31.0],
+        };
+        let lying = Laid {
+            height_mm: 31.0,
+            room_mm2: 28_800.0,
+            contact_mm2: 1200.0,
+            foot_mm: 10.0,
+            support_mm3: 350_000.0,
+            rough_share: 0.5,
+            ..FLAT
+        };
+        let on_tips = Laid {
+            up: [1.0, 0.0, 0.0],
+            height_mm: 244.0,
+            room_mm2: 3720.0,
+            contact_mm2: 6.0,
+            foot_mm: 1.7,
+            ..FLAT
+        };
+        let [low, tall] = [lying, on_tips].map(|laid| of(laid, whole));
+        assert!(low.holds && !tall.holds, "{low:?} {tall:?}");
+        assert!(tall.support == 100.0 && tall.surface == 100.0, "{tall:?}");
+        assert!(low.score > tall.score + 20.0, "{low:?} {tall:?}");
+        // Sharp tips put nothing flat on the plate, and are no better.
+        let sharp = Laid {
+            contact_mm2: 0.0,
+            foot_mm: 0.0,
+            ..on_tips
+        };
+        let sharp = of(sharp, whole);
+        assert!(!sharp.holds && sharp.score <= tall.score, "{sharp:?}");
+    }
+
+    #[test]
+    fn a_way_holds_by_its_height_and_the_size_and_width_of_its_foot() {
+        let rules = rules();
+        let square = |side: f64, height_mm: f64| {
+            rules.holds(&Laid {
+                height_mm,
+                contact_mm2: side * side,
+                foot_mm: side,
+                ..FLAT
+            })
+        };
+        // 6 x 0.1 N x h / side^3 = 0.3 MPa at h = side^3 / 2.
+        assert!(square(4.0, 31.9) && !square(4.0, 32.1));
+        assert!(square(10.0, 250.0) && !square(2.0, 5.0) && square(2.0, 3.0));
+        // Four legs of 5 mm square hold a part as high as the printer. Three
+        // cone tips 100 mm apart do not, and hold only a low one.
+        let apart = |contact_mm2: f64, height_mm: f64| {
+            rules.holds(&Laid {
+                height_mm,
+                contact_mm2,
+                foot_mm: 100.0,
+                ..FLAT
+            })
+        };
+        assert!(apart(4.0 * 25.0, 250.0));
+        assert!(!apart(9.4, 244.0) && apart(9.4, 14.0));
+        // A long strip holds by its length where a square as wide does not.
+        let strip = Laid {
+            height_mm: 200.0,
+            contact_mm2: 5.0 * 120.0,
+            foot_mm: 5.0,
+            ..FLAT
+        };
+        assert!(rules.holds(&strip) && !square(5.0, 200.0));
+    }
+
+    #[test]
+    fn a_way_that_does_not_hold_loses_points_for_its_height() {
+        let round = Laid {
+            contact_mm2: 0.0,
+            foot_mm: 0.0,
+            ..FLAT
+        };
+        // As high as the room it takes is wide: half of what is left
+        // without the hold.
+        let sum = 0.4 * 100.0 + 0.2 * of(FLAT, CUBE).strength + 0.2 * 100.0;
+        assert!((of(round, CUBE).score - sum / 2.0).abs() <= 0.1);
+        let tall = Laid {
+            height_mm: 120.0,
+            ..round
+        };
+        assert!((of(tall, CUBE).score - sum / 4.0).abs() <= 0.1);
+        // The box of nothing takes no room.
+        let nothing = Laid {
+            room_mm2: 0.0,
+            ..round
+        };
+        assert_eq!(of(nothing, CUBE).score, 0.0);
     }
 
     #[test]
@@ -499,6 +642,11 @@ mod tests {
                 ..rules()
             };
             assert!(half.validate().unwrap_err().contains("half_slenderness"));
+            let weak = OrientationRules {
+                hold_mpa: bad,
+                ..rules()
+            };
+            assert!(weak.validate().unwrap_err().contains("hold_mpa"));
         }
     }
 

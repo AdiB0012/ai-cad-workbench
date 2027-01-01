@@ -88,6 +88,8 @@ export interface WaySummary {
 }
 
 export function waySummary({ state, findings, clearance_mm, not_compared }: OnTheWayView): WaySummary {
+  // No finding then says nothing of parts that are to move.
+  if (state === 'nothing') return { status: 'none', detail: t('way.nothingMoves') };
   const hits = findings.filter(({ kind }) => kind === 'hit').length;
   const near = findings.length - hits;
   const said = [

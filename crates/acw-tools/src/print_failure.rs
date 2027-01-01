@@ -469,7 +469,7 @@ impl FailureSearch {
         let mut ways: Vec<Way> = now
             .ways
             .iter()
-            .filter(|way| !way.chosen && way.fits && way.contact_mm2 > 0.0)
+            .filter(|way| !way.chosen && way.prints())
             .filter(|way| match why {
                 Remedy::WiderFoot => {
                     way.contact_mm2 >= was.contact_mm2 * rules.wider_foot.least_gain
@@ -811,7 +811,7 @@ mod tests {
         serde_json::from_value(json!({
             "face": face, "score": 80.0, "support_score": 100.0, "strength_score": strength,
             "surface_score": 100.0, "bed_score": 100.0, "overhang_deg": 0.0, "support_mm3": 0.0,
-            "contact_mm2": contact_mm2, "size_mm": [10.0, 10.0, 10.0], "fits": true,
+            "contact_mm2": contact_mm2, "holds": true, "size_mm": [10.0, 10.0, 10.0], "fits": true,
             "chosen": chosen
         }))
         .unwrap()

@@ -136,17 +136,18 @@ pub(crate) fn check_collisions(
         .collect();
     let order = gate.taken_apart(model);
     crate::apart::tell(&mut measure, &found, &order, model, places);
-    measure.on_the_way =
-        (input.moving).then(|| crate::on_the_way::tell(gate, model, clearance_mm, places));
+    let (on_the_way, moving) = if input.moving {
+        let (ways, nothing_moved) = crate::on_the_way::tell(gate, model, clearance_mm, places);
+        (Some(ways), nothing_moved)
+    } else {
+        (None, crate::on_the_way::in_place_only(model))
+    };
+    measure.on_the_way = on_the_way;
     let mut outcome = Outcome::measured(&measure);
     outcome
         .warnings
         .extend(left_out(model).map(|why| Warning::new("PARTS_NOT_PLACED").saying(why)));
-    if !input.moving {
-        outcome
-            .warnings
-            .extend(crate::on_the_way::in_place_only(model));
-    }
+    outcome.warnings.extend(moving);
     Ok(outcome)
 }
 

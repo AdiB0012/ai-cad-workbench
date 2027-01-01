@@ -961,6 +961,12 @@
           },
           "type": "array"
         },
+        "moving_count": {
+          "description": "How many joints, and wheels that go up and down, were moved. With 0,\nan empty list does not say that the parts clear each other.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "nearest": {
           "$ref": "#/$defs/OnTheWayFinding",
           "description": "The smallest gap of all that a joint brings nearer to each other\nwithout a collision, when it is a small one."
@@ -978,6 +984,7 @@
         }
       },
       "required": [
+        "moving_count",
         "findings",
         "finding_count",
         "not_compared_count"
@@ -1601,13 +1608,17 @@
           "description": "Whether it fits the target's usable volume.",
           "type": "boolean"
         },
+        "holds": {
+          "description": "Whether it stays on the plate by itself: false with nothing flat on\nit, and when it stands too tall on too small a foot.",
+          "type": "boolean"
+        },
         "overhang_deg": {
           "description": "The steepest overhang, in degrees from the vertical.",
           "format": "double",
           "type": "number"
         },
         "score": {
-          "description": "0 to 100, the weighted sum of the four points below.",
+          "description": "0 to 100, the weighted sum of the four points below. Less for a way\nthat does not hold, the taller it stands.",
           "format": "double",
           "type": "number"
         },
@@ -1654,6 +1665,7 @@
         "overhang_deg",
         "support_mm3",
         "contact_mm2",
+        "holds",
         "size_mm",
         "fits",
         "chosen"
@@ -9497,6 +9509,7 @@
                 ]
               }
             ],
+            "moving_count": 2,
             "not_compared_count": 0
           },
           "stuck": [
@@ -15387,6 +15400,7 @@
               "contact_mm2": 292.0,
               "face": "wing.end",
               "fits": true,
+              "holds": true,
               "overhang_deg": 0.0,
               "score": 84.4,
               "size_mm": [
@@ -15405,8 +15419,9 @@
               "chosen": true,
               "contact_mm2": 0.0,
               "fits": true,
+              "holds": false,
               "overhang_deg": 88.2,
-              "score": 40.7,
+              "score": 37.0,
               "size_mm": [
                 60.0,
                 180.0,

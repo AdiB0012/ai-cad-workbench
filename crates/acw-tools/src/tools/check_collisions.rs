@@ -247,6 +247,9 @@ pub struct MovedTo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OnTheWayMeasure {
+    /// How many joints, and wheels that go up and down, were moved. With 0,
+    /// an empty list does not say that the parts clear each other.
+    pub moving_count: u32,
     /// The two that run into each other soonest first, then those that come
     /// nearer than the clearance.
     pub findings: Vec<OnTheWayFinding>,
@@ -379,6 +382,7 @@ impl Tool for CheckCollisions {
                 "stuck_count": 1,
                 "not_looked_at_count": 0,
                 "on_the_way": {
+                    "moving_count": 2,
                     "findings": [{
                         "a": { "place": "chassis", "part": "chassis", "faces": ["floor.side[s]"] },
                         "b": { "place": "wheel_fr", "part": "wheel", "faces": ["rim.side[c]"] },
