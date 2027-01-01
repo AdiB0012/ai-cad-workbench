@@ -197,7 +197,7 @@ test('a project without a target gets one', async ({ page }) => {
   await expect(treeLine(page, 'motor_mount')).toHaveText('No target yet');
   // A part has no project's target to follow, so the focus goes to the printer.
   await treeLine(page, 'motor_mount').click();
-  await expect(picker(page).getByRole('checkbox')).toBeDisabled();
+  await expect(picker(page).getByRole('checkbox', { name: /Same as the project/ })).toBeDisabled();
   await expect(picker(page).getByLabel('Printer')).toBeFocused();
   await picker(page).getByRole('button', { name: "Project's target…" }).click();
   await expect(change(page)).toBeDisabled();
@@ -228,7 +228,7 @@ test('the picker starts again when the model changes under it, and closes with i
 
   // Ticking "Same as the project" and back keeps the part's own choices.
   await material.selectOption('ABS');
-  const follows = picker(page).getByRole('checkbox');
+  const follows = picker(page).getByRole('checkbox', { name: /Same as the project/ });
   await follows.check();
   await expect(material).toHaveValue('pla');
   await follows.uncheck();

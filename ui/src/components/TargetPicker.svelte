@@ -126,7 +126,9 @@
     await tick();
     anchor?.scrollIntoView({ block: 'nearest' });
     put();
-    box?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled)')?.focus({ preventScroll: true });
+    // What it is made for comes first. A part that is bought has only the switch.
+    const first = box?.querySelector<HTMLElement>('input:not(:disabled, [data-choice="bought"]), select:not(:disabled)');
+    (first ?? box?.querySelector<HTMLElement>('input'))?.focus({ preventScroll: true });
   }
 
   /**
