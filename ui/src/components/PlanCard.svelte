@@ -12,7 +12,8 @@
   // app's, never the assistant's (AD-18). A build that waits for the user's
   // decision shows its preview and its pictures (F-206), with Accept and
   // Reject, which the assistant panel registers, since the composer offers
-  // them too (F-205). A plan that waits says whether the assistant builds it
+  // them too (F-205). One that stopped before its end waits as well: the card
+  // says why, and offers to let it go on (F-209). A plan that waits says whether the assistant builds it
   // in one go or alone in stages, and why; the user may choose the other way
   // and sets what a run may take. The card of the run shows how its stages
   // stand (F-215, `RunCard`). Where the assistant says that a check was wrong and
@@ -37,7 +38,7 @@
     PlanSpace,
   } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { count } from '../lib/costs';
+  import { count, limitNote } from '../lib/costs';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { featureName, fullName, partName, partNames } from '../lib/names.svelte';
   import { layoutDraft, layoutWithout, withLayout, type LayoutDraft, type Standing } from '../lib/plan-layout';
@@ -63,6 +64,10 @@
   );
   /** The build waits for the user's Accept or Reject. */
   const reviewing = $derived(plan.state === 'review' && chat.waiting === 'review');
+  /** Why the build stopped before its end, while what it made waits for the user (F-209). */
+  const paused = $derived(plan.state === 'review' ? plan.pause : null);
+  /** It went in circles, so the assistant has to take another way first. */
+  const circled = $derived(plan.limit?.limit === 'repeated' || plan.limit?.limit === 'stalled');
   /** The user can say yes to a corrected check: also in a stage of a run that waits. */
   const correcting = $derived(plan.state === 'review' && (chat.waiting === 'review' || chat.waiting === 'run'));
   /** The stage of a run whose plan it is: the app approved it, within what the user did (F-215). */
@@ -574,7 +579,7 @@
 <section class="plan card" data-state={plan.state} aria-label={t('plan.card')}>
   <header>
     <span class="title">{t(ofStage === null ? 'plan.title' : 'plan.titleStage')}</span>
-    <span class="state">{t(`plan.state.${plan.state}`)}</span>
+    <span class="state">{t(paused ? 'plan.state.paused' : plan.state === 'accepted' && plan.pause ? 'plan.state.kept' : `plan.state.${plan.state}`)}</span>
     <span class="spacer"></span>
     {#if approvable && !editing}<span class="edit"><ActionButton id="chat.editPlan" variant="text" /></span>{/if}
   </header>
@@ -676,7 +681,12 @@
     {@const { held, all, waits } = tally(checks)}
     <p class="verified" data-all-hold={waits ? undefined : held === all}>
       {#if held === all}<Icon name="check" size={12} />{:else}<span class="dot" aria-hidden="true"></span>{/if}
-      <span>{t(waits ? 'plan.verifiedWaits' : 'plan.verified', { held: String(held), all: String(all) })}</span>
+      <span>{t(plan.pause ? 'plan.verifiedPaused' : waits ? 'plan.verifiedWaits' : 'plan.verified', { held: String(held), all: String(all) })}</span>
+    </p>
+  {/if}
+  {#if paused}
+    <p class="paused" role="note" data-testid="plan-paused">
+      {paused === 'limit' ? (plan.limit ? limitNote(plan.limit, ofStage !== null) : '') : t(`plan.paused.${paused}`)}
     </p>
   {/if}
   {#if plan.state !== 'rejected' && !editing}
@@ -716,10 +726,13 @@
   {#if reviewing}
     <PreviewList />
     <BuildPictures {plan} />
-    <p class="hint">{t('plan.reviewHint')}</p>
-    <div class="foot">
+    <p class="hint">
+      {t(paused ? 'plan.pausedHint' : 'plan.reviewHint')}{#if paused && circled}{` ${t('plan.pausedOtherWay')}`}{/if}
+    </p>
+    <div class="foot" data-paused={paused !== null}>
       <ActionButton id="chat.reject" variant="text" tone="secondary" />
-      <ActionButton id="chat.accept" variant="text" tone="primary" />
+      <ActionButton id="chat.accept" variant="text" tone={paused ? 'secondary' : 'primary'} />
+      {#if paused}<ActionButton id="chat.goOn" variant="text" tone="primary" />{/if}
     </div>
   {/if}
 </section>
@@ -860,6 +873,14 @@
   }
   .verified[data-all-hold='false'] {
     border-top-color: var(--warn);
+  }
+  /* Why the build stopped before its end. */
+  .paused {
+    margin: 0;
+    padding: 8px 12px;
+    border-top: 1px solid var(--warn);
+    font-size: 12px;
+    background: var(--warn-soft);
   }
   /* The rest waits for a later stage, which is no fault. */
   .verified:not([data-all-hold]) {
@@ -1052,6 +1073,11 @@
   .foot :global(.btn) {
     flex: 1;
     min-height: 34px;
+  }
+  /* Three buttons: each as wide as its words need, on one line. */
+  .foot[data-paused='true'] :global(.btn) {
+    flex: 1 1 auto;
+    white-space: nowrap;
   }
   .spacer {
     flex: 1;

@@ -1160,9 +1160,9 @@ export class CoreState {
     return this.tell('chat_run_answer', { stage, answers });
   }
 
-  /** Lets the run that waits go on (F-215). */
-  goOnWithRun(): Promise<boolean> {
-    return this.tell('chat_run_go_on', {});
+  /** Lets what waits go on: the run (F-215), or the build that stopped before its end (F-209). */
+  goOn(): Promise<boolean> {
+    return this.tell('chat_go_on', {});
   }
 
   /** Keeps `stages` of the run that waits, each as an undo step of its own, and rejects the others (F-205, F-215). */
@@ -1319,7 +1319,7 @@ export class CoreState {
       | 'chat_ask_swap'
       | 'chat_run'
       | 'chat_run_answer'
-      | 'chat_run_go_on'
+      | 'chat_go_on'
       | 'chat_run_accept'
       | 'chat_confirm'
       | 'chat_accept'

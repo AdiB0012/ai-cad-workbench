@@ -84,6 +84,8 @@
   const questions = $derived(chat.questions);
   /** The build's change waits for the user's decision: no message until then. */
   const locked = $derived(chat.waiting === 'review');
+  /** It is of a build that stopped before its end, so the user can let that go on (F-209). */
+  const paused = $derived(locked && chat.plans.at(-1)?.pause != null);
   /** The run that waits for the user: no message until they decide on its stages. */
   const run = $derived(chat.waiting === 'run' ? openRun(chat) : null);
   /** What to do first while something else is in the preview. */
@@ -121,6 +123,15 @@
     try {
       // No reply comes of it, so the card stays where the user clicked it.
       await (accept ? core.acceptBuild(buildLabel()) : core.rejectBuild());
+    } finally {
+      deciding = false;
+    }
+  }
+  /** Lets the build go on that stopped before its end (F-209). */
+  async function goOn(): Promise<void> {
+    deciding = true;
+    try {
+      if (await core.goOn()) toReply();
     } finally {
       deciding = false;
     }
@@ -194,8 +205,8 @@
       }),
       actions.register({
         id: 'chat.accept',
-        label: () => 'chat.accept',
-        title: () => 'chat.acceptTitle',
+        label: () => (paused ? 'chat.keep' : 'chat.accept'),
+        title: () => (paused ? 'chat.keepTitle' : 'chat.acceptTitle'),
         enabled: () => locked && !deciding,
         run: () => void decide(true),
       }),
@@ -260,6 +271,17 @@
       }),
     ];
     return () => removes.forEach((remove) => remove());
+  });
+
+  $effect.pre(() => {
+    if (!paused) return;
+    return actions.register({
+      id: 'chat.goOn',
+      label: () => 'chat.goOn',
+      title: () => 'chat.goOnTitle',
+      enabled: () => !deciding && answered,
+      run: () => void goOn(),
+    });
   });
 
   // Each attached image has its own action to take it off (NF-20).
@@ -408,9 +430,12 @@
 
   /** How a reply ended, when not as it should, and what became of the build it ended. */
   function ending(message: ChatMessage): string | null {
-    const lost = chat.plans.some((plan) => plan.state === 'stopped' && plan.ended === message.id);
-    const said = [reason(message), lost ? t(message.stage === null ? 'chat.lost.build' : 'chat.lost.stage') : null];
-    return said.filter((s) => s !== null).join(' ') || null;
+    const plan = chat.plans.find((plan) => plan.ended === message.id);
+    const became = plan?.state === 'stopped' ? 'lost' : plan?.state === 'review' && plan.pause !== null ? 'paused' : null;
+    // While a build waits, the user lets it go on or takes it: a new request comes later.
+    const advised = message.limit?.limit === 'repeated' && (!plan || plan.state === 'stopped');
+    const said = [reason(message), advised && t('chat.limit.repeatedAdvice'), became && t(`chat.${became}.${message.stage === null ? 'build' : 'stage'}`)];
+    return said.filter(Boolean).join(' ') || null;
   }
 
   function reason(message: ChatMessage): string | null {
@@ -468,10 +493,10 @@
   }
 
   /** The heading above what the assistant did for a stage: the app's own message that starts it (F-215). */
-  function stageHead({ role, stage }: ChatMessage): string | null {
+  function stageHead({ role, stage, goes_on }: ChatMessage): string | null {
     const stages = chat.runs.find((run) => run.plan === stage?.run)?.stages;
     if (role !== 'user' || !stage || !stages) return null;
-    return t('run.stageHead', { n: String(stage.stage + 1), all: String(stages.length), builds: stages[stage.stage]?.builds ?? '' });
+    return t(goes_on === null ? 'run.stageHead' : 'run.stageAgain', { n: String(stage.stage + 1), all: String(stages.length), builds: stages[stage.stage]?.builds ?? '' });
   }
 
   /** What the conversation shows: all but the app's own yes to the plan of a stage. */
@@ -555,7 +580,8 @@
             <p class="text">{t(message.approval.edited ? 'chat.approvedEdited' : 'chat.approved')}</p>
           {/if}
           {#if message.asks_stages}<p class="text">{t('chat.asksStages')}</p>{/if}
-          {#if head !== null || message.asks_stages}
+          {#if head === null && message.goes_on !== null}<p class="text">{t('chat.goesOn')}</p>{/if}
+          {#if head !== null || message.asks_stages || message.goes_on !== null}
             <!-- The app wrote the rest for the model. -->
           {:else if message.role === 'user' && message.text !== ''}
             <!-- What the user typed shows as they typed it. -->
@@ -711,10 +737,11 @@
     {/each}
     {#if locked}
       <!-- F-205: the change waits for the user; the card above offers the same. -->
-      <div class="locked" role="group" aria-label={t('plan.decision')}>
-        <p class="note">{t('plan.locked')}</p>
+      <div class="locked" data-paused={paused} role="group" aria-label={t('plan.decision')}>
+        <p class="note">{t(paused ? 'plan.pausedLocked' : 'plan.locked')}</p>
         <ActionButton id="chat.reject" variant="text" tone="secondary" />
-        <ActionButton id="chat.accept" variant="text" tone="primary" />
+        <ActionButton id="chat.accept" variant="text" tone={paused ? 'secondary' : 'primary'} />
+        {#if paused}<ActionButton id="chat.goOn" variant="text" tone="primary" />{/if}
       </div>
     {/if}
     {#if run}
@@ -1147,6 +1174,13 @@
   }
   .locked .note {
     flex: 1;
+  }
+  /* Three buttons leave no room beside them. */
+  .locked[data-paused='true'] {
+    flex-wrap: wrap;
+  }
+  .locked[data-paused='true'] .note {
+    flex-basis: 100%;
   }
   .warning {
     display: flex;

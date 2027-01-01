@@ -305,7 +305,6 @@ fn a_build_goes_on_after_a_broken_call() {
     assert_eq!(ended, Finished::Idle);
     assert_eq!(chat.waiting(), Some(Waiting::Review));
 
-    // Without a try left, the build keeps nothing, as before.
     chat.reject().unwrap();
 }
 

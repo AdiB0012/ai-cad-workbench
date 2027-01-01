@@ -313,7 +313,7 @@ impl Script {
     }
 }
 
-use StageState::{Accepted, Asked as Asking, Built, Failed, LeftOut, Rejected, Working};
+use StageState::{Accepted, Asked as Asking, Built, Failed, LeftOut, Paused, Rejected, Working};
 
 /// F-215: one approval, then the stages follow one another without a click,
 /// each on top of the ones before it. The user then decides on each.
@@ -651,7 +651,8 @@ fn a_question_waits_and_the_rest_goes_on() {
     assert_eq!(run.states(), [Built; 4]);
     let waits = run.chat.run_waiting().unwrap();
     assert!(waits.verdict.is_some());
-    assert_eq!(waits.built_in_order(), [0, 3, 1, 2], "the hitch came first");
+    let order: Vec<usize> = waits.pieces_in_order().iter().map(|(n, _)| *n).collect();
+    assert_eq!(order, [0, 3, 1, 2], "the hitch came first");
 
     // While another stage works, the answer only takes its place in the row.
     let mut run = Script::trailer();
@@ -783,37 +784,32 @@ fn what_the_model_asks_is_not_for_the_project_plan() {
     assert_eq!(answers_of(&run, 0).len(), 1);
 }
 
-/// A stage that cannot be built is taken back whole, and those that need it
-/// are left out. One whose checks fail stays for the user, and nothing is
-/// built on it.
-#[test]
-fn a_stage_that_fails_takes_only_what_needs_it() {
-    let mut run = Script::trailer();
-    run.builds("axle");
-    // It builds, and then its reply is cut off.
-    run.says(&[("submit_plan", stage_plan("frame"))]);
-    run.says(&[("create_part", json!({ "part": "frame" }))]);
-    assert_eq!(run.host.staged, ["axle", "frame"]);
-    run.ends(Outcome::Ended(Reply {
+/// The model's reply reaches its token limit.
+fn cut_off() -> Outcome {
+    Outcome::Ended(Reply {
         stop: Stop::MaxTokens,
         usage: USAGE,
         content: Vec::new(),
         thought: false,
-    }));
-    assert_eq!(run.host.staged, ["axle"], "taken back");
+    })
+}
+
+/// A stage the model has no plan for is over, and those that need it are left
+/// out. One whose checks fail stays for the user, and nothing is built on it.
+#[test]
+fn a_stage_that_fails_takes_only_what_needs_it() {
+    let mut run = Script::trailer();
+    run.builds("axle");
+    // A stage that only talks has no plan.
+    run.says(&[]);
     assert_eq!(run.states(), [Built, Failed, LeftOut, Working]);
     let stages = &run.chat.run().unwrap().stages;
-    assert_eq!(stages[1].failure, Some(Failure::CutOff));
+    assert_eq!(stages[1].failure, Some(Failure::NoPlan));
     let text = run.asked();
     assert!(
         text.contains("Not there, since it could not be built: frame, bed."),
         "{text}"
     );
-    // A stage that only talks has no plan.
-    run.says(&[]);
-    assert_eq!(run.states()[3], Failed);
-    let waits = run.chat.run_waiting().unwrap();
-    assert_eq!(waits.stages[3].failure, Some(Failure::NoPlan));
 
     let mut run = Script::trailer();
     run.builds("axle");
@@ -828,8 +824,162 @@ fn a_stage_that_fails_takes_only_what_needs_it() {
     assert_eq!(built, [0, 1, 3]);
 }
 
-/// F-209: Stop ends the run at once. What was finished stays, the stage under
-/// way is taken back, and "Go on" starts it again.
+/// F-209, ACW-277: a stage that stops before its end keeps what it built and
+/// waits for the user, and so do the stages that need it. The others are
+/// built meanwhile, and the stage goes on after them.
+#[test]
+fn a_stage_that_stops_waits_with_what_it_built_and_goes_on() {
+    let mut run = Script::trailer();
+    run.builds("axle");
+    run.says(&[("submit_plan", stage_plan("frame"))]);
+    run.says(&[("create_part", json!({ "part": "frame" }))]);
+    run.ends(cut_off());
+    assert_eq!(run.host.staged, ["axle", "frame"], "nothing is taken back");
+    assert_eq!(run.states(), [Built, Paused, StageState::Waiting, Working]);
+    let stages = &run.chat.run().unwrap().stages;
+    assert_eq!(stages[1].failure, Some(Failure::CutOff));
+    let text = run.asked();
+    assert!(
+        text.contains("Begun, and waiting for the user: frame. Leave their parts as they are."),
+        "{text}"
+    );
+    run.builds("hitch");
+
+    // No click is needed for the rest, and none of the limits is passed
+    // without one.
+    assert!(run.next.is_none());
+    let waits = run.chat.run_waiting().expect("it waits");
+    assert_eq!((waits.pause, waits.can_go_on()), (None, true));
+    assert_eq!(waits.verdict, None, "the whole is not there to measure");
+    assert_eq!(waits.built().collect::<Vec<_>>(), [0, 1, 3]);
+    let card = |run: &Script| {
+        let plan = run.chat.runs()[0].stages[1].plan;
+        let card = run.chat.plans().iter().find(|p| Some(p.reply) == plan);
+        card.unwrap().clone()
+    };
+    assert_eq!(card(&run).pause, Some(Pause::CutOff));
+    assert!(card(&run).verdict.unwrap().passed(), "as far as it is built");
+
+    // It goes on with its own words in view and none of the other stage's.
+    run.next = run.chat.go_on(&mut run.host).unwrap();
+    assert_eq!(run.states(), [Built, Working, StageState::Waiting, Built]);
+    let text = run.asked();
+    for said in [
+        "Stage 2 of 4, frame",
+        "The user lets the build of this plan go on:\n{\"steps\":[\"Make the frame\"]",
+        "What you built before is still there",
+        "your reply was cut off at its token limit",
+        "{\"parts\":[\"axle\",\"frame\",\"hitch\"]}",
+    ] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+    assert!(!text.contains("Stage 4 of 4, hitch"), "{text}");
+    assert_eq!(card(&run).pause, None);
+    run.says(&[("add_hole", json!({ "part": "frame" }))]);
+    run.says(&[]);
+    assert_eq!(run.states(), [Built, Built, Working, Built]);
+    assert_eq!(run.chat.run().unwrap().stages[1].failure, None);
+    run.builds("bed");
+    assert_eq!(run.states(), [Built; 4]);
+    let waits = run.chat.run_waiting().unwrap();
+    assert!(waits.verdict.as_ref().unwrap().passed(), "the whole plan");
+    assert_eq!(
+        waits.pieces_in_order(),
+        [(0, 0..1), (1, 1..2), (3, 2..3), (1, 3..4), (2, 4..5)],
+        "the frame is there twice"
+    );
+}
+
+/// What a stage built until it stopped can be kept or rejected as it is. It
+/// does not read as done.
+#[test]
+fn what_a_stopped_stage_built_is_kept_or_rejected() {
+    let waits = || {
+        let mut run = Script::trailer();
+        run.builds("axle");
+        run.says(&[("submit_plan", stage_plan("frame"))]);
+        run.says(&[("create_part", json!({ "part": "frame" }))]);
+        run.ends(cut_off());
+        run.builds("hitch");
+        run
+    };
+    let mut run = waits();
+    run.chat.decide_run(&[0, 1, 3]).unwrap();
+    assert_eq!(run.states(), [Accepted, Accepted, LeftOut, Accepted]);
+    assert_eq!(run.chat.runs()[0].stages[1].failure, Some(Failure::CutOff));
+    run.next = Some(run.chat.send("And now?", vec![]).unwrap());
+    let text = run.asked();
+    assert!(
+        text.contains("2. frame begun, and the user kept what was built of it"),
+        "{text}"
+    );
+
+    let mut run = waits();
+    run.chat.decide_run(&[0]).unwrap();
+    assert_eq!(run.states(), [Accepted, Rejected, LeftOut, Rejected]);
+}
+
+/// A stage that stops before it built anything waits as well, and starts anew
+/// with the reason.
+#[test]
+fn a_stage_that_stops_in_its_plan_starts_anew() {
+    let mut run = Script::trailer();
+    run.builds("axle");
+    run.ends(cut_off());
+    assert_eq!(run.states(), [Built, Paused, StageState::Waiting, Working]);
+    run.builds("hitch");
+    let waits = run.chat.run_waiting().unwrap();
+    assert_eq!(waits.built().collect::<Vec<_>>(), [0, 3], "nothing to keep");
+    assert!(waits.can_go_on());
+    let mut ended = Script {
+        chat: run.chat.clone(),
+        host: Bench::default(),
+        next: None,
+    };
+    ended.chat.decide_run(&[0, 3]).unwrap();
+    assert_eq!(ended.states(), [Accepted, Failed, LeftOut, Accepted]);
+
+    run.next = run.chat.go_on(&mut run.host).unwrap();
+    let text = run.asked();
+    assert!(text.contains("Stage 2 of 4, frame"), "{text}");
+    assert!(
+        text.contains("You tried this stage before, and nothing was built. It had stopped because"),
+        "{text}"
+    );
+    run.builds("frame").builds("bed");
+    assert_eq!(run.states(), [Built; 4]);
+}
+
+/// F-307: a model with a smaller window may not hold what the stage has to
+/// read to go on. It waits as before, with the reason.
+#[test]
+fn a_stage_that_cannot_go_on_waits_as_before() {
+    let mut run = Script::trailer();
+    run.builds("axle");
+    let mut long = stage_plan("frame");
+    long["steps"] = json!(["A frame, and more of it. ".repeat(3_000)]);
+    run.says(&[("submit_plan", long)]);
+    run.says(&[("create_part", json!({ "part": "frame" }))]);
+    run.ends(cut_off());
+    run.builds("hitch");
+    run.chat.set_abilities(Abilities {
+        context_tokens: Some(20_000),
+        ..Abilities::default()
+    });
+    assert_eq!(run.chat.go_on(&mut run.host), Ok(None));
+    assert_eq!(run.states()[1], Paused);
+    assert_eq!(run.host.staged, ["axle", "frame", "hitch"]);
+    let plan = run.chat.runs()[0].stages[1].plan;
+    let card = run.chat.plans().iter().find(|p| Some(p.reply) == plan);
+    let Some(Pause::Limit(reached)) = card.unwrap().pause else {
+        panic!("{card:?}");
+    };
+    assert_eq!(reached.limit, Limit::Window);
+    assert!(run.chat.run_waiting().unwrap().can_go_on());
+}
+
+/// F-209: Stop ends the run at once. What was finished stays, and so does what
+/// the stage under way had built: "Go on" goes on with it.
 #[test]
 fn a_stop_keeps_the_finished_stages() {
     let mut run = Script::trailer();
@@ -839,16 +989,20 @@ fn a_stop_keeps_the_finished_stages() {
     run.ends(Outcome::Stopped(Cause::User));
     assert!(run.next.is_none());
     assert_eq!(run.chat.waiting(), Some(Waiting::Run));
-    assert_eq!(run.host.staged, ["axle"]);
-    assert_eq!(run.states()[..2], [Built, StageState::Waiting]);
+    assert_eq!(run.host.staged, ["axle", "frame"]);
+    assert_eq!(run.states()[..2], [Built, Paused]);
     let waits = run.chat.run_waiting().unwrap();
     assert_eq!(
         (waits.pause, waits.can_go_on()),
         (Some(Pause::Stopped), true)
     );
+    assert_eq!(waits.stages[1].failure, Some(Failure::Stopped));
     run.next = run.chat.go_on(&mut run.host).unwrap();
-    assert!(run.asked().contains("Stage 2 of 4, frame"));
-    run.builds("frame");
+    assert!(run.asked().contains("the user stopped it"));
+    run.says(&[]);
+    assert_eq!(run.states()[..3], [Built, Built, Working]);
+    let calls = &run.chat.run().unwrap().stages[1].calls;
+    assert_eq!(*calls, 1..2, "in one piece: nothing came between");
 
     // A provider that fails stops the run the same way.
     let error = GatewayError::Provider {
@@ -888,12 +1042,12 @@ fn a_run_stops_at_its_own_cost() {
         panic!("{:?}", waits.pause);
     };
     assert_eq!((reached.limit, reached.allowed), (Limit::RunCost, 0.049));
-    assert_eq!(run.host.staged, ["axle"]);
+    assert_eq!(run.host.staged, ["axle", "frame"]);
     run.next = run.chat.go_on(&mut run.host).unwrap();
     // It had used 5 cents by then.
     let run_now = run.chat.run().unwrap();
     assert!((run_now.limits.cost_usd - 0.099).abs() < 1e-9);
-    run.builds("frame");
+    run.says(&[]);
     assert_eq!(run.states()[..3], [Built, Built, Working]);
 
     let mut run = Script::planned(&trailer());
@@ -907,7 +1061,7 @@ fn a_run_stops_at_its_own_cost() {
     run.says(&[("submit_plan", stage_plan("frame"))]);
     let make = ("create_part", json!({ "part": "frame" }));
     run.says(std::slice::from_ref(&make)).says(&[make]);
-    assert_eq!(run.states()[..3], [Built, Failed, LeftOut]);
+    assert_eq!(run.states()[..3], [Built, Paused, StageState::Waiting]);
     let stages = &run.chat.run().unwrap().stages;
     assert_eq!(stages[1].failure, Some(Failure::Limit));
 }
@@ -1061,7 +1215,8 @@ fn the_months_budget_holds_over_all_stages() {
         panic!("{pause:?}");
     };
     assert_eq!(reached.limit, Limit::Budget);
-    assert_eq!(run.host.staged, ["axle"]);
+    assert_eq!(run.host.staged, ["axle", "frame"]);
+    assert_eq!(run.states()[1], Paused);
 }
 
 /// The stages the plan offers, and who gets them: a run needs a large window
@@ -1298,6 +1453,49 @@ fn a_run_goes_on_after_a_restart() {
     assert!(again.chat.run_waiting().unwrap().verdict.is_some());
 }
 
+/// ACW-277: a stage that stopped comes back with what it built, also when the
+/// app closed while it went on.
+#[test]
+fn a_stopped_stage_goes_on_after_a_restart() {
+    let mut run = Script::trailer();
+    run.builds("axle");
+    run.says(&[("submit_plan", stage_plan("frame"))]);
+    run.says(&[("create_part", json!({ "part": "frame" }))]);
+    run.ends(cut_off());
+    run.builds("hitch");
+    let (mut again, asked) = run.after_restart(Ok(()));
+    assert_eq!(asked.map(|u| u.calls), Some(3));
+    assert_eq!(again.states(), run.states());
+    let (ours, theirs) = (run.chat.run_waiting(), again.chat.run_waiting());
+    assert_eq!(
+        theirs.unwrap().pieces_in_order(),
+        ours.unwrap().pieces_in_order()
+    );
+    assert_eq!(again.card_states()[2], PlanState::Review);
+    assert_eq!(again.chat.plans()[2].pause, Some(Pause::CutOff));
+
+    again.next = again.chat.go_on(&mut again.host).unwrap();
+    assert!(again.asked().contains("Stage 2 of 4, frame"));
+    again.says(&[("add_hole", json!({ "part": "frame" }))]);
+    assert_eq!(again.chat.unfinished().unwrap().calls, 3);
+    let (mut third, asked) = again.after_restart(Ok(()));
+    assert_eq!(asked.map(|u| u.calls), Some(3), "the hole is nobody's");
+    assert_eq!(third.states(), [Built, Paused, StageState::Waiting, Built]);
+    let stage = &third.chat.run_waiting().unwrap().stages[1];
+    assert_eq!(stage.failure, Some(Failure::Stopped));
+    let card = &third.chat.plans()[2];
+    assert_eq!(
+        (card.state, card.pause),
+        (PlanState::Review, Some(Pause::Closed))
+    );
+    assert!(card.verdict.is_some(), "as it stood before it went on");
+    third.next = third.chat.go_on(&mut third.host).unwrap();
+    third.says(&[("add_hole", json!({ "part": "frame" }))]);
+    third.says(&[]);
+    third.builds("bed");
+    assert_eq!(third.states(), [Built; 4]);
+}
+
 /// A run that waited comes back as it waited: at its limit, for an answer, or
 /// for the user's word alone.
 #[test]
@@ -1335,7 +1533,7 @@ fn a_run_that_waited_waits_the_same_after_a_restart() {
     let (ours, theirs) = (again.chat.run_waiting(), done.chat.run_waiting());
     let (ours, theirs) = (ours.unwrap(), theirs.unwrap());
     assert_eq!((theirs.pause, &theirs.verdict), (None, &ours.verdict));
-    assert_eq!(theirs.built_in_order(), ours.built_in_order());
+    assert_eq!(theirs.pieces_in_order(), ours.pieces_in_order());
     assert_eq!(answers_of(&done, 3), answers_of(&again, 3));
     assert_eq!(done.card_states(), again.card_states());
 }

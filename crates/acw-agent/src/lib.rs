@@ -115,7 +115,7 @@ pub use memory::{Decided, Memory, Offer, OfferState};
 pub use mode::Mode;
 pub use proposal::{Proposal, ProposalInput, ProposalState};
 pub use retry::Retry;
-pub use run::{Run, RunLimits, StageOf};
+pub use run::{Pause, Run, RunLimits, StageOf};
 pub use toolbox::{USE_TOOL, called, offered};
 
 /// The largest image a message takes: the smallest limit of the R1
@@ -581,6 +581,10 @@ pub struct Entry {
     /// the changes it tried after a print that went wrong
     /// ([`Conversation::ask`], F-907).
     pub facts: Option<String>,
+    /// The user let a build go on that had stopped before its end: its plan
+    /// card, by the reply that proposed it. The app wrote the text, for the
+    /// model ([`Conversation::go_on_build`], F-209).
+    pub goes_on: Option<u64>,
 }
 
 impl Entry {
@@ -609,6 +613,7 @@ impl Entry {
             stage: None,
             asks_stages: false,
             facts: None,
+            goes_on: None,
         }
     }
 
@@ -672,7 +677,8 @@ pub enum PlanState {
     /// a card of its own, and wait for the user together ([`run`]).
     Running,
     /// Built and measured: the change waits for the user's Accept or
-    /// Reject.
+    /// Reject. So does what a build had made when it stopped before its end
+    /// ([`Plan::pause`]).
     Review,
     /// The user accepted the change: one undo step (F-205).
     Accepted,
@@ -682,8 +688,8 @@ pub enum PlanState {
     /// that only exports a part: there is nothing to accept or reject, so
     /// the build ended by itself (F-205).
     Unchanged,
-    /// The build ended before Verify, stopped, failed or cut off: nothing
-    /// of it was kept.
+    /// The build stopped before its end and had changed nothing: there is
+    /// nothing to keep.
     Stopped,
     /// The project closed before the user accepted the change: nothing of
     /// it was kept ([`saved`]).
@@ -702,8 +708,13 @@ pub struct Plan {
     /// measured.
     pub approved: Option<PlanInput>,
     pub state: PlanState,
-    /// The last Verify of the build, against the plan as approved.
+    /// The last Verify of the build, against the plan as approved. Of one that
+    /// stopped before its end: how the checks stood then.
     pub verdict: Option<Verdict>,
+    /// Why the build stopped before its end, while what it made waits for
+    /// the user and once they kept it or not (F-209). `None` for one that
+    /// came to its end.
+    pub pause: Option<Pause>,
     /// The checks of the plan the model proposed to correct, and the user's
     /// word on each ([`correction`]). [`Plan::result`] is the verdict with
     /// the ones they said yes to.
@@ -738,6 +749,13 @@ pub trait Host {
     /// Measures `plan`'s assertions; with `parts`, only those about them
     /// (AD-18).
     fn verify(&mut self, plan: &PlanInput, depth: Depth, parts: Option<&[String]>) -> Verdict;
+    /// How `plan`'s assertions stand, from what was measured while it was
+    /// built. It answers at once, also after the turn was stopped (NF-05):
+    /// what would need the kernel is left open.
+    fn standing(&mut self, plan: &PlanInput) -> Verdict {
+        let _ = plan;
+        Verdict { checks: Vec::new() }
+    }
     /// Measures `checks` alone, with the kernel: one answer for each, in
     /// their order. A correction of the plan's checks is held against the
     /// build with it before the user sees it (AD-18).
@@ -1690,7 +1708,10 @@ impl Conversation {
 
     /// The card that is building, to read.
     fn building(&self) -> Option<&Plan> {
-        self.plans.last().filter(|p| p.state == PlanState::Building)
+        // A stage that goes on after later ones were built has an earlier
+        // card than theirs (F-215).
+        let mut cards = self.plans.iter().rev();
+        cards.find(|p| p.state == PlanState::Building)
     }
 
     /// The plan the user approved for what is built now. Of a run that is the
@@ -1710,7 +1731,7 @@ impl Conversation {
     fn building_mut(&mut self) -> Option<&mut Plan> {
         let reply = self.building()?.reply;
         self.plan_changed(reply);
-        self.plans.last_mut()
+        self.plans.iter_mut().find(|p| p.reply == reply)
     }
 
     /// The gate's view of the turn's calls. Every image the conversation
@@ -2051,6 +2072,130 @@ impl Conversation {
         Ok(())
     }
 
+    /// Whether a build waits that stopped before its end, so that the user
+    /// can let it go on (F-209).
+    pub fn build_paused(&self) -> bool {
+        let waits = self.waiting() == Some(Waiting::Review);
+        waits && self.plans.last().is_some_and(|p| p.pause.is_some())
+    }
+
+    /// The user lets the build go on that stopped before its end (F-209): in
+    /// a new turn, with the limits of one, on what is staged. The model hears
+    /// why it had stopped, what is there and which checks are open, and after
+    /// the same mistake again and again it has to take another way first.
+    pub fn go_on_build(
+        &mut self,
+        host: &mut impl Host,
+    ) -> Result<(u64, ChatRequest), AgentError> {
+        if self.turn.is_some() {
+            return Err(AgentError::TurnRunning);
+        }
+        if !self.build_paused() {
+            return Err(AgentError::NoReview);
+        }
+        let plan = self.plans.last().map(|p| p.reply);
+        let plan = plan.ok_or(AgentError::NoReview)?;
+        let before = self.clone();
+        self.take_summary(host);
+        let entry = self.going_on(plan);
+        self.start_or_restore(entry, Phase::Act, before)
+    }
+
+    /// The core's summary of the model with what is staged, for the next
+    /// turn. What the user decided stays as it was.
+    fn take_summary(&mut self, host: &mut impl Host) {
+        if let Some(mut summary) = host.summary() {
+            if let Some(before) = self.summary.take() {
+                summary.memory = before.memory;
+            }
+            self.summary = Some(summary);
+        }
+    }
+
+    /// The message that lets the build of the card `plan` go on, which builds
+    /// from here on.
+    fn going_on(&mut self, plan: u64) -> Entry {
+        let mut entry = Entry::new(self.take_id(), Role::User);
+        entry.goes_on = Some(plan);
+        entry.text = self.going_on_text(plan);
+        if let Some(card) = self.plans.iter_mut().find(|p| p.reply == plan) {
+            card.state = PlanState::Building;
+            card.pause = None;
+            card.ended = None;
+            card.rounds = 0;
+        }
+        self.plan_changed(plan);
+        entry
+    }
+
+    /// What the app tells the model as the build of the card `plan` goes on:
+    /// what is there, why it had stopped, and how the plan's checks stand.
+    fn going_on_text(&self, plan: u64) -> String {
+        let mut text = String::from(
+            "What you built before is still there, and in the summary of the model: go on from \
+             it, and build nothing of it again.",
+        );
+        let Some(card) = self.plans.iter().find(|p| p.reply == plan) else {
+            return text;
+        };
+        if let Some(ended) = card.ended.and_then(|id| self.entry_at(id)) {
+            text.push_str(&format!("\n{}", self.why_stopped(ended)));
+        }
+        if let Some(verdict) = card.verdict.as_ref().filter(|v| !v.checks.is_empty()) {
+            text.push_str(&format!("\n{}", standing_text(verdict)));
+        }
+        text.push_str(
+            "\nCall the tools for what is missing or wrong, step by step. When the build is \
+             complete, end your reply without a tool call: the core then measures the plan's \
+             assertions.",
+        );
+        text
+    }
+
+    /// Where the entry `id` stands in the conversation.
+    fn entry_at(&self, id: u64) -> Option<usize> {
+        self.entries.iter().position(|e| e.id == id)
+    }
+
+    /// Why the turn of the reply at `at` stopped, for the model that goes on
+    /// after it. One that went in circles has to take another way (F-209).
+    fn why_stopped(&self, at: usize) -> String {
+        let entry = &self.entries[at];
+        let why = match (&entry.limit, entry.state) {
+            (Some(reached), _) => {
+                let limit = limit_text(reached);
+                match reached.limit {
+                    Limit::Repeated => {
+                        let turn = &self.entries[self.turn_of(at)..=at];
+                        let refused = refusal::last(turn).map_or(String::new(), |(tool, why)| {
+                            format!(" {tool} answered: {why:?}.")
+                        });
+                        return format!(
+                            "It had stopped after {limit}.{refused} Do not send that call again. \
+                             First say in one sentence which other way leads there, with other \
+                             sizes, another tool or another feature, then take it."
+                        );
+                    }
+                    Limit::Stalled => {
+                        return format!(
+                            "It had stopped after {limit}. First look at what is there and at the \
+                             checks that are open, say in one sentence which other way you take, \
+                             then take it."
+                        );
+                    }
+                    _ => format!("it reached its limit of {limit}"),
+                }
+            }
+            (None, State::Stopped) => "the user stopped it".into(),
+            (None, State::CutOff) => "your reply was cut off at its token limit, and its calls did \
+                                      not run. Keep your replies short"
+                .into(),
+            (None, State::Interrupted) => "the project was closed".into(),
+            (None, _) => "no answer came from the model's provider".into(),
+        };
+        format!("It had stopped because {why}.")
+    }
+
     /// Starts the turn of the user's message `entry` in `phase`, or, when
     /// the model's context window cannot hold its first request, puts the
     /// conversation back as it was `before` and refuses it (F-307).
@@ -2252,9 +2397,10 @@ impl Conversation {
     /// check of the parts it touched, and a reply without a call ends the
     /// build: Verify measures every assertion (F-204, AD-18). A failed one
     /// sends the model back to fix it, up to [`MAX_VERIFY_ROUNDS`] in all;
-    /// then the change waits for the user's Accept or Reject. A build that
-    /// ends otherwise, stopped, failed, cut off or at a limit, keeps
-    /// nothing: the app discards its workspace.
+    /// then the change waits for the user's Accept or Reject. What a build
+    /// made that ends otherwise, stopped, failed, cut off or at a limit,
+    /// waits for the user too, who may let it go on
+    /// ([`Conversation::go_on_build`]).
     ///
     /// Before a build that Verify passed waits for the user, the model
     /// looks at pictures of it (F-206). When it changes nothing, Verify's
@@ -2486,9 +2632,8 @@ impl Conversation {
     }
 
     /// The turn was stopped for `cause` while a call waited for the user's
-    /// click: the call and the reply's later calls do not run, and a build
-    /// keeps nothing, unless Verify had passed it (F-206). Answers whether a
-    /// call waited.
+    /// click: the call and the reply's later calls do not run, and what a
+    /// build made so far waits for the user. Answers whether a call waited.
     pub fn stop_waiting(&mut self, cause: Cause, host: &mut impl Host) -> bool {
         if self.waiting() != Some(Waiting::Confirmation) {
             return false;
@@ -2725,6 +2870,7 @@ impl Conversation {
                 approved: None,
                 state: PlanState::Proposed,
                 verdict: None,
+                pause: None,
                 corrections: Vec::new(),
                 rounds: 0,
                 seen: None,
@@ -2880,9 +3026,9 @@ impl Conversation {
             return Finished::Next { id: next, request };
         }
         // F-209: the model would fix the build, but the turn is at a limit;
-        // the user decides on the change as it is.
-        if fix
-            && let Some(reached) = over
+        // the user decides on the change as it is, or lets it go on.
+        let over = over.filter(|_| fix);
+        if let Some(reached) = over
             && let Some(entry) = self.entry_mut(id)
         {
             entry.state = State::Limit;
@@ -2893,9 +3039,10 @@ impl Conversation {
         if !failed {
             self.passed = None;
         }
-        if self.passed.is_some() {
-            self.build_stopped(id, host);
-        } else {
+        if !self.back_to_passed(id, host) {
+            if let Some(card) = self.building_mut() {
+                card.pause = over.map(Pause::Limit);
+            }
             self.review(id, host);
         }
         Finished::Idle
@@ -2993,7 +3140,7 @@ impl Conversation {
     /// nothing waits, whatever Verify found. Only a check the model proposes
     /// to correct still needs the user's word, so such a build waits (AD-18).
     fn review(&mut self, id: u64, host: &impl Host) {
-        let changed = host.changed(self.turn_base);
+        let changed = self.has_built(host);
         if let Some(card) = self.building_mut() {
             card.ended = Some(id);
             if let Some(verdict) = &card.verdict {
@@ -3001,6 +3148,7 @@ impl Conversation {
             }
             if !changed && card.corrections.is_empty() {
                 card.state = PlanState::Unchanged;
+                card.pause = None;
                 return;
             }
             card.state = PlanState::Review;
@@ -3034,7 +3182,8 @@ impl Conversation {
     }
 
     /// The turn stopped at the reply `id` for `cause`: the reply says why,
-    /// and a build keeps nothing, unless Verify had passed it (F-206).
+    /// and what a build made so far waits for the user
+    /// ([`Self::build_stopped`]).
     fn halt(&mut self, id: u64, cause: Cause, host: &mut impl Host) {
         let reached = match cause {
             Cause::User => None,
@@ -3164,20 +3313,71 @@ impl Conversation {
         }
     }
 
-    /// The build of the turn ended at the reply `id` before Verify:
-    /// nothing of it is kept. A build that Verify had passed, and that the
-    /// model was looking at, waits for the user instead (F-206), unless
-    /// there is no way back to it: then what is staged is not what Verify
-    /// passed.
+    /// Whether the build under way changed anything in the model, before it
+    /// went on too.
+    fn has_built(&self, host: &impl Host) -> bool {
+        host.changed(self.turn_base) || self.stage_has_earlier_work()
+    }
+
+    /// The build of the turn stopped at the reply `id` before its end: at a
+    /// limit, at the user's word, or since the reply failed or was cut off.
+    /// What it made stays and waits for the user, who lets it go on, keeps it
+    /// or rejects it (F-209). The card says why it stopped and how the plan's
+    /// checks stand. One that changed nothing is over.
+    ///
+    /// A build that Verify had passed, and that the model was looking at,
+    /// waits as Verify passed it instead (F-206), unless there is no way back
+    /// to that.
     fn build_stopped(&mut self, id: u64, host: &mut impl Host) {
         if self.phase != Phase::Act || self.back_to_passed(id, host) {
             return;
         }
-        if let Some(card) = self.building_mut() {
-            card.state = PlanState::Stopped;
-            card.ended = Some(id);
-            card.corrections.clear();
+        let Some(plan) = self.building_plan() else {
+            return;
+        };
+        if !self.has_built(host) {
+            if let Some(card) = self.building_mut() {
+                card.state = PlanState::Stopped;
+                card.ended = Some(id);
+                card.corrections.clear();
+            }
+            return;
         }
+        let pause = self.pause_at(id);
+        let verdict = self.standing(&plan, host);
+        if let Some(card) = self.building_mut() {
+            card.pause = Some(pause);
+            card.verdict = Some(verdict);
+            // What the model saw is not what the build is now.
+            card.seen = card.seen.map(|_| false);
+        }
+        self.review(id, host);
+    }
+
+    /// Why the turn of the reply `id` stopped before its end.
+    fn pause_at(&self, id: u64) -> Pause {
+        let entry = self.entries.iter().find(|e| e.id == id);
+        match entry.map(|e| (e.state, e.limit)) {
+            Some((State::Limit, Some(reached))) => Pause::Limit(reached),
+            Some((State::CutOff, _)) => Pause::CutOff,
+            Some((State::Failed, _)) => Pause::Failed,
+            _ => Pause::Stopped,
+        }
+    }
+
+    /// How the checks of `plan` stand on a build that stopped before its end:
+    /// measured as Verify does, and after a stop from what the app knows
+    /// already, so that a stop takes no time (NF-05).
+    fn standing(&mut self, plan: &PlanInput, host: &mut impl Host) -> Verdict {
+        if host.stopped().is_none() {
+            let verdict = host.verify(plan, self.depth(), None);
+            self.measure_corrections(host);
+            // A stop that came meanwhile may have cut it short.
+            if host.stopped().is_none() {
+                return verdict;
+            }
+        }
+        host.standing(plan)
     }
 
     /// The request for the conversation as it stands: every message but a
@@ -3718,6 +3918,7 @@ impl Conversation {
                 // note on it says so in later turns too. A message they
                 // typed does without it then, as without the summary.
                 let clicked = entry.approval.is_some()
+                    || entry.goes_on.is_some()
                     || !entry.answers.is_empty()
                     || entry.asks_stages
                     || entry.stage.is_some();
@@ -3757,9 +3958,10 @@ impl Conversation {
                 let mut notes = Vec::new();
                 let ended = self.plans.iter().find(|p| p.ended == Some(entry.id));
                 if let Some(verdict) = &entry.verdict {
+                    // The build's turn starts with the user's click.
                     let build = self.entries[..at].iter().rev();
                     let settled = build
-                        .take_while(|e| e.approval.is_none())
+                        .take_while(|e| e.role == Role::Assistant)
                         .any(|e| !e.looked.is_empty() || e.verdict.as_ref().is_some_and(warns));
                     notes.push(Part::Text(verdict_text(
                         verdict,
@@ -3778,8 +3980,8 @@ impl Conversation {
                 if entry.taken_back {
                     notes.push(Part::Text(TAKEN_BACK.into()));
                 }
-                if let Some(note) = ended.and_then(|plan| outcome_text(plan.state)) {
-                    notes.push(Part::Text(note.into()));
+                if let Some(note) = ended.and_then(outcome_text) {
+                    notes.push(Part::Text(note));
                 }
                 // AD-18: what the user made of its corrections.
                 let decided = ended.filter(|plan| plan.state == PlanState::Accepted);
@@ -3821,8 +4023,10 @@ impl Conversation {
             return None;
         }
         if entry.answers.is_empty() {
-            // The app wrote the note that starts a stage.
-            return entry.stage.is_none().then(|| entry.text.clone());
+            // The app wrote the note that starts a stage, and the one with
+            // which a build goes on.
+            let typed = entry.stage.is_none() && entry.goes_on.is_none();
+            return typed.then(|| entry.text.clone());
         }
         let asked = self.asked_before(at).map_or(Vec::new(), |q| q.items);
         let offered = |answer: &Answer| {
@@ -4077,6 +4281,13 @@ fn user_parts(
     }
     if entry.asks_stages {
         parts.push(Part::Text(run::ASK_FOR_STAGES.into()));
+    }
+    // The plan in full: the messages that had it may be left out (F-307).
+    if let Some(plan) = plans.iter().find(|p| Some(p.reply) == entry.goes_on) {
+        parts.push(Part::Text(format!(
+            "The user lets the build of this plan go on:\n{}",
+            serde_json::to_string(plan.current()).unwrap_or_default()
+        )));
     }
     parts.extend(entry.facts.clone().map(Part::Text));
     if !entry.text.is_empty() {
@@ -4336,24 +4547,50 @@ fn dropped_note(count: usize) -> String {
     )
 }
 
-/// What came of a build after its last reply, as the model reads it.
-fn outcome_text(state: PlanState) -> Option<&'static str> {
-    match state {
-        PlanState::Accepted => Some("The user accepted the change: it is in the model now."),
-        PlanState::Rejected => {
-            Some("The user rejected the change: the model is as it was before the plan.")
-        }
-        PlanState::Stopped => Some("The build ended before Verify: nothing of it was kept."),
-        PlanState::Unchanged => Some(
-            "The build changed nothing in the model, so the user had nothing to accept. Any file it \
-             exported stays.",
-        ),
-        PlanState::Lost => Some(
-            "The project was closed before the user accepted the change: nothing of it was kept, and the \
-             model is as it was before the plan.",
-        ),
-        _ => None,
+/// How a plan's checks stand on a build that stopped before its end, as the
+/// model reads it: each that does not hold, and how many do.
+fn standing_text(verdict: &Verdict) -> String {
+    let mut text = String::from("How the plan's checks stand on what is built:");
+    for check in verdict.checks.iter().filter(|c| c.status != Status::Passed) {
+        text.push_str(&format!("\n- {}", check_line(check)));
     }
+    let (held, all) = (verdict.count(Status::Passed), verdict.checks.len());
+    text.push_str(&format!("\n{held} of {all} hold."));
+    text
+}
+
+/// What came of a build after its last reply, as the model reads it.
+fn outcome_text(plan: &Plan) -> Option<String> {
+    let text = match (plan.state, &plan.pause) {
+        (PlanState::Review, Some(_)) => {
+            "The build stopped before its end. What it made so far waits for the user in the app: \
+             they let you go on with it, keep it as it is, or reject it."
+        }
+        (PlanState::Accepted, Some(_)) => {
+            "The user kept what the build had made when it stopped: that is in the model now. The \
+             plan was not built to its end, so do not call it done."
+        }
+        (PlanState::Accepted, None) => "The user accepted the change: it is in the model now.",
+        (PlanState::Rejected, _) => {
+            "The user rejected the change: the model is as it was before the plan."
+        }
+        (PlanState::Stopped, _) => "The build ended before Verify: nothing of it was kept.",
+        (PlanState::Unchanged, _) => {
+            "The build changed nothing in the model, so the user had nothing to accept. Any file it \
+             exported stays."
+        }
+        (PlanState::Lost, _) => {
+            "The project was closed before the user accepted the change: nothing of it was kept, and the \
+             model is as it was before the plan."
+        }
+        _ => return None,
+    };
+    let there = matches!(plan.state, PlanState::Review | PlanState::Accepted);
+    let verdict = plan.verdict.as_ref().filter(|v| !v.checks.is_empty());
+    Some(match verdict.filter(|_| there && plan.pause.is_some()) {
+        Some(verdict) => format!("{text}\n{}", standing_text(verdict)),
+        None => text.to_string(),
+    })
 }
 
 /// What the model hears when its repair after a look was not finished
@@ -5618,6 +5855,9 @@ mod tests {
         fn verify(&mut self, _: &PlanInput, _: Depth, _: Option<&[String]>) -> Verdict {
             verdict(&[("thick", Status::Passed)])
         }
+        fn standing(&mut self, _: &PlanInput) -> Verdict {
+            verdict(&[("thick", Status::Passed), ("holes", Status::Pending)])
+        }
         fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
             Vec::new()
         }
@@ -5641,7 +5881,7 @@ mod tests {
         }
 
         fn changed(&self, _: usize) -> bool {
-            true
+            !self.ran.is_empty()
         }
     }
 
@@ -5672,7 +5912,7 @@ mod tests {
     }
 
     #[test]
-    fn a_build_out_of_time_keeps_nothing_and_says_so() {
+    fn a_build_out_of_time_keeps_what_it_made_and_says_so() {
         let (mut chat, plan) = planned();
         chat.set_limits(Limits {
             minutes: 7,
@@ -5698,12 +5938,16 @@ mod tests {
                 used: 7.0
             })
         );
-        assert_eq!(chat.plans()[0].state, PlanState::Stopped);
-        assert_eq!(chat.waiting(), None);
+        let card = &chat.plans()[0];
+        assert_eq!(card.state, PlanState::Review);
+        assert_eq!(card.pause, entry.limit.map(Pause::Limit));
+        // NF-05: nothing was measured for it after the stop.
+        assert_eq!(card.verdict, Some(host.standing(card.current())));
+        assert_eq!((card.rounds, chat.waiting()), (0, Some(Waiting::Review)));
     }
 
     #[test]
-    fn a_stop_before_verify_keeps_the_build_from_review() {
+    fn a_build_stopped_before_it_changed_anything_is_over() {
         let (mut chat, plan) = planned();
         let (turn, _) = chat.approve(plan, None, vec![]).unwrap();
         let mut host = Stopping::new(0, Cause::User);
@@ -5711,6 +5955,13 @@ mod tests {
         assert_eq!(chat.plans()[0].state, PlanState::Stopped);
         assert_eq!(chat.plans()[0].rounds, 0, "Verify did not measure");
         assert_eq!(chat.entries().last().unwrap().state, State::Stopped);
+        assert_eq!((chat.plans()[0].pause, chat.waiting()), (None, None));
+        let (_, request) = chat.send("Why?", vec![]).unwrap();
+        let all: Vec<String> = request.messages.iter().flat_map(texts).collect();
+        assert!(
+            all.iter().any(|t| t.contains("nothing of it was kept")),
+            "{all:?}"
+        );
     }
 
     #[test]
@@ -5825,7 +6076,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_while_a_call_waits_ends_the_turn_and_keeps_nothing() {
+    fn a_stop_while_a_call_waits_ends_the_turn_and_keeps_the_build() {
         let (mut chat, plan) = planned();
         let (turn, _) = chat.approve(plan, None, vec![]).unwrap();
         let mut host = Stopping::new(usize::MAX, Cause::User);
@@ -5840,13 +6091,17 @@ mod tests {
         );
         chat.finish(turn, String::new(), outcome, &mut host);
         assert_eq!(chat.waiting(), Some(Waiting::Confirmation));
-        assert!(chat.stop_waiting(Cause::User, &mut no_calls));
+        assert!(chat.stop_waiting(Cause::User, &mut host));
         assert!(
-            !chat.stop_waiting(Cause::User, &mut no_calls),
-            "nothing waits any more"
+            !chat.stop_waiting(Cause::User, &mut host),
+            "no call waits any more"
         );
-        assert_eq!(chat.waiting(), None);
-        assert_eq!(chat.plans()[0].state, PlanState::Stopped);
+        assert_eq!(chat.waiting(), Some(Waiting::Review));
+        let card = &chat.plans()[0];
+        assert_eq!(
+            (card.state, card.pause),
+            (PlanState::Review, Some(Pause::Stopped))
+        );
         let entry = chat.entries().last().unwrap();
         assert_eq!(entry.state, State::Stopped);
         assert_eq!(entry.calls.len(), 3);
@@ -6150,7 +6405,7 @@ mod tests {
     fn built_until_it_stops(call: impl Fn(u32) -> (&'static str, Value)) -> Conversation {
         let (mut chat, plan) = planned_as(large_json(7, Some(83)));
         let (mut turn, _) = chat.approve(plan, None, vec![]).unwrap();
-        let mut host = Builder::new(Vec::new());
+        let mut host = Builder::new(vec![verdict(&[("thick", Status::Failed)])]);
         for n in 0.. {
             let outcome = replied("", &[call(n)]);
             match chat.finish(turn, String::new(), outcome, &mut host) {
@@ -6160,7 +6415,9 @@ mod tests {
                 Finished::Stale => panic!("stale"),
             }
         }
-        assert_eq!(chat.plans()[0].state, PlanState::Stopped);
+        let card = &chat.plans()[0];
+        assert_eq!(card.state, PlanState::Review);
+        assert!(matches!(card.pause, Some(Pause::Limit(_))), "{card:?}");
         assert_eq!(chat.entries().last().unwrap().state, State::Limit);
         chat
     }
@@ -6186,11 +6443,18 @@ mod tests {
                 used: 50.0
             })
         );
-        let (_, request) = chat.send("Again.", vec![]).unwrap();
-        assert!(last_text(&request).contains(
+        // What it made waits, and it goes on only with another way.
+        assert!(chat.build_paused());
+        let mut host = Builder::new(Vec::new());
+        let (_, request) = chat.go_on_build(&mut host).unwrap();
+        let text = last_text(&request);
+        for said in [
             "Your turn stopped here: 50 of its tool calls changed nothing in the model, or \
-             repeated a change it had made before."
-        ));
+             repeated a change it had made before.",
+            "say in one sentence which other way you take, then take it.",
+        ] {
+            assert!(text.contains(said), "{text}");
+        }
         // A build that makes something new with every call has the plan's
         // calls and its room, and no more.
         let chat = built_until_it_stops(|n| {
@@ -6530,26 +6794,46 @@ mod tests {
         assert_eq!(chat.approve(reply, None, vec![]), Err(AgentError::NoPlan));
     }
 
+    /// F-209, ACW-277: however a build stops before its end, what it made
+    /// waits for the user, with the checks as they stand.
     #[test]
-    fn a_build_that_ends_before_verify_keeps_nothing() {
-        for outcome in [Outcome::Stopped(Cause::User), ended(Stop::MaxTokens)] {
+    fn a_build_that_stops_before_its_end_waits_with_what_it_made() {
+        let failed = Outcome::Failed(GatewayError::Protocol("half an event".into()));
+        let endings = [
+            (Outcome::Stopped(Cause::User), Pause::Stopped),
+            (ended(Stop::MaxTokens), Pause::CutOff),
+            (failed, Pause::Failed),
+        ];
+        for (outcome, why) in endings {
             let (mut chat, reply) = planned();
             let (turn, _) = chat.approve(reply, None, vec![]).unwrap();
-            let mut host = Builder::new(Vec::new());
+            let stands = verdict(&[("thick", Status::Passed), ("holes", Status::Failed)]);
+            let mut host = Builder::new(vec![stands.clone()]);
             assert_eq!(
                 chat.finish(turn, "Half".into(), outcome.clone(), &mut host),
                 Finished::Idle
             );
             let card = &chat.plans()[0];
-            assert_eq!((card.state, card.ended), (PlanState::Stopped, Some(turn)));
-            assert_eq!(chat.waiting(), None);
-            assert!(host.measured.is_empty());
+            assert_eq!((card.state, card.ended), (PlanState::Review, Some(turn)));
+            assert_eq!(card.pause, Some(why));
+            assert_eq!(card.verdict, Some(stands));
+            assert_eq!(chat.waiting(), Some(Waiting::Review));
+            assert_eq!(
+                chat.send("Why?", vec![]),
+                Err(AgentError::ReviewWaiting),
+                "the user decides first"
+            );
+
+            // Kept as it is, it does not read as done.
+            chat.accept().unwrap();
+            let card = &chat.plans()[0];
+            assert_eq!((card.state, card.pause), (PlanState::Accepted, Some(why)));
             let (_, request) = chat.send("Why?", vec![]).unwrap();
             let all: Vec<String> = request.messages.iter().flat_map(texts).collect();
-            assert!(
-                all.iter().any(|t| t.contains("nothing of it was kept")),
-                "{all:?}"
-            );
+            let all = all.join("\n");
+            assert!(all.contains("so do not call it done"), "{all}");
+            assert!(all.contains("- holes: failed"), "{all}");
+            assert!(all.contains("1 of 2 hold."), "{all}");
         }
     }
 

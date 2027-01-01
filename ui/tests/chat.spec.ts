@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { MockReply } from '../src/lib/core/mock';
 import { frames, heldReply, open, steps } from './app';
 
 // The assistant panel (F-200, F-309): the conversation the core keeps, the
@@ -608,9 +609,87 @@ test('a plan beyond the limits per request says so before it is approved (F-209)
   await expect(messages(page).last()).toContainText(
     'The assistant stopped: a tool refused its calls 5 times for the same reason.',
   );
+  await expect(messages(page).last()).toContainText('Word the request in another way, or choose a larger model.');
   // That one built nothing.
   await expect(messages(page).last()).not.toContainText(lost);
   expect(errors).toEqual([]);
+});
+
+test('a build at its limit waits with what it built, and goes on, is kept or is rejected (F-209, F-205)', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  await openGearbox(page);
+  const plan = {
+    summary: 'A thicker base with ribs',
+    steps: ['Set the base to 6 mm', 'Two ribs on it'],
+    assertions: [
+      { id: 'thick', kind: 'size', part: 'motor_mount', axis: 'Z', min_mm: 1, max_mm: 50 },
+      { id: 'ribs', kind: 'size', part: 'motor_mount', axis: 'X', min_mm: 1, max_mm: 90 },
+    ],
+  };
+  const check = (id: string, status: 'passed' | 'failed') => ({ id, status, measured_mm: null, detail: null });
+  const stands = { checks: [check('thick', 'passed'), check('ribs', 'failed')] };
+  const thicker = (value: string): MockReply => ({ pieces: ['The base.'], calls: [call('set_parameter', { name: 'base_t', value })] });
+  const script = (...replies: MockReply[]) =>
+    page.evaluate((all) => all.forEach((reply) => window.__acwMockCore?.scriptReply(reply)), replies);
+  const ask = async (...replies: MockReply[]) => {
+    await script({ pieces: ['Here is the plan.'], calls: [call('submit_plan', plan)] }, ...replies);
+    await box(page).fill('A thicker base with ribs.');
+    await box(page).press('Enter');
+    await cards.last().getByRole('button', { name: 'Approve and build' }).click();
+  };
+  const cards = messages(page).getByRole('region', { name: 'Plan from the assistant' });
+
+  await page.getByRole('tab', { name: 'History' }).click();
+  await expect(steps(page)).not.toHaveCount(0);
+  const before = await steps(page).count();
+  await ask({ ...thicker('6 mm'), limit: { limit: 'repeated', allowed: 5, used: 5 }, verdict: stands });
+  const card = cards.first();
+  await expect(card).toHaveAttribute('data-state', 'review');
+  await expect(card.getByText('Stopped early, and waits for you')).toBeVisible();
+  await expect(page.getByTestId('plan-paused')).toHaveText(/a tool refused its calls 5 times for the same reason/);
+  await expect(card).toContainText('1 of 2 hold so far');
+  await expect(card).toContainText('The app tells the assistant to take another way first.');
+  await expect(messages(page).last()).toContainText('What is built so far is kept, and waits for your decision.');
+  // No new request comes before the user's decision, so nothing says to word it in another way.
+  await expect(messages(page).last()).not.toContainText('Word the request');
+  await expect(page.locator('canvas')).not.toHaveAttribute('data-ghost', '0');
+  await expect(box(page)).toBeDisabled();
+
+  // It goes on with what is there, from the row above the message box, and is finished like any build.
+  await script(thicker('7 mm'), { pieces: ['Built.'] });
+  const waits = assistant(page).getByRole('group', { name: "The assistant's change" });
+  await expect(waits.getByRole('button')).toHaveText(['Reject', 'Keep as it is', 'Go on']);
+  await waits.getByRole('button', { name: 'Go on' }).click();
+  await expect(messages(page).getByText('Let the build go on.')).toBeVisible();
+  await expect(messages(page).getByText('What you built before is still there.')).toHaveCount(0);
+  await expect(card.getByText('Waits for your decision')).toBeVisible();
+  await expect(page.getByTestId('plan-paused')).toHaveCount(0);
+  await expect(card).toContainText('2 of 2 hold');
+  expect(await sent(page, 'chat_go_on')).toEqual([{}]);
+  await expect(waits.getByRole('button')).toHaveText(['Reject', 'Accept']);
+  await waits.getByRole('button', { name: 'Accept' }).click();
+  await expect(card.getByText('Accepted')).toBeVisible();
+
+  // Kept as it is, the card still says that the build is not finished.
+  await ask({ ...thicker('8 mm'), end: 'hang' });
+  await expect(messages(page).last()).toHaveAttribute('data-state', 'streaming');
+  await assistant(page).getByRole('button', { name: 'Stop', exact: true }).click();
+  // It had changed nothing yet, so there is nothing to keep.
+  await expect(cards.last().getByText('Stopped before the check')).toBeVisible();
+  await ask({ ...thicker('8 mm'), limit: { limit: 'tool_calls', allowed: 50, used: 50 }, verdict: stands });
+  await cards.last().getByRole('button', { name: 'Keep as it is' }).click();
+  await expect(cards.last().getByText('Kept as it was, not finished')).toBeVisible();
+  await expect(cards.last()).toContainText('1 of 2 hold so far');
+  await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '0');
+  await expect(steps(page)).toHaveCount(before + 2);
+
+  await ask({ ...thicker('9 mm'), limit: { limit: 'time', allowed: 15, used: 15 } });
+  await cards.last().getByRole('button', { name: 'Reject' }).click();
+  await expect(cards.last().getByText('Rejected')).toBeVisible();
+  await expect(steps(page)).toHaveCount(before + 2);
+  await expect(box(page)).toBeEnabled();
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
 });
 
 test('a plan waits as a card, the user edits and approves it, and the app checks the build (F-204, AD-18)', async ({

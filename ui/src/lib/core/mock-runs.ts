@@ -5,7 +5,7 @@ import type { ChatQuestion, ChatRun, Limits, PlanInput, PlannedQuestion, PlanPic
 
 /** How a scripted reply ends the stage it belongs to: built with checks that hold, unless it says otherwise. */
 export interface MockStageEnd {
-  state?: 'built' | 'asked' | 'failed';
+  state?: 'built' | 'asked' | 'paused' | 'failed';
   /** What it asks, for `asked`. */
   questions?: Omit<ChatQuestion, 'planned'>[];
   /** Whether its checks hold. */
@@ -30,6 +30,8 @@ export interface MockAsked {
 export interface MockRunOf {
   input: PlanInput;
   asked: MockAsked[];
+  /** The stages that stopped before their end and that the user let go on, by their places (F-209). */
+  again: Set<number>;
 }
 
 /** The open questions of `plan` that hold up stages of `input`. */
@@ -99,6 +101,7 @@ export function newRun(plan: number, input: PlanInput, limits: RunLimits): ChatR
       questions: [],
       answers: [],
       failure: null,
+      can_keep: false,
       rests_on: [],
     })),
     verdict: null,
@@ -117,6 +120,7 @@ export function endStage(run: ChatRun, input: PlanInput, n: number, end: MockSta
           to_confirm: end.to_confirm ?? false,
           questions: (end.questions ?? []).map((question) => ({ ...question, planned: false })),
           failure: end.failure ?? null,
+          can_keep: state === 'built' || state === 'paused',
         }
       : stage,
   );
@@ -130,8 +134,10 @@ export function endStage(run: ChatRun, input: PlanInput, n: number, end: MockSta
   return { ...run, stages };
 }
 
-/** The next stage to work on: one that waits, with all it needs there and every answer. */
-export function nextStage(run: ChatRun, { input, asked }: MockRunOf): number | null {
+/** The next stage to work on: one that goes on, or else one that waits, with all it needs there and every answer. */
+export function nextStage(run: ChatRun, { input, asked, again }: MockRunOf): number | null {
+  const first = run.stages.findIndex(({ state }, n) => state === 'paused' && again.has(n));
+  if (first >= 0) return first;
   const held = (n: number) => asked.some(({ answer, stages }) => answer === null && stages.includes(n));
   const at = run.stages.findIndex(
     ({ state }, n) => state === 'waiting' && !held(n) && needs(input, n).every((need) => run.stages[need]!.state === 'built'),
@@ -147,7 +153,7 @@ export function needs(input: PlanInput, n: number): number[] {
 
 /** `run` as it waits for the user: which stages rest on which, and whether there is something to go on with. */
 export function waits(run: ChatRun, of: MockRunOf, pause: ChatRun['pause'], ends: ReadonlyMap<number, MockStageEnd>): ChatRun {
-  const built = (n: number): boolean => run.stages[n]!.state === 'built';
+  const built = (n: number): boolean => run.stages[n]!.can_keep;
   /** All that `n` rests on, directly or not. */
   const under = (n: number): number[] => {
     const named = ends.get(n)?.rests_on;
@@ -158,7 +164,7 @@ export function waits(run: ChatRun, of: MockRunOf, pause: ChatRun['pause'], ends
     ...run,
     state: 'waiting',
     pause,
-    can_go_on: nextStage(run, of) !== null,
+    can_go_on: nextStage(run, of) !== null || run.stages.some(({ state }) => state === 'paused'),
     stages: run.stages.map((stage, n) => ({ ...stage, rests_on: built(n) ? [...new Set(under(n))].sort((a, b) => a - b) : [] })),
   };
 }

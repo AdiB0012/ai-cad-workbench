@@ -7,8 +7,8 @@ use acw_agent::memory::{Offer, OfferState};
 use acw_agent::proposal::{Proposal, ProposalInput, ProposalState};
 use acw_agent::saved::Origin;
 use acw_agent::{
-    Answer, Attached, Called, Check, Confirm, Conversation, Entry, Limit, Limits, Mode, Plan,
-    PlanState, Question, Ran, Reached, StageOf, State, Verdict, Waiting,
+    Answer, Attached, Called, Check, Confirm, Conversation, Entry, Limit, Limits, Mode, Pause,
+    Plan, PlanState, Question, Ran, Reached, StageOf, State, Verdict, Waiting,
 };
 use acw_core::project_plan::ProjectPlan;
 use acw_gateway::{Abilities, Role};
@@ -238,6 +238,12 @@ pub struct PlanView {
     /// model said (AD-18). A check whose correction the user said yes to
     /// stands as the correction was measured.
     pub verdict: Option<Verdict>,
+    /// Why the build stopped before its end, while what it made waits for the
+    /// user and once they decided (F-209): `limit`, with the limit in
+    /// `limit`, `stopped`, `failed`, `cut_off` or `closed`. `None` for one
+    /// that came to its end.
+    pub pause: Option<&'static str>,
+    pub limit: Option<ReachedView>,
     /// The checks of the plan the model says were wrong, not the part, once
     /// the change waits for the user: they decide on each (F-204).
     pub corrections: Vec<CorrectionView>,
@@ -395,6 +401,9 @@ pub struct MessageView {
     pub asks_stages: bool,
     /// What the app told the assistant with the message (F-907).
     pub facts: Option<String>,
+    /// The user let the build of this plan go on with it, by the reply that
+    /// proposed the plan (F-209). The app wrote the text, for the model.
+    pub goes_on: Option<u64>,
 }
 
 /// Which try of a reply came after one that failed (F-309).
@@ -563,6 +572,14 @@ pub fn view(
     }
 }
 
+/// The limit that had a run or a build wait before its end, if one did.
+pub(crate) fn paused(pause: &Pause) -> Option<ReachedView> {
+    match pause {
+        Pause::Limit(limit) => Some(reached(limit)),
+        Pause::Stopped | Pause::Failed | Pause::CutOff | Pause::Closed => None,
+    }
+}
+
 pub(crate) fn reached(reached: &Reached) -> ReachedView {
     ReachedView {
         limit: match reached.limit {
@@ -618,6 +635,8 @@ fn plan(card: &Plan, chat: &Conversation) -> PlanView {
         raises: raises(card, chat.limits()),
         picks: (card.state == PlanState::Proposed).then(|| run::picks(chat, card.current())),
         verdict: card.result(),
+        pause: card.pause.as_ref().map(run::why),
+        limit: card.pause.as_ref().and_then(paused),
         corrections: corrections(card),
         rounds: card.rounds,
         seen: card.seen,
@@ -775,6 +794,7 @@ fn message(entry: &Entry) -> MessageView {
         stage: entry.stage,
         asks_stages: entry.asks_stages,
         facts: entry.facts.clone(),
+        goes_on: entry.goes_on,
     }
 }
 

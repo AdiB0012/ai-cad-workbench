@@ -258,6 +258,9 @@ struct SavedEntry {
     /// What the app told the model with it (F-907).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     facts: Option<String>,
+    /// The plan whose build the user let go on with it (F-209).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    goes_on: Option<u64>,
 }
 
 /// An attached image: that there was one, not its pixels.
@@ -396,6 +399,9 @@ struct SavedPlan {
     approved: Option<PlanInput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     verdict: Option<Verdict>,
+    /// Why its build stopped before its end (F-209).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pause: Option<SavedPause>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     corrections: Vec<Correction>,
     rounds: usize,
@@ -446,6 +452,7 @@ enum SavedPause {
     Stopped,
     Limit(SavedReached),
     Failed,
+    CutOff,
     Closed,
 }
 
@@ -475,6 +482,9 @@ struct SavedStage {
     /// Its calls of the staged workspace.
     #[serde(default, skip_serializing_if = "is_unset")]
     calls: Range<usize>,
+    /// Those before them, when it went on after other stages were built.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    earlier: Vec<Range<usize>>,
     #[serde(default, skip_serializing_if = "is_false")]
     sound: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -555,6 +565,30 @@ impl From<SavedReached> for Reached {
     }
 }
 
+impl From<&Pause> for SavedPause {
+    fn from(pause: &Pause) -> Self {
+        match pause {
+            Pause::Stopped => Self::Stopped,
+            Pause::Limit(reached) => Self::Limit(SavedReached::from(reached)),
+            Pause::Failed => Self::Failed,
+            Pause::CutOff => Self::CutOff,
+            Pause::Closed => Self::Closed,
+        }
+    }
+}
+
+impl From<SavedPause> for Pause {
+    fn from(saved: SavedPause) -> Self {
+        match saved {
+            SavedPause::Stopped => Self::Stopped,
+            SavedPause::Limit(reached) => Self::Limit(reached.into()),
+            SavedPause::Failed => Self::Failed,
+            SavedPause::CutOff => Self::CutOff,
+            SavedPause::Closed => Self::Closed,
+        }
+    }
+}
+
 impl From<SavedAnswer> for Answer {
     fn from(saved: SavedAnswer) -> Self {
         Self {
@@ -575,6 +609,7 @@ fn save_run(run: &Run, before: u64) -> SavedRun {
         state: stage.state,
         plan: stage.plan.map(|id| id - before),
         calls: stage.calls.clone(),
+        earlier: stage.earlier.clone(),
         sound: stage.sound,
         questions: stage.questions.iter().map(SavedQuestion::from).collect(),
         answers: SavedAnswer::all(&stage.answers),
@@ -597,12 +632,7 @@ fn save_run(run: &Run, before: u64) -> SavedRun {
         limits: run.limits,
         tokens: run.tokens,
         cost_usd: run.cost_usd,
-        pause: run.pause.as_ref().map(|pause| match pause {
-            Pause::Stopped => SavedPause::Stopped,
-            Pause::Limit(reached) => SavedPause::Limit(SavedReached::from(reached)),
-            Pause::Failed => SavedPause::Failed,
-            Pause::Closed => SavedPause::Closed,
-        }),
+        pause: run.pause.as_ref().map(SavedPause::from),
         asked: run.asked.iter().map(asked).collect(),
         verdict: run.verdict.clone(),
     }
@@ -630,10 +660,12 @@ fn read_run(saved: SavedRun, ids: &Ids) -> Result<Run, Unreadable> {
             state: saved.state,
             plan: saved.plan.map(|id| ids.of(id)).transpose()?,
             calls: saved.calls,
+            earlier: saved.earlier,
             sound: saved.sound,
             questions: saved.questions.into_iter().map(Question::from).collect(),
             answers: saved.answers.into_iter().map(Answer::from).collect(),
             failure: saved.failure,
+            goes_on: false,
         })
     };
     let stages = saved.stages.into_iter().enumerate().map(stage);
@@ -651,12 +683,7 @@ fn read_run(saved: SavedRun, ids: &Ids) -> Result<Run, Unreadable> {
         tokens: saved.tokens,
         cost_usd: saved.cost_usd,
         state: saved.state,
-        pause: saved.pause.map(|pause| match pause {
-            SavedPause::Stopped => Pause::Stopped,
-            SavedPause::Limit(reached) => Pause::Limit(reached.into()),
-            SavedPause::Failed => Pause::Failed,
-            SavedPause::Closed => Pause::Closed,
-        }),
+        pause: saved.pause.map(Pause::from),
         verdict: saved.verdict,
     })
 }
@@ -923,6 +950,7 @@ fn save_entry(entry: &Entry, before: u64) -> Option<SavedEntry> {
         }),
         asks_stages: entry.asks_stages,
         facts: entry.facts.clone(),
+        goes_on: entry.goes_on.map(|id| id - before),
     })
 }
 
@@ -1043,6 +1071,7 @@ fn read_entry(saved: SavedEntry, ids: &Ids) -> Result<Entry, Unreadable> {
     };
     entry.asks_stages = saved.asks_stages;
     entry.facts = saved.facts;
+    entry.goes_on = saved.goes_on.map(|id| ids.of(id)).transpose()?;
     Ok(entry)
 }
 
@@ -1116,6 +1145,7 @@ impl Conversation {
                     proposed: p.proposed.clone(),
                     approved: p.approved.clone(),
                     verdict: p.verdict.clone(),
+                    pause: p.pause.as_ref().map(SavedPause::from),
                     corrections: p.corrections.clone(),
                     rounds: p.rounds,
                     ended: p.ended.map(|id| id - before),
@@ -1195,7 +1225,9 @@ impl Conversation {
     /// [`Conversation::restore_with`] in a later session.
     pub fn unfinished(&self) -> Option<Unfinished> {
         let run = self.run()?;
-        let ends = run.built().map(|n| run.stages[n].calls.end);
+        // One that goes on has what it built before it stopped.
+        let pieces = run.stages.iter().flat_map(Stage::pieces);
+        let ends = pieces.filter(|calls| !calls.is_empty()).map(|c| c.end);
         Some(Unfinished {
             run: run.plan - self.before,
             calls: ends.max().unwrap_or(0),
@@ -1288,6 +1320,7 @@ impl Conversation {
                 approved: saved.approved,
                 state: saved.state.into(),
                 verdict: saved.verdict,
+                pause: saved.pause.map(Pause::from),
                 corrections: saved.corrections,
                 rounds: saved.rounds,
                 seen: None,
@@ -1392,15 +1425,43 @@ impl Conversation {
                 RunState::Waiting => run.pause,
                 _ => None,
             };
+            let mut went_on = Vec::new();
             for stage in &mut run.stages {
-                if stage.state == StageState::Working {
+                if stage.state != StageState::Working {
+                    continue;
+                }
+                // One that went on after it had stopped has what it built
+                // until then. Any other starts anew.
+                if stage.has_work() {
+                    stage.state = StageState::Paused;
+                    stage.failure = Some(Failure::Stopped);
+                    went_on.extend(stage.plan);
+                } else {
                     stage.state = StageState::Waiting;
                 }
             }
             let plan = run.plan;
             self.run_changed(plan);
+            for card in went_on {
+                self.stopped_again(card);
+            }
         }
         staged.is_ok()
+    }
+
+    /// The project closed while the build of the card `plan` went on: what it
+    /// had made before that waits again.
+    fn stopped_again(&mut self, plan: u64) {
+        if let Some(card) = self.plans.iter_mut().find(|p| p.reply == plan) {
+            card.state = PlanState::Review;
+            card.pause = Some(Pause::Closed);
+            // A Verify since then measured more than is there.
+            if card.rounds > 0 {
+                card.verdict = None;
+                card.corrections.clear();
+            }
+            self.plan_changed(plan);
+        }
     }
 
     /// The project closed while the conversation's turn ran or its change

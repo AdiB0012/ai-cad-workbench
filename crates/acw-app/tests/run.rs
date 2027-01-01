@@ -560,15 +560,17 @@ fn a_stage_built_late_can_rest_on_a_later_one_of_the_plan() {
     );
 }
 
-/// Stop ends a run at once and keeps the finished stages. Go on starts the
-/// one it stopped anew, and does what is left (F-309).
+/// Stop ends a run at once and keeps what is built, also of the stage under
+/// way. Go on takes that stage up where it stopped, and does what is left
+/// (F-309, F-209).
 #[test]
 fn a_stopped_run_keeps_what_is_finished_and_goes_on() {
     let mut scripts = vec![submitting(plan())];
     scripts.extend(builds("frame", "300 mm"));
     let [bed_plan, bed_step, _] = builds("bed", "280 mm");
     scripts.extend([bed_plan, bed_step, Script::hang(&["Now the"])]);
-    scripts.extend(builds("bed", "290 mm"));
+    let [_, longer, built] = builds("bed", "290 mm");
+    scripts.extend([longer, built]);
     scripts.extend(builds("hitch", "60 mm"));
     let s = session(scripts);
     let planned = s.planned();
@@ -583,11 +585,17 @@ fn a_stopped_run_keeps_what_is_finished_and_goes_on() {
     });
     s.invoke("chat_stop", json!({})).unwrap();
     let stopped = s.until(|chat| chat["waiting"] == "run");
-    assert_eq!(states(&stopped), ["built", "waiting", "waiting"]);
+    assert_eq!(states(&stopped), ["built", "paused", "waiting"]);
     assert_eq!(stopped["runs"][0]["pause"], "stopped");
     assert_eq!(stopped["runs"][0]["can_go_on"], true);
+    let bed = &stopped["runs"][0]["stages"][1];
+    assert_eq!(
+        [&bed["failure"], &bed["can_keep"], &bed["rests_on"]],
+        [&json!("stopped"), &json!(true), &json!([])]
+    );
+    assert_eq!(stopped["plans"][2]["pause"], "stopped");
 
-    s.invoke("chat_run_go_on", json!({})).unwrap();
+    s.invoke("chat_go_on", json!({})).unwrap();
     let done = s.until(|chat| chat["turn"].is_null() && chat["waiting"] == "run");
     assert_eq!(states(&done), ["built", "built", "built"]);
     let all = json!([{ "stage": 0, "label": "A" }, { "stage": 1, "label": "B" },
@@ -595,13 +603,59 @@ fn a_stopped_run_keeps_what_is_finished_and_goes_on() {
     s.invoke("chat_run_accept", json!({ "stages": all }))
         .unwrap();
     let slices = s.slices();
-    // What the stopped try of the bed staged is gone.
+    // The bed went on from the 280 mm of its first turn.
+    let asked = format!("{:?}", s.model.requests()[7].messages);
+    for said in [r#"\"bed_length\":\"280 mm\""#, "the user stopped it"] {
+        assert!(asked.contains(said), "{said}: {asked}");
+    }
     let bed = &slices["parameters"][0];
     assert_eq!(
         [&bed["name"], &bed["value"]],
         [&json!("bed_length"), &json!("290.00 mm")]
     );
     assert_eq!(slices["history"]["undo"], json!(["C", "B", "A"]));
+}
+
+/// ACW-277, "Done when": a stage at its limit waits with what it made, and
+/// so does the one that needs it, while the others go on. Gone on with after
+/// one of those, it has an undo step for each of its two pieces, and may
+/// rest on what came between them (F-215, F-205, F-209).
+#[test]
+fn a_stage_at_its_limit_goes_on_after_the_others() {
+    let [own, step, _] = builds("frame", "300 mm");
+    let mut scripts = vec![submitting(plan()), own, step];
+    let wrong = json!({ "name": "axle_d", "value": "3 apples", "intent": "The axle" });
+    for _ in 0..5 {
+        scripts.push(Script::reply(&["The axle."]).calling("set_parameter", wrong.clone()));
+    }
+    scripts.extend(builds("hitch", "60 mm"));
+    let s = session(scripts);
+    let waits = s.run(&s.planned()["plans"][0]);
+    assert_eq!(states(&waits), ["paused", "waiting", "built"]);
+    let frame = &waits["runs"][0]["stages"][0];
+    assert_eq!(
+        [&frame["failure"], &frame["can_keep"]],
+        [&json!("limit"), &json!(true)]
+    );
+    assert_eq!(waits["plans"][1]["limit"]["limit"], "repeated");
+
+    let [_, longer, built] = builds("frame", "hitch_length * 5");
+    for script in [longer, built].into_iter().chain(builds("bed", "280 mm")) {
+        s.model.push(script);
+    }
+    s.invoke("chat_go_on", json!({})).unwrap();
+    let done = s.until(|chat| chat["turn"].is_null() && chat["waiting"] == "run");
+    assert_eq!(states(&done), ["built", "built", "built"]);
+    assert_eq!(done["runs"][0]["stages"][0]["rests_on"], json!([2]));
+    assert_eq!(s.accept(&[0]).unwrap_err()["code"], "refused");
+    s.accept(&[0, 1, 2]).unwrap();
+    let steps = [
+        "The bed",
+        "The frame (2/2)",
+        "The hitch",
+        "The frame (1/2)",
+    ];
+    assert_eq!(s.slices()["history"]["undo"], json!(steps));
 }
 
 /// The user's choice on the switch holds for the next plan and the next
@@ -768,7 +822,7 @@ fn a_run_goes_on_after_a_crash() {
     s.open();
     waits_again(&s);
     while s.chats.try_recv().is_ok() {}
-    s.invoke("chat_run_go_on", json!({})).unwrap();
+    s.invoke("chat_go_on", json!({})).unwrap();
     let done = s.until(|chat| chat["turn"].is_null() && chat["waiting"] == "run");
     assert_eq!(states(&done), ["built", "built", "built"]);
     assert_eq!(done["runs"][0]["pause"], Value::Null);
@@ -976,7 +1030,7 @@ fn a_run_goes_along_when_its_conversation_gets_a_new_file() {
     assert_eq!(s.kept_runs(), 1);
     s.open();
     let chat = s.slices()["chat"].clone();
-    assert_eq!(states(&chat), ["built", "built", "waiting"]);
+    assert_eq!(states(&chat), ["built", "built", "paused"]);
     assert_eq!(chat["runs"][0]["pause"], "stopped");
     s.accept(&[0]).unwrap();
     assert_eq!(s.parameters(), ["frame_length"]);

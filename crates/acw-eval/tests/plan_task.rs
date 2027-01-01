@@ -264,3 +264,56 @@ fn a_build_in_place_of_the_plan_fails() {
     let names: Vec<&str> = failed(&result).iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["plan", "project_plan 8 parts"]);
 }
+
+/// A build that stops at a limit waits for the user with what it made
+/// (F-209). The played user does not take it for a finished one: the round
+/// fails, says why, and leaves the project as it was.
+#[test]
+fn a_build_that_stops_at_a_limit_fails_its_round() {
+    let dir = tempfile::tempdir().unwrap();
+    for folder in ["tasks", "reference"] {
+        std::fs::create_dir(dir.path().join(folder)).unwrap();
+    }
+    let task = r#"
+        id = "stops"
+        group = "simple"
+        title = "A build that stops"
+        covers = ["F-209"]
+
+        [[round]]
+        say = "Make a plate, 60 x 40 x 4 mm."
+
+          [[round.check]]
+          kind = "box"
+          mm = [60, 40, 4]
+    "#;
+    std::fs::write(dir.path().join("tasks/stops.toml"), task).unwrap();
+    let size = |value: &str| {
+        json!({ "text": "Next.", "calls": [{ "tool": "set_parameter", "input": {
+            "name": "base", "value": value, "intent": "A size" } }] })
+    };
+    let plan = json!({ "text": "My plan.", "calls": [{ "tool": "submit_plan", "input": {
+        "summary": "A plate", "steps": ["A plate"], "tools": ["create_part"],
+        "assertions": [{ "id": "there", "kind": "checks_pass", "part": "plate" }] } }] });
+    let wrong = size("3 apples");
+    let replies = [&plan, &size("3 mm"), &wrong, &wrong, &wrong, &wrong, &wrong];
+    let solution = json!({ "replies": replies });
+    std::fs::write(
+        dir.path().join("reference/stops.json"),
+        solution.to_string(),
+    )
+    .unwrap();
+
+    let suite = Suite::load(dir.path()).unwrap();
+    let mut harness = harness(dir.path().join("out"));
+    let result = harness.run_task(&suite, &suite.tasks[0]);
+    harness.shutdown();
+    assert_eq!(result.error, None);
+    let round = &result.rounds[0];
+    assert_eq!(
+        round.ended,
+        "the build ended before Verify: it reached the repeated limit of 5"
+    );
+    assert!(!round.passed && !round.done());
+    assert_eq!(round.checks[0].detail, "nothing was accepted to measure");
+}

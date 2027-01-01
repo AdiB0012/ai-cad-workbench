@@ -4461,10 +4461,17 @@ impl Workbench {
         Ok(None)
     }
 
-    /// Lets the run that waits go on (F-215), on the model that is picked
-    /// now.
-    pub fn chat_run_go_on(&mut self, at: &str) -> Result<Option<ChatTurn>, Failure> {
-        self.chat_step(at, false, true, |chat, _, host| chat.go_on(host))
+    /// Lets what waits go on, on the model that is picked now: the build that
+    /// stopped before its end (F-209), or the run (F-215).
+    pub fn chat_go_on(&mut self, at: &str) -> Result<Option<ChatTurn>, Failure> {
+        let build = self.chat.build_paused();
+        self.chat_step(at, false, true, |chat, _, host| {
+            if build {
+                chat.go_on_build(host).map(Some)
+            } else {
+                chat.go_on(host)
+            }
+        })
     }
 
     /// The user accepts the stages `chosen` of the run that waits, and rejects
@@ -4479,28 +4486,16 @@ impl Workbench {
             .chat
             .run_waiting()
             .ok_or_else(|| agent_failure(AgentError::NoReview))?;
-        let built = run.built_in_order();
-        if let Some(other) = chosen.iter().find(|one| !built.contains(&one.stage)) {
+        if let Some(other) = chosen
+            .iter()
+            .find(|one| !run.built().any(|n| n == one.stage))
+        {
             return Err(Failure::new(
                 "refused",
                 format!("stage {} built nothing to accept", other.stage + 1),
             ));
         }
-        // The undo steps follow one another as the stages were built.
-        let chosen: Vec<&Chosen> = built
-            .iter()
-            .filter_map(|n| chosen.iter().find(|one| one.stage == *n))
-            .collect();
-        // A stage that changed nothing has nothing to undo either.
-        let stages: Vec<acw_tools::Stage> = chosen
-            .iter()
-            .map(|one| acw_tools::Stage {
-                label: one.label.clone(),
-                calls: run.stages[one.stage].calls.clone(),
-                answers: crate::run::plan_answers(run, one.stage),
-            })
-            .filter(|stage| !stage.calls.is_empty() || !stage.answers.is_empty())
-            .collect();
+        let stages = crate::run::steps(run, chosen);
         let accepted: Vec<usize> = chosen.iter().map(|one| one.stage).collect();
         let Open {
             session, path, log, ..
@@ -4735,7 +4730,8 @@ impl Workbench {
 
     /// As [`Workbench::chat_start`], where the step may leave the user to
     /// answer first: then no reply streams, and the workspace stays open
-    /// (F-215). `goes_on`: the workspace is that of the run that waits.
+    /// (F-215). `goes_on`: the workspace is that of the run or the build that
+    /// waits.
     fn chat_step(
         &mut self,
         at: &str,
@@ -4924,11 +4920,11 @@ impl Workbench {
         self.open_mut()?;
         // The build's change holds the workspace until the user decides
         // (F-204, F-205), and so do a call that waits for a click (F-209)
-        // and a fix under preview (F-214). A run that waits goes on in its
-        // own (F-215).
+        // and a fix under preview (F-214). A build that stopped before its
+        // end goes on in its own (F-209), as a run that waits does (F-215).
         if !goes_on {
             self.nothing_waits()?;
-        } else if self.chat.run_waiting().is_none() {
+        } else if self.chat.run_waiting().is_none() && !self.chat.build_paused() {
             return Err(agent_failure(AgentError::NoRun));
         }
         // A turn that runs stops at the budget as at a limit.
@@ -5049,8 +5045,8 @@ impl Workbench {
                 }))
             }
             Err(err) => {
-                // Nothing was staged; the workspace closes again. That of a
-                // run stays as it is.
+                // Nothing was staged; the workspace closes again. That of what
+                // was to go on stays as it is.
                 if !goes_on {
                     let Open { path, log, .. } = &mut **open;
                     let _ = path.reject(&ctx, at, log);
@@ -5069,8 +5065,8 @@ impl Workbench {
     ///
     /// A turn that ends closes its workspace, unless its build waits for
     /// the user's Accept or Reject, or a call waits for the user's click:
-    /// Clarify and Plan stage nothing, and a build that ended before
-    /// Verify keeps nothing (F-203, F-204, F-209).
+    /// Clarify and Plan stage nothing. What a build made that stopped before
+    /// its end waits as that of a finished one does (F-203, F-204, F-209).
     pub fn chat_finish(
         &mut self,
         turn: u64,
@@ -6747,6 +6743,12 @@ impl Host for TurnHost<'_> {
                 || Self::work(self.control, || path.verify(plan, depth, parts)),
             )
             .unwrap_or(Verdict { checks: Vec::new() })
+    }
+
+    fn standing(&mut self, plan: &PlanInput) -> Verdict {
+        // Not under the turn's stop: it reads what the rebuilds have kept, and
+        // asks the kernel nothing.
+        self.path.verify(plan, Depth::Quick, None)
     }
 
     fn measure(&mut self, checks: &[Assertion]) -> Vec<Check> {
@@ -11259,6 +11261,53 @@ mod tests {
         assert_eq!(costs(&mut wb).0["session"]["tokens"], 0);
     }
 
+    /// ACW-277: a build that used up the month's budget waits with what it
+    /// made, and goes on only once the user raised the budget (F-305, F-209).
+    #[test]
+    fn a_build_stopped_by_the_budget_goes_on_once_it_is_raised() {
+        use acw_gateway::testing::Scripted;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let settings = AppSettings {
+            models: crate::settings::ModelSettings {
+                provider: Some(ProviderKind::Anthropic),
+                ..crate::settings::ModelSettings::default()
+            },
+            ..AppSettings::default()
+        };
+        wb.set_net(None, Some(dir.path().join("config")), settings, None);
+        wb.set_library(Ok(Library::in_memory().unwrap()));
+        wb.set_provider(Some(Arc::new(Scripted::new("claude-sonnet-5-5", []))));
+        wb.set_price(Some(Price::flat(2.0, 10.0)));
+        wb.set_budget("anthropic", Some(1.0)).unwrap();
+        let plan = serde_json::json!({
+            "summary": "A rib", "steps": ["Its thickness"],
+            "assertions": [{ "id": "fits", "kind": "fits_target", "part": "plate" }]
+        });
+        let turn = wb.chat_send("A rib.", AT).unwrap();
+        let planned = calling("The plan.", &[("submit_plan", plan)]);
+        wb.chat_finish(turn.id, String::new(), planned, AT);
+        let reply = wb.chat.plans()[0].reply;
+        let turn = wb.chat_approve(reply, None, AT).unwrap();
+        let rib = serde_json::json!({ "name": "rib_t", "value": "3 mm", "intent": "The rib" });
+        let Outcome::Ended(mut built) = calling("", &[("set_parameter", rib)]) else {
+            unreachable!()
+        };
+        built.usage.output_tokens = 100_000;
+        let next = wb.chat_finish(turn.id, String::new(), Outcome::Ended(built), AT);
+        assert!(next.is_none(), "the budget is used up");
+        assert!(wb.chat.build_paused());
+
+        let refused = wb.chat_go_on(AT).err().map(|f| f.code);
+        assert_eq!(refused, Some("budget_reached"));
+        assert!(wb.chat.build_paused() && staging(&wb), "it still waits");
+        wb.set_budget("anthropic", Some(5.0)).unwrap();
+        assert!(wb.chat_go_on(AT).unwrap().is_some());
+        assert!(!wb.chat.build_paused());
+        assert_eq!(wb.chat.plans()[0].state, acw_agent::PlanState::Building);
+    }
+
     /// F-305: a reply can end as a stop or a closing project takes its
     /// turn first. Its provider bills it, so the ledger counts it, once.
     #[test]
@@ -12556,7 +12605,8 @@ mod tests {
         assert!(said.contains("waits for the user's confirmation"), "{said}");
     }
 
-    /// A stop while a call waits ends the turn and keeps nothing (F-209).
+    /// A stop while a call waits ends the turn. This build had changed
+    /// nothing yet, so nothing of it waits for the user (F-209).
     #[test]
     fn a_stop_while_a_call_waits_ends_the_turn() {
         let dir = TempDir::new().unwrap();
@@ -12670,7 +12720,7 @@ mod tests {
         assert_eq!(entry.state, acw_agent::State::Stopped);
         assert_eq!(wb.chat.plans()[0].state, acw_agent::PlanState::Stopped);
         assert_eq!(wb.chat.waiting(), None);
-        assert!(!staging(&wb), "the stopped build keeps nothing");
+        assert!(!staging(&wb), "the stopped build had changed nothing");
         assert!(wb.turn_control().is_none());
         let shown = wb.snapshot().slices.parameters;
         assert!(

@@ -5,7 +5,9 @@
   // stage that asks shows its questions here, and the others go on meanwhile
   // (F-203). Once the run waits, the user ticks the stages to keep: each
   // becomes a step in the history of its own (F-205). One that rests on
-  // another stays and goes with it, and the card says so before the click.
+  // another stays and goes with it, and the card says so before the click. One
+  // that stopped before its end can be kept too, and the card says that it is
+  // not finished (F-209).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { ChatPlan, ChatRun, RunStage } from '../lib/core';
@@ -29,10 +31,12 @@
   /** It waits for the user, who decides now. */
   const waits = $derived(run.state === 'waiting' && core.chat.waiting === 'run');
   const open = $derived(run.state === 'working' || run.state === 'waiting');
-  const built = $derived(run.stages.filter((stage) => stage.state === 'built').length);
+  /** The stages with something to keep, built to their end or not. */
+  const built = $derived(run.stages.filter((stage) => stage.can_keep).length);
   const kept = $derived(run.stages.filter((stage) => stage.state === 'accepted').length);
   /** The stages that are not built yet, and that a decision now leaves out. */
   const left = $derived(run.stages.filter(({ state }) => state === 'waiting' || state === 'asked').length);
+  const paused = $derived(run.stages.some((stage) => stage.state === 'paused'));
   /** Which stage works now, as the user counts. */
   const at = $derived(run.stages.findIndex((stage) => stage.state === 'working') + 1);
 
@@ -93,7 +97,7 @@
         label: () => 'run.goOn',
         title: () => 'run.goOnTitle',
         enabled: () => waits && run.can_go_on && free() && somebodyAnswers(core.chat),
-        run: () => void doing(() => core.goOnWithRun(), true),
+        run: () => void doing(() => core.goOn(), true),
       }),
       ...asks.flatMap((n) => [
         actions.register({
@@ -125,12 +129,15 @@
     return t(run.stages.some((stage) => stage.state === 'asked') ? 'run.state.asks' : 'run.state.waiting');
   });
 
-  function stands({ state, sound, to_confirm, failure }: RunStage): string {
+  function stands({ state, sound, to_confirm, failure, can_keep }: RunStage): string {
     if (state === 'built' && to_confirm && open) return t('run.stage.toConfirm');
     if (state === 'built') return t(sound ? 'run.stage.built' : 'run.stage.unsound');
     // What was left when the user ended the run needs no other reason.
     if (state === 'left_out' && !open) return t('run.stage.failed');
-    if (state === 'failed') return t(failure === null ? 'run.stage.failed' : `run.stage.failed.${failure}`);
+    // What is there of it can be kept, so it reads as begun and not as built.
+    if (state === 'paused' && can_keep) return t(failure === null || failure === 'no_plan' ? 'run.stage.paused' : `run.stage.paused.${failure}`);
+    if (state === 'accepted' && failure !== null) return t('run.stage.kept');
+    if (state === 'failed' || state === 'paused') return t(failure === null ? 'run.stage.failed' : `run.stage.failed.${failure}`);
     return t(`run.stage.${state}`);
   }
 
@@ -147,12 +154,12 @@
   const held = $derived(checks.filter((check) => check.status === 'passed').length);
   /** Whether the assistant looked at what each stage built: the least of it holds for the whole. */
   const seen = $derived.by(() => {
-    const plans = run.stages.flatMap((stage) => (stage.state === 'built' ? (core.chat.plans.find((p) => p.reply === stage.plan) ?? []) : []));
+    const plans = run.stages.flatMap((stage) => (stage.can_keep ? (core.chat.plans.find((p) => p.reply === stage.plan) ?? []) : []));
     if (plans.some((p) => p.seen === false)) return false;
     return plans.length > 0 && plans.every((p) => p.seen === true) ? true : null;
   });
 
-  const GLYPHS = { waiting: '○', working: '…', asked: '?', built: '✓', failed: '✗', left_out: '–', accepted: '✓', rejected: '✗' } as const;
+  const GLYPHS = { waiting: '○', working: '…', asked: '?', built: '✓', paused: '!', failed: '✗', left_out: '–', accepted: '✓', rejected: '✗' } as const;
 </script>
 
 <section class="run card" data-state={run.state} aria-label={t('run.card')}>
@@ -169,7 +176,7 @@
     {#each run.stages as stage, n (stage.id)}
       {@const rests = carried(run, n)}
       <li data-stage={stage.id} data-state={stage.state} data-sound={stage.sound}>
-        {#if waits && stage.state === 'built'}
+        {#if waits && stage.can_keep}
           <input
             type="checkbox"
             id={`keep-${run.plan}-${n}`}
@@ -213,7 +220,7 @@
   {#if run.state === 'outdated'}<p class="hint">{t('run.outdatedHint')}</p>{/if}
   {#if waits}
     <p class="hint">
-      {t(built > 0 ? 'run.reviewHint' : 'run.nothingHint')}{#if left > 0}{` ${t(built > 0 ? 'run.endsHint' : 'run.endsHintNothing')}`}{/if}
+      {t(built > 0 ? 'run.reviewHint' : 'run.nothingHint')}{#if left > 0}{` ${t(built > 0 ? 'run.endsHint' : 'run.endsHintNothing')}`}{/if}{#if paused}{` ${t('run.pausedHint')}`}{/if}
     </p>
     <div class="foot">
       <ActionButton id="chat.run.reject" variant="text" tone="secondary" />
@@ -302,6 +309,7 @@
   [data-state='accepted'] .mark {
     color: var(--ok);
   }
+  [data-state='paused'] .mark,
   [data-state='built'][data-sound='false'] .mark {
     font-weight: 600;
     color: var(--warn);
