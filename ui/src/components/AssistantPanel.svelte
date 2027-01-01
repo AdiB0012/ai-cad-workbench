@@ -432,8 +432,10 @@
   function ending(message: ChatMessage): string | null {
     const plan = chat.plans.find((plan) => plan.ended === message.id);
     const became = plan?.state === 'stopped' ? 'lost' : plan?.state === 'review' && plan.pause !== null ? 'paused' : null;
-    // While a build waits, the user lets it go on or takes it: a new request comes later.
-    const advised = message.limit?.limit === 'repeated' && (!plan || plan.state === 'stopped');
+    // A build that kept something goes on or is decided on: no new request is due.
+    const wentOn = chat.messages[chat.messages.findIndex((m) => m.id === message.id) + 1]?.goes_on != null;
+    const lost = !plan || plan.state === 'stopped';
+    const advised = message.limit?.limit === 'repeated' && message.stage === null && lost && !wentOn;
     const said = [reason(message), advised && t('chat.limit.repeatedAdvice'), became && t(`chat.${became}.${message.stage === null ? 'build' : 'stage'}`)];
     return said.filter(Boolean).join(' ') || null;
   }

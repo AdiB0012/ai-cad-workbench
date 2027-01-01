@@ -662,6 +662,7 @@ test('a build at its limit waits with what it built, and goes on, is kept or is 
   await waits.getByRole('button', { name: 'Go on' }).click();
   await expect(messages(page).getByText('Let the build go on.')).toBeVisible();
   await expect(messages(page).getByText('What you built before is still there.')).toHaveCount(0);
+  await expect(messages(page).getByText('Word the request')).toHaveCount(0);
   await expect(card.getByText('Waits for your decision')).toBeVisible();
   await expect(page.getByTestId('plan-paused')).toHaveCount(0);
   await expect(card).toContainText('2 of 2 hold');
