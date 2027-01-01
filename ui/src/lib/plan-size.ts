@@ -1,4 +1,4 @@
-// A key size the user takes out of a plan card (F-204): it stays a plain
+// The key sizes of a plan card (F-204). One the user takes out stays a plain
 // number in the build, so whatever of the plan used its name gets the number.
 import type { InputValue, PlanInput } from './core';
 
@@ -34,4 +34,9 @@ export function withoutSize(plan: PlanInput, name: string): PlanInput {
       : {}),
     ...(plan.spaces ? { spaces: plan.spaces.map((one) => ({ ...one, from_mm: all(one.from_mm), to_mm: all(one.to_mm) })) } : {}),
   };
+}
+
+/** Whether the build of `plan` only sets its sizes, so that there may be nothing else to check (F-215): the core's rule. */
+export function onlySetsSizes({ parameters = [], tools = [] }: PlanInput): boolean {
+  return parameters.length > 0 && tools.length > 0 && tools.every((tool) => tool.split('@')[0] === 'set_parameter');
 }

@@ -513,7 +513,8 @@ fn printed_in(mut plan: Value, part: &str, material: &str) -> Value {
 
 /// F-209, F-215: a material that the plan the user approved names is set
 /// without a click in every stage. One that only a stage's own plan names
-/// waits for it: the app approved that one.
+/// waits for it: the app approved that one. So does every one of a run that
+/// somebody else approved (NF-12).
 #[test]
 fn a_material_of_the_approved_plan_needs_no_click() {
     let set = |part: &str, material: &str| {
@@ -530,6 +531,16 @@ fn a_material_of_the_approved_plan_needs_no_click() {
     assert_eq!(run.host.clicked, ["set_target"], "as if the user clicked");
     run.says(&set("axle", "petg"));
     assert_eq!(run.chat.waiting(), Some(Waiting::Confirmation));
+
+    for origin in [Origin::Elsewhere, Origin::Unknown] {
+        let mut run = Script::planned(&printed_in(trailer(), "frame", "asa"));
+        run.approve(LIMITS, &[]);
+        run.chat.set_origin(origin);
+        run.builds("axle");
+        run.says(&[("submit_plan", stage_plan("frame"))]);
+        run.says(&set("frame", "asa"));
+        assert_eq!(run.chat.waiting(), Some(Waiting::Confirmation));
+    }
 }
 
 /// The same for a plan that is built in one go, and for what the user changed

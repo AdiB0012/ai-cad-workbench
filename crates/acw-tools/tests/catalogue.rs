@@ -512,8 +512,9 @@ fn the_schema_and_the_rust_checks_agree_on_every_tool() {
         ),
         (
             "submit_plan@1",
-            json!({"steps": ["Floor"], "assertions": []}),
-            false,
+            json!({"steps": ["The sizes"], "parameters": [{"name": "length", "value": "400 mm"}],
+                   "tools": ["set_parameter"], "assertions": []}),
+            true,
         ),
         (
             "submit_plan@1",
@@ -917,6 +918,29 @@ fn rules_only_rust_can_check() {
             json!({"part": "c", "id": "r", "intent": "Round two edges", "radius_mm": 1,
                    "edges": [{"id": "e", "edge": ["a.b", "c.d"]}, {"id": "e", "edge": ["a.b", "c.e"]}]}),
             "edges[1].id",
+        ),
+        // Only a plan that just sets sizes may have nothing to measure.
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": []}),
+            "assertions",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["The sizes"], "parameters": [{"name": "length", "value": "400 mm"}],
+                   "assertions": []}),
+            "assertions",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["The sizes"], "parameters": [{"name": "length", "value": "400 mm"}],
+                   "tools": ["set_parameter", "create_part"], "assertions": []}),
+            "assertions",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["The sizes"], "tools": ["set_parameter"], "assertions": []}),
+            "assertions",
         ),
         (
             "submit_plan@1",

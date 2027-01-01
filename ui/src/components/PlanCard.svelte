@@ -23,7 +23,7 @@
   import type { Actions } from '../lib/actions';
   import { shown as written } from '../lib/assembly';
   import { componentTitle } from '../lib/component-text';
-  import { withoutSize } from '../lib/plan-size';
+  import { onlySetsSizes, withoutSize } from '../lib/plan-size';
   import type {
     ChatCorrection,
     ChatPlan,
@@ -42,7 +42,7 @@
   import { featureName, fullName, partName, partNames } from '../lib/names.svelte';
   import { layoutDraft, layoutWithout, withLayout, type LayoutDraft, type Standing } from '../lib/plan-layout';
   import { answers } from '../lib/programs';
-  import { limitsHold, modelGap, runOf } from '../lib/runs';
+  import { limitsHold, modelGap, runOf, tally } from '../lib/runs';
   import ActionButton from './ActionButton.svelte';
   import BuildPictures from './BuildPictures.svelte';
   import Icon from './Icon.svelte';
@@ -82,7 +82,6 @@
   /** Of a plan built in stages, the run has the measure of the whole. */
   const verdict = $derived(plan.verdict ?? runOf(chat, plan)?.verdict ?? null);
   const checks = $derived(verdict?.checks ?? []);
-  const held = $derived(checks.filter((c) => c.status === 'passed').length);
   /** The checks as they count: with the corrections the user said yes to. */
   const asserted = $derived(shown.assertions.map((a) => plan.corrections.find((c) => c.accepted && c.planned.id === a.id)?.corrected ?? a));
 
@@ -145,7 +144,8 @@
 
   /** Whether the edit keeps `submit_plan`'s rules the card can break; the core checks them all. */
   function keepsRules(input: PlanInput): boolean {
-    return input.steps.length > 0 && input.steps.every((s) => s.trim().length >= 3) && input.assertions.length > 0;
+    const proves = input.assertions.length > 0 || onlySetsSizes(input);
+    return input.steps.length > 0 && input.steps.every((s) => s.trim().length >= 3) && proves;
   }
 
   /** Builds the plan the way the card shows (F-215). */
@@ -611,7 +611,7 @@
           </ul>
         </fieldset>
       {/if}
-      <fieldset>
+      <fieldset hidden={draft.assertions.length === 0}>
         <legend>{t('plan.doneWhen')}</legend>
         <ul class="edit-checks">
           {#each draft.assertions as a, i (i)}
@@ -654,24 +654,28 @@
           {#each earlier as c (c.id)}{@render checked(c.id.slice(SIZE.length), marked(c), true, t('plan.sizeBefore'))}{/each}
         </ul>
       {/if}
-      <h4>{t('plan.doneWhen')}</h4>
-      <ul class="checks" aria-label={t('plan.doneWhen')}>
-        {#each asserted as a, i (i)}{@render checked(describe(a), markOf(a, i), ofAssembly(a))}{/each}
-        <!-- F-414: a mount that holds still says which sizes nobody has measured. -->
-        {#each mounted as c (c.id)}{@render checked(t('plan.component', { component: mountedName(c.id) }), marked(c), true)}{/each}
-        {#if together}{@render checked(t('plan.noCollisions'), marked(together), true)}{/if}
-        {#if roomy}{@render checked(t('plan.fitsSpaces'), marked(roomy), true)}{/if}
-        {#if order}{@render checked(t('plan.canBeAssembled'), marked(order), true)}{/if}
-      </ul>
+      <!-- A stage that only sets sizes has nothing else to check (F-215). -->
+      {#if asserted.length > 0 || mounted.length > 0 || together || roomy || order}
+        <h4>{t('plan.doneWhen')}</h4>
+        <ul class="checks" aria-label={t('plan.doneWhen')}>
+          {#each asserted as a, i (i)}{@render checked(describe(a), markOf(a, i), ofAssembly(a))}{/each}
+          <!-- F-414: a mount that holds still says which sizes nobody has measured. -->
+          {#each mounted as c (c.id)}{@render checked(t('plan.component', { component: mountedName(c.id) }), marked(c), true)}{/each}
+          {#if together}{@render checked(t('plan.noCollisions'), marked(together), true)}{/if}
+          {#if roomy}{@render checked(t('plan.fitsSpaces'), marked(roomy), true)}{/if}
+          {#if order}{@render checked(t('plan.canBeAssembled'), marked(order), true)}{/if}
+        </ul>
+      {/if}
       {#if verdict && plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
       {#if edited}<p class="note">{t('plan.edited')}</p>{/if}
     {/if}
   </div>
   {#if verdict && !editing}
     <!-- AD-18: the app's word on the build, a band of its own below the plan. -->
-    <p class="verified" data-all-hold={held === checks.length}>
-      {#if held === checks.length}<Icon name="check" size={12} />{:else}<span class="dot" aria-hidden="true"></span>{/if}
-      <span>{t('plan.verified', { held: String(held), all: String(checks.length) })}</span>
+    {@const { held, all, waits } = tally(checks)}
+    <p class="verified" data-all-hold={waits ? undefined : held === all}>
+      {#if held === all}<Icon name="check" size={12} />{:else}<span class="dot" aria-hidden="true"></span>{/if}
+      <span>{t(waits ? 'plan.verifiedWaits' : 'plan.verified', { held: String(held), all: String(all) })}</span>
     </p>
   {/if}
   {#if plan.state !== 'rejected' && !editing}
@@ -856,6 +860,10 @@
   .verified[data-all-hold='false'] {
     border-top-color: var(--warn);
   }
+  /* The rest waits for a later stage, which is no fault. */
+  .verified:not([data-all-hold]) {
+    background: var(--panel);
+  }
   .verified span:not(.dot) {
     color: var(--muted);
   }
@@ -865,6 +873,9 @@
     border-radius: 50%;
     flex: none;
     background: var(--warn);
+  }
+  .verified:not([data-all-hold]) .dot {
+    background: var(--muted);
   }
   [data-all-hold='true'] .dot {
     background: var(--ok);

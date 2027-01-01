@@ -767,6 +767,12 @@ test('the card names the material a plan sets, and a size that waits for a later
     /lid_t = 3 mm\s*nothing uses lid_t yet: the later stages have to/,
     /Holds\s*plate_h\s*set by an earlier stage/,
   ]);
+  // No warning: nothing is wrong with what waits.
+  const waits = '3 of 4 hold. The rest waits for later stages';
+  await expect(card).toContainText(`Verified by the app, not the assistant: ${waits}`);
+  const told = messages(page).getByText(`The app checked the build: ${waits}.`);
+  await expect(told).toBeVisible();
+  await expect(page.locator('[data-all-hold="false"]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

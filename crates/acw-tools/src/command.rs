@@ -2569,6 +2569,7 @@ impl Executor for Routed<'_> {
             Call::SubmitPlan(input) => {
                 let library = self.core.components();
                 let gate = &mut self.gate.borrow_mut();
+                crate::verify::there_to_measure(input, model)?;
                 let unknown = crate::layout::go_together(input, gate, model, &library)?;
                 let mut outcome = self.core.run(call, ctx, model)?;
                 outcome.warnings.extend(unknown);

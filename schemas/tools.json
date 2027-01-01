@@ -19025,6 +19025,7 @@
         "additionalProperties": false,
         "properties": {
           "assertions": {
+            "description": "Empty if it just sets sizes.",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -19117,11 +19118,10 @@
               ],
               "type": "object"
             },
-            "minItems": 1,
             "type": "array"
           },
           "call_count": {
-            "description": "About one per sketch, feature, parameter and place.",
+            "description": "About one per sketch, feature, size and place.",
             "format": "uint32",
             "maximum": 1000,
             "minimum": 1,
@@ -19209,7 +19209,7 @@
               "additionalProperties": false,
               "properties": {
                 "from_mm": {
-                  "description": "The smallest x, y and z.",
+                  "description": "The smallest x, y, z.",
                   "items": {
                     "$ref": "#/$defs/length_mm"
                   },
@@ -19240,12 +19240,12 @@
             "type": "array"
           },
           "stages": {
-            "description": "Only for a long plan: the parts, or the steps of a complex part, to\nbuild and check one by one. What several share comes first: sizes,\nspaces, interfaces.",
+            "description": "Only for a long plan: the parts, or steps of a complex one, to build\nand check one by one. First what they share: sizes, spaces,\ninterfaces.",
             "items": {
               "additionalProperties": false,
               "properties": {
                 "builds": {
-                  "description": "For the user, in one sentence.",
+                  "description": "One sentence for the user.",
                   "maxLength": 300,
                   "minLength": 3,
                   "type": "string"
@@ -19260,7 +19260,7 @@
                   "$ref": "#/$defs/id"
                 },
                 "needs": {
-                  "description": "The earlier stages it builds on.",
+                  "description": "Earlier stages it builds on.",
                   "items": {
                     "$ref": "#/$defs/id"
                   },
@@ -19268,7 +19268,7 @@
                   "type": "array"
                 },
                 "parts": {
-                  "description": "The parts it makes or changes.",
+                  "description": "What it makes or changes.",
                   "items": {
                     "$ref": "#/$defs/id"
                   },

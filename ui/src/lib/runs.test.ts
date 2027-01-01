@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatRun, RunStage } from './core';
+import type { ChatRun, PlanCheck, RunStage } from './core';
 import { emptyChat } from './core/mock';
 import { t } from './i18n/index.svelte';
-import { cardAt, carried, chosen, limitsHold, stepLabel, ticked, toggled } from './runs';
+import { cardAt, carried, chosen, limitsHold, stepLabel, tally, ticked, toggled } from './runs';
 
 const stage = (id: string, rests_on: number[] = [], more: Partial<RunStage> = {}): RunStage => ({
   id,
@@ -103,4 +103,16 @@ it('a run goes by limits that are numbers in their range', () => {
   ]) {
     expect(limitsHold(wrong), JSON.stringify(wrong)).toBe(false);
   }
+});
+
+describe('the count of checks', () => {
+  const of = (...all: PlanCheck['status'][]) => tally(all.map((status, n) => ({ id: `c${n}`, status, measured_mm: null, detail: null })));
+
+  it('says that the rest waits only when nothing is wrong with it', () => {
+    expect(of('passed', 'pending')).toEqual({ held: 1, all: 2, waits: true });
+    expect(of('pending')).toEqual({ held: 0, all: 1, waits: true });
+    expect(of('passed', 'passed').waits).toBe(false);
+    expect(of('passed', 'pending', 'failed').waits).toBe(false);
+    expect(of('pending', 'warned').waits).toBe(false);
+  });
 });

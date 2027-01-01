@@ -38,14 +38,14 @@ fn the_suite_has_the_20_tasks_of_r1_fourteen_groups_beside_them_and_the_car_apar
     assert_eq!(tasks(Group::Materials), 1);
     assert_eq!(tasks(Group::Optimizing), 2);
     assert_eq!(tasks(Group::Recovery), 4);
-    assert_eq!(tasks(Group::Runs), 1);
+    assert_eq!(tasks(Group::Runs), 2);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 11);
-    assert_eq!(suite.tasks.len(), 83);
+    assert_eq!(suite.tasks.len(), 84);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 72);
+    assert_eq!(run(&[]), 73);
     assert_eq!(run(&[Group::Car]), 11);
-    assert_eq!(run(&Group::ALL), 83);
+    assert_eq!(run(&Group::ALL), 84);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -231,8 +231,8 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     assert!(layouts.iter().any(|r| r.leaves_rule) && layouts.iter().any(|r| !r.leaves_rule));
     // F-215, F-205: a run of several stages, with a question that one of them
     // waits for and a part the user leaves out. No other group has one.
-    let run = rounds().find_map(|r| r.run.as_ref()).unwrap();
-    assert!(run.waits.is_some() && run.rejects.is_some() && !run.knows.is_empty());
+    let mut runs = rounds().filter_map(|r| r.run.as_ref());
+    assert!(runs.any(|run| run.waits.is_some() && run.rejects.is_some() && !run.knows.is_empty()));
     let alone = suite.tasks.iter().filter(|t| t.runs());
     assert!(alone.into_iter().all(|t| t.group == Group::Runs));
     // F-907: a failed print that is no fault of the design, and one that is.

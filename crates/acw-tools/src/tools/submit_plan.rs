@@ -15,7 +15,7 @@ use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_component::ComponentId;
 use crate::tools::add_hole::{HoleKind, Size};
 use crate::tools::set_clearance::WIDEST_MM;
-use crate::tools::set_parameter::Expression;
+use crate::tools::set_parameter::{Expression, NAME as SET_PARAMETER};
 use crate::types::*;
 
 /// What an assertion checks. Verify measures each kind (Appendix A, 2.8):
@@ -408,7 +408,7 @@ pub struct PlanComponent {
 #[schemars(inline)]
 pub struct PlanSpace {
     pub name: Id,
-    /// The smallest x, y and z.
+    /// The smallest x, y, z.
     pub from_mm: [Length; 3],
     pub to_mm: [Length; 3],
 }
@@ -422,12 +422,12 @@ pub const MAX_STAGES: usize = 20;
 #[schemars(inline)]
 pub struct PlanStage {
     pub id: Id,
-    /// For the user, in one sentence.
+    /// One sentence for the user.
     pub builds: Text<3, 300>,
-    /// The parts it makes or changes.
+    /// What it makes or changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parts: Option<List<Id, 0, ANY>>,
-    /// The earlier stages it builds on.
+    /// Earlier stages it builds on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<List<Id, 0, MAX_STAGES>>,
     #[schemars(range(min = 1, max = MAX_CALLS))]
@@ -521,20 +521,21 @@ pub struct SubmitPlanInput {
     /// Rooms for components.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spaces: Option<List<PlanSpace, 0, MAX_BOUGHT>>,
-    /// Only for a long plan: the parts, or the steps of a complex part, to
-    /// build and check one by one. What several share comes first: sizes,
-    /// spaces, interfaces.
+    /// Only for a long plan: the parts, or steps of a complex one, to build
+    /// and check one by one. First what they share: sizes, spaces,
+    /// interfaces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stages: Option<List<PlanStage, 0, MAX_STAGES>>,
     pub steps: List<Text<3, ANY>, 1, ANY>,
     /// Every tool the steps need.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<List<BuildTool, 0, ANY>>,
-    /// About one per sketch, feature, parameter and place.
+    /// About one per sketch, feature, size and place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = MAX_CALLS))]
     pub call_count: Option<u32>,
-    pub assertions: List<Assertion, 1, ANY>,
+    /// Empty if it just sets sizes.
+    pub assertions: List<Assertion, 0, ANY>,
 }
 
 impl SubmitPlanInput {
@@ -642,6 +643,18 @@ impl SubmitPlanInput {
             .iter()
             .flat_map(|list| list.iter())
             .map(BuildTool::as_str)
+    }
+
+    /// Whether the build only sets sizes, such as the first stage of a run
+    /// (F-215): it names them, and no tool that makes or changes anything
+    /// else. Verify measures the sizes themselves, and there may be no part
+    /// yet to assert anything of.
+    pub fn only_sets_sizes(&self) -> bool {
+        let changes = build_tools();
+        let mut needs = self.needs().filter(|name| changes.contains(name));
+        self.key_sizes().next().is_some()
+            && needs.next() == Some(SET_PARAMETER)
+            && needs.all(|name| name == SET_PARAMETER)
     }
 
     /// The tool calls the plan's build needs, as far as the plan says: its
@@ -770,6 +783,13 @@ impl Validate for SubmitPlanInput {
         self.check_stages()?;
         self.check_tools()?;
         self.check_calls()?;
+        if self.assertions.is_empty() && !self.only_sets_sizes() {
+            return Err(Problem::new(
+                "assertions",
+                "at least one assertion has to prove the result; only a plan that names its \
+                 `parameters`, and no tool but set_parameter in `tools`, may have none",
+            ));
+        }
         let mut seen = std::collections::BTreeSet::new();
         for (i, a) in self.assertions.iter().enumerate() {
             if !seen.insert(a.id.as_str()) {

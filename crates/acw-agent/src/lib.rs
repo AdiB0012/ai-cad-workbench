@@ -1694,9 +1694,12 @@ impl Conversation {
     }
 
     /// The plan the user approved for what is built now. Of a run that is the
-    /// whole plan: the app approves those of its stages (F-215).
+    /// whole plan: the app approves those of its stages (F-215). A run in a
+    /// file this app did not write has none: somebody else approved it
+    /// (NF-12).
     fn approved(&self) -> Option<&PlanInput> {
         let card = match self.stage {
+            Some(_) if self.origin != saved::Origin::Own => None,
             Some(stage) => self.plans.iter().find(|p| p.reply == stage.run),
             None => self.building(),
         };

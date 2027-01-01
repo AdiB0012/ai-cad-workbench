@@ -491,6 +491,37 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
     }
 }
 
+/// Refuses a check that can never hold before anything is built for it: a
+/// plan that only sets sizes makes no part (F-215), and Verify would hold its
+/// stage against one that is not there. The sizes are checked by themselves.
+pub(crate) fn there_to_measure(
+    plan: &SubmitPlanInput,
+    state: &ProjectState,
+) -> Result<(), ToolError> {
+    if !plan.only_sets_sizes() {
+        return Ok(());
+    }
+    let gone = |a: &&Assertion| {
+        let mut parts = a.part.iter().chain(&a.to_part).peekable();
+        match parts.peek() {
+            Some(_) => parts.any(|part| state.part(part.as_str()).is_none()),
+            None => state.placements().next().is_none(),
+        }
+    };
+    let of_nothing = plan.assertions.iter().filter(gone);
+    let ids: Vec<&str> = of_nothing.map(|a| a.id.as_str()).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let why = format!(
+        "this plan only sets sizes, so there will be nothing to measure yet for {}: leave that to \
+         the stage that builds it. The app checks the sizes by itself, so `assertions` may be \
+         empty here",
+        ids.join(", ")
+    );
+    Err(ToolError::invalid("assertions", why))
+}
+
 /// Says that there is no `part`. A plan names the pieces of a part before
 /// the split gives them their ids, so the ones there are come with it (F-803).
 fn absent(part: &str, state: &ProjectState) -> String {

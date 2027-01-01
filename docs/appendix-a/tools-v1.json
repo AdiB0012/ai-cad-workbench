@@ -3855,7 +3855,7 @@
                 }
               }
             },
-            "minItems": 1
+            "description": "What Verify measures on the build. Empty only for a plan that just sets sizes: it names them in parameters, and no tool but set_parameter in tools."
           },
           "components": {
             "description": "What is bought and built around.",
