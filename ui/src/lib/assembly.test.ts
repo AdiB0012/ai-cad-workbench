@@ -187,8 +187,8 @@ describe('the place form (F-111)', () => {
 
 describe('the skeleton in the viewport (F-117)', () => {
   const core = (pendingChange: unknown) =>
-    ({ skeleton: [AXLE, { ...AXLE, name: 'lost', frame: null }], pendingChange }) as unknown as CoreState;
-  const view = (layoutForm: unknown) => ({ layoutForm }) as View;
+    ({ skeleton: [AXLE, { ...AXLE, name: 'lost', frame: null }], places: [place('wheel_fl', 'wheel')], pendingChange }) as unknown as CoreState;
+  const view = (layoutForm: unknown, guides = true) => ({ layoutForm, guides }) as View;
 
   it('draws each element that is somewhere, and the one whose form is open in the accent colour', () => {
     expect(skeletonMarks(core(null), view(null))).toEqual([{ frame: AXLE.frame, label: 'axle', accent: false }]);
@@ -217,5 +217,18 @@ describe('the skeleton in the viewport (F-117)', () => {
     ]);
     // A joint whose face is gone is nowhere.
     expect(skeletonMarks(core(null), view(null), { ...joint('revolute', { face: 'pin.side' }), axle: null })).toHaveLength(1);
+  });
+
+  it('leaves only what the user works on with the guides off', () => {
+    const names = (pending: unknown, form: unknown, joint: JointView | null = null) => skeletonMarks(core(pending), view(form, false), joint).map(({ label }) => label);
+    expect(names(null, null)).toEqual([]);
+    expect(names(null, { kind: 'element', name: 'axle' })).toEqual(['axle']);
+    expect(names(null, { kind: 'element', name: null })).toEqual([]);
+    expect(names(null, { kind: 'place', place: 'wheel_fl', part: null, face: null })).toEqual(['axle']);
+    expect(names(null, { kind: 'place', place: null, part: 'wheel', face: null })).toEqual([]);
+    const after = { kind: 'axis', point: [9, 0, 0], direction: [0, 1, 0] };
+    expect(names({ skeleton: [{ name: 'axle', change: 'changed', fields: [], before: AXLE.frame, after }] }, null)).toEqual(['axle']);
+    const roll = { joint: 'roll', kind: 'revolute', input: { at: { skeleton: 'axle' } }, axle: { point: [1, 2, 3], direction: [0, 1, 0] } } as unknown as JointView;
+    expect(names(null, null, roll)).toEqual(['roll']);
   });
 });

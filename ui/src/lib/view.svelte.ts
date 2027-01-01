@@ -226,6 +226,8 @@ export class View {
   clash = $state<string | null>(null);
   /** The form Assemble mode has open in the project panel, or `null`. */
   layoutForm = $state<LayoutForm | null>(null);
+  /** Whether Assemble mode draws the whole skeleton over the parts (F-117). It belongs to the window, as the labels on the model do. */
+  guides = $state(true);
   /**
    * How far the parts are apart in Assemble mode's exploded view: a share of
    * their whole way from 0 to 1, or `null` while it is off (F-109). It

@@ -215,6 +215,14 @@ const SCENES: Record<BarTool, () => Scene> = {
     ],
     about: [0, -8],
   }),
+  guides: () => {
+    const car = WHEELS.map((x) => wheel(x, 0, 8));
+    return {
+      before: [...WHEELS.map((x) => line('guide', [x, -19, 8], [x, 19, 8])), ...car, line('guide', [-27, 0, 8], [27, 0, 8]), line('guide', [0, 0, 0], [0, 0, 24])],
+      after: [...car],
+      about: [0, -8],
+    };
+  },
   interference: () => {
     const one = upright('b', rect(-20, -9, 5, 9), 0, 13);
     const other = (role: Role) => upright(role, rect(-5, -9, 20, 9), 6, 19);

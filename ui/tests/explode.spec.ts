@@ -62,9 +62,9 @@ async function clickWheel(page: Page, place: string) {
   await clickAt(page, [(min[0]! + max[0]!) / 2, min[1]!, (min[2]! + max[2]!) / 2]);
 }
 
-test('the tool bar has the six buttons of the mockup, and each opens what it is for', async ({ page }) => {
+test('the tool bar has the six buttons of the mockup and the guides, and each opens what it is for', async ({ page }) => {
   const { errors, outside } = await openCar(page);
-  await expect(bar(page).getByRole('button')).toHaveText(['Place', 'Joint', 'Interface', 'Skeleton', 'Interference', 'Explode']);
+  await expect(bar(page).getByRole('button')).toHaveText(['Place', 'Joint', 'Interface', 'Skeleton', 'Guides', 'Interference', 'Explode']);
   await tool(page, 'Joint').click();
   await expect(project(page).getByRole('group', { name: 'New joint' })).toBeVisible();
   await tool(page, 'Interface').click();
@@ -412,7 +412,7 @@ test('fits a small window, and speaks German (NF-19)', async ({ page }) => {
   const { errors } = await openCar(page);
   await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN', exact: true }).click();
   const german = page.getByRole('toolbar', { name: 'Werkzeuge für die Baugruppe' });
-  await expect(german.getByRole('button')).toHaveText(['Platzieren', 'Gelenk', 'Schnittstelle', 'Skelett', 'Kollision', 'Explosion']);
+  await expect(german.getByRole('button')).toHaveText(['Platzieren', 'Gelenk', 'Schnittstelle', 'Skelett', 'Hilfslinien', 'Kollision', 'Explosion']);
   await german.getByRole('button', { name: 'Explosion' }).click();
   await expect(canvas(page)).toHaveAttribute('data-apart', '1.00');
   const view = (await canvas(page).boundingBox())!;

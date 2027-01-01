@@ -46,6 +46,7 @@ export const TOOL_ICONS: Record<BarTool, ToolIcon> = {
   joint: { lines: `${circle(5.5, 14, 2.2)}M7.7 14H18M6.7 12.2l5.6-9M16.3 10.8a11 11 0 0 0-3.2-5M16.7 8.6l-.4 2.3-2.2-.6` },
   interface: { lines: 'M2 5l5.5-2.5v12L2 17zM12.5 5L18 2.5v12L12.5 17z', dashed: 'M9 9.8h2.5', filled: [circle(4.75, 7.7, 1), circle(4.75, 12, 1), circle(15.25, 7.7, 1), circle(15.25, 12, 1)].join('') },
   skeleton: { lines: 'M2 13l8-3.8 8 3.8-8 3.8z', dashed: 'M10 1.8V13', filled: circle(10, 13, 1.6) },
+  guides: { lines: 'M2.5 12.5c2-3 4.5-4.5 7.5-4.5s5.5 1.5 7.5 4.5c-2 3-4.5 4.5-7.5 4.5s-5.5-1.5-7.5-4.5z', dashed: 'M2 4h16', filled: circle(10, 12.5, 2) },
   interference: { lines: 'M3.5 4.5h7a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM9.5 8h7a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z', filled: 'M8.5 8h3v5.5h-3z' },
   explode: { lines: 'M4 4.8l6-2.7 6 2.7-6 2.7zM4 13l6-2.7 6 2.7-6 2.7zM4 13v2.2l6 2.7 6-2.7V13', dotted: 'M4 7.3v3.5M16 7.3v3.5' },
 

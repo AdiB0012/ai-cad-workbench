@@ -7,7 +7,7 @@ import { expectReason, open } from './app';
 // tool without an icon or a card fails here, however it got into its bar.
 
 /** The four modes with the number of their tools. Print prep has the three of the part on the plate, too. */
-const MODES = { design: 11, assemble: 6, print: 9, analyze: 6 };
+const MODES = { design: 11, assemble: 7, print: 9, analyze: 6 };
 
 const canvas = (page: Page) => page.getByRole('main').locator('canvas');
 /** The bar of the mode in use. The view's own bar runs from top to bottom. */
@@ -264,7 +264,7 @@ test('a dialog that closes gives the focus back to a tool without its card, so t
 test('a click on a grey tool says at once what it needs, also before there is a project', async ({ page }) => {
   const { errors } = await open(page);
   await toMode(page, 'assemble');
-  await expect(tools(page)).toHaveCount(6);
+  await expect(tools(page)).toHaveCount(7);
   await expectReason(tool(page, 'Place'), 'Open a project first.');
   await tool(page, 'Explode').click({ force: true });
   await expect(card(page).locator('.why')).toHaveText('Open a project first.');

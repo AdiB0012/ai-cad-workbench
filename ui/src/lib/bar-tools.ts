@@ -10,7 +10,7 @@ import type { ModeId } from './modes';
 /** The tools of each mode's bar, in their order. */
 export const BAR_TOOLS = {
   design: DESIGN_BUTTONS,
-  assemble: ['place', 'joint', 'interface', 'skeleton', 'interference', 'explode'],
+  assemble: ['place', 'joint', 'interface', 'skeleton', 'guides', 'interference', 'explode'],
   print: ['optimize', 'orient', 'split', 'plate', 'export', 'open', 'print', 'mark', 'report'],
   analyze: ['mass', 'centre', 'balance', 'strength', 'overhang', 'compare'],
 } as const satisfies Record<ModeId, readonly string[]>;

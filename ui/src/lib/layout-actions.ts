@@ -49,6 +49,23 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
       view.openLayout({ kind: 'element', name: null, ...(waits ? { then: { ...now } } : {}) });
     },
   });
+  /** Why the guides cannot be switched now: none would show or go. */
+  const noGuides = (): MessageKey | null => {
+    if (core.project === null) return 'bar.noProject';
+    if (view.mode !== 'assemble') return 'layout.guidesMode';
+    if (core.skeleton.length === 0) return 'layout.noSkeleton';
+    return view.apart === null ? null : 'layout.guidesApart';
+  };
+  actions.register({
+    id: 'layout.guides',
+    label: () => 'layout.guides',
+    title: () => 'layout.guidesTitle',
+    shortcut: 'G',
+    enabled: () => ready() && noGuides() === null,
+    why: noGuides,
+    pressed: () => view.guides,
+    run: () => (view.guides = !view.guides),
+  });
   actions.register({
     id: 'layout.scale',
     label: () => 'scale.action',
