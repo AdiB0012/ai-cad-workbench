@@ -216,6 +216,27 @@ fn a_run_builds_the_parts_of_a_plan_while_the_user_is_away() {
     small.shutdown();
 }
 
+/// ACW-273 (F-209): the plan that the user approved is the click for the
+/// filament of a part. A plan that does not name it leaves the call waiting
+/// for one, and nobody is there.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_filament_the_plan_does_not_name_waits_for_the_user() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let silent = planted.run(&mut h, "deck-in-two-halves", |a| {
+        for call in a.replies.iter_mut().flat_map(|r| &mut r.calls) {
+            let checks = call.input.get_mut("assertions");
+            for check in checks.and_then(Value::as_array_mut).into_iter().flatten() {
+                check.as_object_mut().unwrap().remove("material");
+            }
+        }
+    });
+    h.shutdown();
+    assert_eq!(failed(&silent), ["made_for asa"; 2]);
+}
+
 /// F-312: the app names the cost of a test before the click that starts it,
 /// from what the reference solutions took once. Longer instructions, tool
 /// lists or summaries make each request larger.

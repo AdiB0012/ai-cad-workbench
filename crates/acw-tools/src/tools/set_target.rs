@@ -40,8 +40,7 @@ impl From<NozzleMaterial> for acw_print::NozzleMaterial {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetTargetInput {
-    /// The part that gets a target of its own. Without it, the project's
-    /// default changes.
+    /// The part that gets a target of its own. Default: the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
     /// The printer profile's id, such as bambu-lab-p1s. A choice left out,
@@ -61,12 +60,12 @@ pub struct SetTargetInput {
     /// The material's id, such as petg.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
-    /// true: the part drops its own target and follows the project's
-    /// default again. Takes a part alone.
+    /// true: the part follows the project's default again. Takes a part
+    /// alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_default: Option<bool>,
-    /// true: take its printer, material and fit table values from the
-    /// library again, for every part made for it.
+    /// true: take its values from the library again, for every part made for
+    /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh: Option<bool>,
 }

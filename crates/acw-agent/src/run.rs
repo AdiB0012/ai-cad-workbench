@@ -29,6 +29,7 @@
 //! and so does the conversation afterwards: a long run makes no request
 //! longer (F-307). The model reads what came of the run instead.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use acw_gateway::{ChatRequest, Role};
@@ -37,8 +38,9 @@ use serde::{Deserialize, Serialize};
 use crate::correction;
 use crate::saved::Origin;
 use crate::{
-    AgentError, Answer, Approval, Conversation, Entry, Finished, Host, Limit, Limits, Mode, Phase,
-    Plan, PlanInput, PlanState, Question, Reached, Selected, State, Status, Verdict, Waiting,
+    AgentError, Answer, Approval, Check, Conversation, Depth, Entry, Finished, Host, Limit, Limits,
+    Mode, Phase, Plan, PlanInput, PlanState, Question, Reached, Selected, State, Status, Verdict,
+    Waiting,
 };
 
 /// The smallest context window a run is offered in, in tokens. A stage is
@@ -719,6 +721,11 @@ impl Conversation {
             if let Some(card) = card
                 && matches!(card.state, PlanState::Review | PlanState::Running)
             {
+                // No stage is to come that could use a size any more.
+                let checks = card.verdict.iter_mut().flat_map(|v| &mut v.checks);
+                checks
+                    .filter(|c| c.status == Status::Pending)
+                    .for_each(Check::left_unused);
                 card.state = state;
                 self.plan_changed(reply);
             }
@@ -768,7 +775,7 @@ impl Conversation {
                 Phase::Clarify
             };
             let mut entry = Entry::new(self.next_id, Role::User);
-            entry.text = brief(run, n);
+            entry.text = brief(run, n, &self.sizes_waiting());
             entry.answers = answers;
             entry.stage = Some(of);
             self.next_id += 1;
@@ -911,12 +918,16 @@ impl Conversation {
         let plan = self.stage_mut(n)?.plan;
         let card = plan.and_then(|plan| self.plans.iter().find(|p| p.reply == plan));
         let built = card.filter(|c| matches!(c.state, PlanState::Review | PlanState::Unchanged));
-        if let Some(sound) = built.map(is_sound) {
+        if let Some(card) = built {
+            let sound = is_sound(card);
+            let checks = card.verdict.iter().flat_map(|verdict| &verdict.checks);
+            let used: Vec<Check> = checks.filter(|c| c.size().is_some()).cloned().collect();
             let end = host.mark();
             let stage = self.stage_mut(n)?;
             stage.state = StageState::Built;
             stage.sound = sound;
             stage.calls.end = end.max(stage.calls.start);
+            self.settle_sizes(&used);
             return pause;
         }
         let from = self.stage_mut(n)?.calls.start;
@@ -941,6 +952,86 @@ impl Conversation {
         pause
     }
 
+    /// How the build that ended is measured: in a stage with others still to
+    /// come, a key size may wait for one that uses it.
+    pub(crate) fn depth(&self) -> Depth {
+        let to_come = |run: &Run| {
+            let mut stages = run.stages.iter();
+            stages.any(|s| matches!(s.state, StageState::Waiting | StageState::Asked))
+        };
+        match self.stage.and(self.run()) {
+            Some(run) if to_come(run) => Depth::Stage,
+            _ => Depth::Full,
+        }
+    }
+
+    /// The cards of the stages that are built, in the plan's order.
+    fn built_cards(&self) -> Vec<u64> {
+        let Some(run) = self.run() else {
+            return Vec::new();
+        };
+        run.built().filter_map(|n| run.stages[n].plan).collect()
+    }
+
+    /// The key sizes the built stages set and nothing uses yet, by name.
+    fn sizes_waiting(&self) -> Vec<String> {
+        let built = self.built_cards();
+        let cards = self.plans.iter().filter(|p| built.contains(&p.reply));
+        let checks = cards.filter_map(|p| p.verdict.as_ref());
+        let names: BTreeSet<&str> = checks
+            .flat_map(|verdict| &verdict.checks)
+            .filter(|c| c.status == Status::Pending)
+            .filter_map(Check::size)
+            .collect();
+        names.into_iter().map(str::to_string).collect()
+    }
+
+    /// Adds to the verdict on a stage the key sizes that an earlier one set
+    /// and this one is the first to use: whether they can be changed is
+    /// settled by what it built, so it is the one to mend it.
+    pub(crate) fn measure_sizes(&self, verdict: &mut Verdict, host: &mut impl Host) {
+        if self.stage.is_none() {
+            return;
+        }
+        let own: BTreeSet<&str> = verdict.checks.iter().filter_map(Check::size).collect();
+        let mut names = self.sizes_waiting();
+        names.retain(|name| !own.contains(name.as_str()));
+        if names.is_empty() {
+            return;
+        }
+        let used = host.sizes(&names, Depth::Stage).into_iter();
+        verdict
+            .checks
+            .extend(used.filter(|c| matches!(c.status, Status::Passed | Status::Failed)));
+    }
+
+    /// Puts what was measured of the key sizes that waited on the cards of
+    /// the stages that set them, so that none of them waits any more. A size
+    /// that cannot be changed is a warning there: the stage that is the first
+    /// to use it was measured with it, and has the failure on its own card.
+    fn settle_sizes(&mut self, measured: &[Check]) {
+        for reply in self.built_cards() {
+            let Some(card) = self.plans.iter_mut().find(|p| p.reply == reply) else {
+                continue;
+            };
+            let checks = card.verdict.iter_mut().flat_map(|v| &mut v.checks);
+            let mut settled = false;
+            for check in checks.filter(|c| c.status == Status::Pending) {
+                let new = measured.iter().find(|new| new.id == check.id);
+                if let Some(new) = new.filter(|new| new.status != Status::Pending) {
+                    *check = new.clone();
+                    if check.status == Status::Failed {
+                        check.status = Status::Warned;
+                    }
+                    settled = true;
+                }
+            }
+            if settled {
+                self.plan_changed(reply);
+            }
+        }
+    }
+
     /// The run waits for the user, for `pause` or since nothing is left to
     /// do.
     fn end_run(&mut self, pause: Option<Pause>, host: &mut impl Host) {
@@ -958,9 +1049,14 @@ impl Conversation {
         if pause.is_some() || to_come || !built || host.stopped().is_some() {
             return;
         }
+        let waiting = self.sizes_waiting();
+        if !waiting.is_empty() {
+            let left = host.sizes(&waiting, Depth::Full);
+            self.settle_sizes(&left);
+        }
         let card = self.plans.iter().find(|p| p.reply == plan);
         if let Some(input) = card.map(|card| card.current().clone()) {
-            let verdict = host.verify(&input, crate::Depth::Full, None);
+            let verdict = host.verify(&input, Depth::Full, None);
             if let Some(run) = self.run_mut() {
                 run.verdict = Some(verdict);
             }
@@ -1023,8 +1119,8 @@ fn is_sound(card: &Plan) -> bool {
 }
 
 /// The note that starts the stage `n` of `run`: what to build, what is there,
-/// and what is not.
-fn brief(run: &Run, n: usize) -> String {
+/// with the key `sizes` nothing uses yet, and what is not.
+fn brief(run: &Run, n: usize, sizes: &[String]) -> String {
     let stage = &run.stages[n];
     let mut text = format!(
         "[A note of the app] Stage {} of {}, {}: {}",
@@ -1055,6 +1151,13 @@ fn brief(run: &Run, n: usize) -> String {
         text.push_str(&format!(
             "\nBuilt before it, and in the summary of the model: {built}. Build on them, and \
              change them only where this stage needs it."
+        ));
+    }
+    if !sizes.is_empty() {
+        text.push_str(&format!(
+            "\nSizes they set for the later stages, and nothing uses yet: {}. Write the sizes of \
+             this stage with those that are meant for it.",
+            sizes.join(", ")
         ));
     }
     let to_come = named(|stage| {

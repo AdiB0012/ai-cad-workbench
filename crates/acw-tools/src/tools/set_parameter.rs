@@ -98,9 +98,12 @@ pub struct ParameterMeasure {
     pub joints: Vec<String>,
 }
 
+/// The name of the tool.
+pub(crate) const NAME: &str = "set_parameter";
+
 impl Tool for SetParameter {
     const SPEC: ToolSpec = ToolSpec {
-        name: "set_parameter",
+        name: NAME,
         version: 1,
         group: Group::Modeling,
         effect: Effect::Propose,

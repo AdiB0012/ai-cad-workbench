@@ -42,7 +42,7 @@
   import { featureName, fullName, partName, partNames } from '../lib/names.svelte';
   import { layoutDraft, layoutWithout, withLayout, type LayoutDraft, type Standing } from '../lib/plan-layout';
   import { answers } from '../lib/programs';
-  import { limitsHold, modelGap, runOf } from '../lib/runs';
+  import { limitsHold, modelGap, runOf, tally } from '../lib/runs';
   import ActionButton from './ActionButton.svelte';
   import BuildPictures from './BuildPictures.svelte';
   import Icon from './Icon.svelte';
@@ -82,7 +82,6 @@
   /** Of a plan built in stages, the run has the measure of the whole. */
   const verdict = $derived(plan.verdict ?? runOf(chat, plan)?.verdict ?? null);
   const checks = $derived(verdict?.checks ?? []);
-  const held = $derived(checks.filter((c) => c.status === 'passed').length);
   /** The checks as they count: with the corrections the user said yes to. */
   const asserted = $derived(shown.assertions.map((a) => plan.corrections.find((c) => c.accepted && c.planned.id === a.id)?.corrected ?? a));
 
@@ -145,7 +144,9 @@
 
   /** Whether the edit keeps `submit_plan`'s rules the card can break; the core checks them all. */
   function keepsRules(input: PlanInput): boolean {
-    return input.steps.length > 0 && input.steps.every((s) => s.trim().length >= 3) && input.assertions.length > 0;
+    // A plan that only sets sizes has its sizes checked (F-215).
+    const proves = input.assertions.length > 0 || (input.parameters?.length ?? 0) > 0;
+    return input.steps.length > 0 && input.steps.every((s) => s.trim().length >= 3) && proves;
   }
 
   /** Builds the plan the way the card shows (F-215). */
@@ -361,7 +362,7 @@
       case 'checks_pass':
         return t('plan.checksPass', { part });
       case 'fits_target':
-        return t('plan.fitsTarget', { part });
+        return a.material ? t('plan.fitsTargetIn', { part, material: materialName(a.material) }) : t('plan.fitsTarget', { part });
       case 'no_collisions': {
         const free = a.part ? t('plan.noCollisionsOf', { part }) : t('plan.noCollisions');
         return a.min_mm ? t('plan.apart', { free, min: mm(a.min_mm) }) : free;
@@ -373,6 +374,12 @@
         return a.min_mm ? t('plan.apart', { free, min: mm(a.min_mm) }) : free;
       }
     }
+  }
+
+  /** What the library calls a material that the plan names by its id. */
+  function materialName(id: string): string {
+    const known = core.materials.materials.find((m) => m.id === id.toLowerCase());
+    return known?.values?.name ?? id;
   }
 
   /** The face a distance goes to, with its part when that is another one. */
@@ -403,6 +410,10 @@
   /** What Verify's checks of the key sizes are named with. */
   const SIZE = 'parameters.';
   const sizeMark = ({ name }: PlanParameter) => marked(checks.find((c) => c.id === `${SIZE}${name}`));
+  /** Sizes an earlier stage of the run set and this one is the first to use (F-215). */
+  const earlier = $derived(
+    checks.filter((c) => c.id.startsWith(SIZE) && !shown.parameters?.some(({ name }) => c.id === `${SIZE}${name}`)),
+  );
 
   /** The core's id for a component of the plan at its place, and for a space of it. */
   const placedMark = ({ part }: PlanComponent) => marked(checks.find((c) => c.id === `layout.${part}`));
@@ -571,7 +582,7 @@
     {#if editing && draft}
       <label class="field">
         <span>{t('plan.summary')}</span>
-        <input type="text" bind:value={draft.summary} maxlength="500" />
+        <textarea rows="3" bind:value={draft.summary}></textarea>
       </label>
       <fieldset>
         <legend>{t('plan.steps')}</legend>
@@ -601,7 +612,7 @@
           </ul>
         </fieldset>
       {/if}
-      <fieldset>
+      <fieldset hidden={draft.assertions.length === 0}>
         <legend>{t('plan.doneWhen')}</legend>
         <ul class="edit-checks">
           {#each draft.assertions as a, i (i)}
@@ -636,30 +647,36 @@
         {#each shown.steps as step, i (i)}<li>{step}</li>{/each}
       </ol>
       {@render around()}
-      {#if shown.parameters?.length}
+      {#if shown.parameters?.length || earlier.length > 0}
         <h4>{t('plan.sizes')}</h4>
         <ul class="checks" aria-label={t('plan.sizes')}>
-          {#each shown.parameters as p (p.name)}{@render checked(`${p.name} = ${p.value}`, sizeMark(p))}{/each}
+          <!-- One that waits for a later stage says so. -->
+          {#each shown.parameters ?? [] as p (p.name)}{@render checked(`${p.name} = ${p.value}`, sizeMark(p), true)}{/each}
+          {#each earlier as c (c.id)}{@render checked(c.id.slice(SIZE.length), marked(c), true, t('plan.sizeBefore'))}{/each}
         </ul>
       {/if}
-      <h4>{t('plan.doneWhen')}</h4>
-      <ul class="checks" aria-label={t('plan.doneWhen')}>
-        {#each asserted as a, i (i)}{@render checked(describe(a), markOf(a, i), ofAssembly(a))}{/each}
-        <!-- F-414: a mount that holds still says which sizes nobody has measured. -->
-        {#each mounted as c (c.id)}{@render checked(t('plan.component', { component: mountedName(c.id) }), marked(c), true)}{/each}
-        {#if together}{@render checked(t('plan.noCollisions'), marked(together), true)}{/if}
-        {#if roomy}{@render checked(t('plan.fitsSpaces'), marked(roomy), true)}{/if}
-        {#if order}{@render checked(t('plan.canBeAssembled'), marked(order), true)}{/if}
-      </ul>
+      <!-- A stage that only sets sizes has nothing else to check (F-215). -->
+      {#if asserted.length > 0 || mounted.length > 0 || together || roomy || order}
+        <h4>{t('plan.doneWhen')}</h4>
+        <ul class="checks" aria-label={t('plan.doneWhen')}>
+          {#each asserted as a, i (i)}{@render checked(describe(a), markOf(a, i), ofAssembly(a))}{/each}
+          <!-- F-414: a mount that holds still says which sizes nobody has measured. -->
+          {#each mounted as c (c.id)}{@render checked(t('plan.component', { component: mountedName(c.id) }), marked(c), true)}{/each}
+          {#if together}{@render checked(t('plan.noCollisions'), marked(together), true)}{/if}
+          {#if roomy}{@render checked(t('plan.fitsSpaces'), marked(roomy), true)}{/if}
+          {#if order}{@render checked(t('plan.canBeAssembled'), marked(order), true)}{/if}
+        </ul>
+      {/if}
       {#if verdict && plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
       {#if edited}<p class="note">{t('plan.edited')}</p>{/if}
     {/if}
   </div>
   {#if verdict && !editing}
     <!-- AD-18: the app's word on the build, a band of its own below the plan. -->
-    <p class="verified" data-all-hold={held === checks.length}>
-      {#if held === checks.length}<Icon name="check" size={12} />{:else}<span class="dot" aria-hidden="true"></span>{/if}
-      <span>{t('plan.verified', { held: String(held), all: String(checks.length) })}</span>
+    {@const { held, all, waits } = tally(checks)}
+    <p class="verified" data-all-hold={waits ? undefined : held === all}>
+      {#if held === all}<Icon name="check" size={12} />{:else}<span class="dot" aria-hidden="true"></span>{/if}
+      <span>{t(waits ? 'plan.verifiedWaits' : 'plan.verified', { held: String(held), all: String(all) })}</span>
     </p>
   {/if}
   {#if plan.state !== 'rejected' && !editing}
@@ -844,6 +861,10 @@
   .verified[data-all-hold='false'] {
     border-top-color: var(--warn);
   }
+  /* The rest waits for a later stage, which is no fault. */
+  .verified:not([data-all-hold]) {
+    background: var(--panel);
+  }
   .verified span:not(.dot) {
     color: var(--muted);
   }
@@ -853,6 +874,9 @@
     border-radius: 50%;
     flex: none;
     background: var(--warn);
+  }
+  .verified:not([data-all-hold]) .dot {
+    background: var(--muted);
   }
   [data-all-hold='true'] .dot {
     background: var(--ok);
@@ -994,7 +1018,8 @@
     gap: 4px;
   }
   input[type='text'],
-  input[type='number'] {
+  input[type='number'],
+  textarea {
     font: inherit;
     color: var(--text);
     background: var(--card);
@@ -1002,6 +1027,9 @@
     border-radius: 6px;
     padding: 2px 6px;
     min-width: 0;
+  }
+  textarea {
+    resize: vertical;
   }
   .edit-steps input[type='text'] {
     flex: 1;

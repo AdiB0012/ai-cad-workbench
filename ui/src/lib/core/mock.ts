@@ -3710,11 +3710,10 @@ export function createMockCore(
   /** `submit_plan`'s rules, as far as the card can break them (Appendix A). */
   function planInvalid(plan: PlanInput): string | null {
     if (JSON.stringify(plan).includes(':null')) return 'null is not a value; leave the field out instead';
-    if ((plan.summary ?? '').length > 500) return 'summary: at most 500 characters';
     if (plan.steps.length === 0) return 'steps: at least one step';
     const short = plan.steps.findIndex((step) => step.trim().length < 3);
     if (short >= 0) return `steps[${short}]: at least 3 characters`;
-    if (plan.assertions.length === 0) return 'assertions: at least one assertion';
+    if (plan.assertions.length === 0 && !plan.parameters?.length) return 'assertions: at least one assertion has to prove the result';
     const guessed = plan.assertions.findIndex(
       (a) => a.kind === 'hole' && a.hole_kind !== 'plain' && (a.min_mm ?? a.max_mm) !== undefined,
     );

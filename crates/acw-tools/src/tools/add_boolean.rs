@@ -30,7 +30,7 @@ pub struct AddBooleanInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<Id>,
     pub operation: BooleanOperation,
-    /// The helper body, such as a cutter. The boolean uses it up.
+    /// Such as a cutter.
     pub tool: Id,
 }
 

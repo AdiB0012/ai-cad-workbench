@@ -16,6 +16,8 @@ use acw_core::transaction::NoJournal;
 use acw_core::{ProjectState, Transactions, Why};
 use acw_tools::split::{cuts_of, has_own, picked};
 use acw_tools::ties::Kind;
+use acw_tools::tools::submit_plan::SubmitPlanInput;
+use acw_tools::verify::Depth;
 use acw_tools::{
     CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase, Registry,
     Request, Sinks, ToolError,
@@ -885,6 +887,179 @@ fn pieces_take_no_other_parts_name() {
     assert_eq!(pieces, ["deck_piece_1", "deck_2"]);
     let left = bench.state().part("deck_1").unwrap();
     assert_eq!(left["features"], json!([]));
+}
+
+/// ACW-273: a plan names the halves of a part before there are any, so the
+/// call gives them their ids. They keep them when the cuts move.
+#[test]
+fn the_call_names_the_pieces() {
+    let mut bench = Bench::new();
+    let named = |ids: &[&str]| json!({ "part": PLATE, "pieces": ids });
+    let halves = ["deck_rear", "deck_front"];
+
+    let err = bench.refused("split_part", named(&["deck_rear"]));
+    assert_eq!(err.field.as_deref(), Some("pieces"));
+    assert!(err.message.contains("make 2 pieces"), "{}", err.message);
+    for taken in [PLATE, "lid"] {
+        bench.done("create_part", json!({ "part": "lid" }));
+        let err = bench.refused("split_part", named(&["deck_rear", taken]));
+        assert_eq!(err.field.as_deref(), Some("pieces[1]"));
+        bench.undo();
+    }
+
+    let done = bench.done("split_part", named(&halves));
+    assert_eq!(pieces::of(bench.state(), PLATE), halves);
+    assert_eq!(done.measure["pieces"][0]["part"], "deck_rear");
+    assert_eq!(bench.split_of(PLATE).joints[0].between, halves);
+    for (part, side) in halves.into_iter().zip([Side::Before, Side::After]) {
+        let link = pieces::PieceOf::read(bench.state().part(part).unwrap()).unwrap();
+        assert_eq!(link.sides["c1"], side, "in order along the part");
+    }
+
+    // The cut moves, and then there is one more.
+    let cuts = |at: &[f64]| {
+        let cuts = at.iter().enumerate();
+        let cuts = cuts.map(|(n, at)| json!({ "id": format!("n{n}"), "across": "X", "at_mm": at }));
+        json!({ "part": PLATE, "cuts": cuts.collect::<Vec<_>>() })
+    };
+    bench.done("split_part", cuts(&[250.0]));
+    assert_eq!(pieces::of(bench.state(), PLATE), halves);
+    bench.done("split_part", cuts(&[200.0, 300.0]));
+    let three = pieces::of(bench.state(), PLATE);
+    assert!(halves.iter().all(|id| three.contains(id)), "{three:?}");
+    assert_eq!(three.len(), 3);
+
+    // A number in a given id is not taken for the app's own.
+    let mut bench = Bench::new();
+    bench.done("split_part", named(&["deck_3", "deck_1"]));
+    let mut more = cuts(&[100.0]);
+    more["cuts"][0]["id"] = json!("c0");
+    let kept = json!({ "id": "c1", "across": "X", "at_mm": 243 });
+    more["cuts"].as_array_mut().unwrap().push(kept);
+    bench.done("split_part", more);
+    let mut ids = pieces::of(bench.state(), PLATE);
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 3, "{ids:?}");
+}
+
+/// A print and a place on a build plate go by the id of a piece, so a call that
+/// names the pieces takes it from none that has one (F-804).
+#[test]
+fn a_piece_with_a_place_on_a_plate_keeps_its_id() {
+    let mut bench = Bench::new();
+    let named = |ids: [&str; 2]| json!({ "part": PLATE, "pieces": ids });
+    bench.done("split_part", json!({ "part": PLATE }));
+    let front = json!({ "pieces": [{ "part": "deck_2", "count": 1 }] });
+    bench.done("arrange_plates", front);
+    let taken_away = |bench: &mut Bench, ids: [&str; 2], n: usize| {
+        let err = bench.refused("split_part", named(ids));
+        assert_eq!(err.field, Some(format!("pieces[{n}]")));
+        err.message.clone()
+    };
+    let said = taken_away(&mut bench, ["deck_rear", "deck_front"], 1);
+    assert!(said.contains("give it \"deck_2\""), "{said}");
+    // Nor does another piece get it.
+    let said = taken_away(&mut bench, ["deck_2", "deck_1"], 0);
+    assert!(said.contains("is another piece now"), "{said}");
+
+    // The piece without one is called anew, and the other stays where it is.
+    bench.done("split_part", named(["deck_rear", "deck_2"]));
+    assert_eq!(pieces::of(bench.state(), PLATE), ["deck_rear", "deck_2"]);
+    let state = bench.state();
+    let plates = state.plates().standing(state);
+    let on: Vec<&str> = plates
+        .iter()
+        .flat_map(|plate| &plate.pieces)
+        .map(|piece| piece.part.as_str())
+        .collect();
+    assert_eq!(on, ["deck_2"]);
+}
+
+/// F-120: no piece is called what another part is called.
+#[test]
+fn a_given_id_reads_like_no_other_part() {
+    let mut bench = Bench::new();
+    let named = |ids: [&str; 2]| json!({ "part": PLATE, "pieces": ids });
+    bench.done("create_part", json!({ "part": "lid" }));
+    bench.done("set_name", json!({ "part": "lid", "name": "Deck front" }));
+    let err = bench.refused("split_part", named(["deck_rear", "deck_front"]));
+    assert_eq!(err.field.as_deref(), Some("pieces[1]"));
+    assert!(err.message.contains("\"lid\""), "{}", err.message);
+    // The names the pieces have are free for the pieces that come after them.
+    bench.done("split_part", named(["deck_rear", "deck_nose"]));
+    bench.done("split_part", named(["deck_nose", "deck_rear"]));
+    assert_eq!(pieces::of(bench.state(), PLATE), ["deck_nose", "deck_rear"]);
+}
+
+/// F-209: the approved plan's material needs no click on a piece of a part that
+/// the same build made. A piece of a part the user had is the user's part too.
+#[test]
+fn a_piece_of_the_users_part_waits_for_a_click_on_its_material() {
+    let plan: SubmitPlanInput = serde_json::from_value(json!({
+        "steps": ["The deck in two halves"],
+        "assertions": [{ "id": "rear_fits", "kind": "fits_target", "part": "deck_rear",
+                         "material": "asa" }]
+    }))
+    .unwrap();
+    let split = || json!({ "part": PLATE, "pieces": ["deck_rear", "deck_front"] });
+    let agent = Context::agent(Phase::Act);
+    let approved = |bench: &mut Bench, calls: Vec<(&str, Value)>| {
+        let mut log = MemoryLog::default();
+        let now = bench.path.transactions().revision();
+        bench.path.begin(&agent, now, AT, &mut log).unwrap();
+        for (tool, input) in calls {
+            let click = bench.path.user_clicked(&agent, tool, &input);
+            let request = Request {
+                tool,
+                input: &input,
+                confirmation: click.as_ref(),
+                at: AT,
+            };
+            let done = bench.path.call(&agent, request, &mut log);
+            assert!(done.ok, "{tool}: {:?}", done.error);
+        }
+        let set = json!({ "part": "deck_rear", "material": "asa" });
+        assert!(
+            bench
+                .path
+                .confirm_needed(&agent, "set_target", &set)
+                .is_some()
+        );
+        bench.path.is_approved(&plan, "set_target", &set)
+    };
+    let all = plate().into_iter().chain([("split_part", split())]);
+    assert!(approved(&mut Bench::with(Vec::new()), all.collect()));
+    assert!(!approved(&mut Bench::new(), vec![("split_part", split())]));
+}
+
+/// A plan that names the halves and a build that did not: the check says what
+/// there is, and how to mend it.
+#[test]
+fn a_piece_that_is_called_something_else_is_named_in_the_check() {
+    let mut bench = Bench::new();
+    let plan: SubmitPlanInput = serde_json::from_value(json!({
+        "steps": ["The deck in two halves"],
+        "assertions": [
+            { "id": "rear_fits", "kind": "fits_target", "part": "deck_rear" },
+            { "id": "rear_prints", "kind": "checks_pass", "part": "deck_rear" }
+        ]
+    }))
+    .unwrap();
+    let said = |bench: &mut Bench| {
+        let checks = bench.path.verify(&plan, Depth::Full, None).checks;
+        checks
+            .into_iter()
+            .map(|c| c.detail.unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(said(&mut bench), ["there is no part \"deck_rear\""; 2]);
+    bench.done("split_part", json!({ "part": PLATE }));
+    assert_eq!(
+        said(&mut bench),
+        ["there is no part \"deck_rear\"; deck is in the pieces deck_1, deck_2: split_part with \
+          `pieces` gives them other ids"; 2]
+    );
 }
 
 #[test]

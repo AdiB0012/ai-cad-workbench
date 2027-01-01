@@ -15,7 +15,7 @@ use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_component::ComponentId;
 use crate::tools::add_hole::{HoleKind, Size};
 use crate::tools::set_clearance::WIDEST_MM;
-use crate::tools::set_parameter::Expression;
+use crate::tools::set_parameter::{Expression, NAME as SET_PARAMETER};
 use crate::types::*;
 
 /// What an assertion checks. Verify measures each kind (Appendix A, 2.8):
@@ -91,14 +91,12 @@ pub struct Assertion {
     pub id: Id,
     /// size: the part's extent along `axis`, within min_mm and max_mm.
     /// position: likewise the middle of its box in the project, at `place`.
-    /// hole: every hole of `feature`, or the one at its point or circle
-    /// `point`, is built, of `hole_kind` and `size` where given. Only a
-    /// plain hole takes min_mm and max_mm, its diameter: the app sizes the
-    /// others.
-    /// clearance: the shortest distance from face `ref` to face `to`, at
-    /// least min_mm; no max_mm to the wall or floor of a hole the app
-    /// sizes. axis_distance: as measure does, from the middle of the
-    /// hole whose wall is `ref`.
+    /// hole: every hole of `feature`, or the one at `point`, is built, of
+    /// `hole_kind` and `size` where given. Only a plain one takes min_mm and
+    /// max_mm, its diameter.
+    /// clearance: from face `ref` to face `to`, at least min_mm; no max_mm to
+    /// the wall or floor of a hole the app sizes. axis_distance: as measure
+    /// does, from the middle of the hole whose wall is `ref`.
     /// fits_target: the part fits its printer. checks_pass: no print
     /// check fails or warns; not where an overhang is meant, as a snap
     /// hook's barb.
@@ -119,7 +117,7 @@ pub struct Assertion {
     // hole: the one at this point or circle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point: Option<Id>,
-    /// clearance: the face it is from, by name or alias. An extrude
+    /// A face by its name or alias. An extrude
     /// `base` has `base.start` on its sketch's plane, `base.end` at its far
     /// end and `base.side[e]` for each curve `e`. A rect or slot `e` has
     /// `base.side[e.south]`, east, north and west, its length running east,
@@ -149,6 +147,10 @@ pub struct Assertion {
     /// hole: such as M3 or 608.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Size>,
+    /// fits_target: its material, such as asa. On a new part, set_target then
+    /// needs no click.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
 }
 
 impl Assertion {
@@ -166,6 +168,7 @@ impl Assertion {
             ("max_mm", self.max_mm.is_some()),
             ("hole_kind", self.hole_kind.is_some()),
             ("size", self.size.is_some()),
+            ("material", self.material.is_some()),
         ];
         fields
             .into_iter()
@@ -290,9 +293,17 @@ impl Assertion {
                 }
                 &["min_mm"]
             }
-            AssertionKind::ChecksPass
-            | AssertionKind::FitsTarget
-            | AssertionKind::CanBeAssembled => &[],
+            AssertionKind::FitsTarget => {
+                if self
+                    .material
+                    .as_ref()
+                    .is_some_and(|id| id.trim().is_empty())
+                {
+                    return Err(("material", "name the material by its id".into()));
+                }
+                &["material"]
+            }
+            AssertionKind::ChecksPass | AssertionKind::CanBeAssembled => &[],
         };
         if let Some(field) = self.given().into_iter().find(|f| !takes.contains(f)) {
             return Err((
@@ -397,7 +408,7 @@ pub struct PlanComponent {
 #[schemars(inline)]
 pub struct PlanSpace {
     pub name: Id,
-    /// The smallest x, y and z.
+    /// The smallest x, y, z.
     pub from_mm: [Length; 3],
     pub to_mm: [Length; 3],
 }
@@ -411,12 +422,12 @@ pub const MAX_STAGES: usize = 20;
 #[schemars(inline)]
 pub struct PlanStage {
     pub id: Id,
-    /// For the user, in one sentence.
+    /// One sentence for the user.
     pub builds: Text<3, 300>,
-    /// The parts it makes or changes.
+    /// What it makes or changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parts: Option<List<Id, 0, ANY>>,
-    /// The earlier stages it builds on.
+    /// Earlier stages it builds on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<List<Id, 0, MAX_STAGES>>,
     #[schemars(range(min = 1, max = MAX_CALLS))]
@@ -499,9 +510,9 @@ impl JsonSchema for BuildTool {
 #[serde(deny_unknown_fields)]
 pub struct SubmitPlanInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<Text<0, 500>>,
+    pub summary: Option<Text<0, ANY>>,
     // Never a size the app's rules decide: the instructions say so.
-    /// The key sizes, such as plate_length at 60 mm.
+    /// The key sizes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameters: Option<List<PlanParameter, 0, MAX_PARAMETERS>>,
     /// What is bought and built around.
@@ -510,26 +521,39 @@ pub struct SubmitPlanInput {
     /// Rooms for components.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spaces: Option<List<PlanSpace, 0, MAX_BOUGHT>>,
-    /// Only for a long plan: the parts, or the steps of a complex part, to
-    /// build and check one by one. What several share comes first: sizes,
-    /// spaces, interfaces.
+    /// Only for a long plan: the parts, or steps of a complex one, to build
+    /// and check one by one. First what they share: sizes, spaces,
+    /// interfaces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stages: Option<List<PlanStage, 0, MAX_STAGES>>,
     pub steps: List<Text<3, ANY>, 1, ANY>,
     /// Every tool the steps need.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<List<BuildTool, 0, ANY>>,
-    /// About one per sketch, feature, parameter and place.
+    /// About one per sketch, feature, size and place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = MAX_CALLS))]
     pub call_count: Option<u32>,
-    pub assertions: List<Assertion, 1, ANY>,
+    /// Empty if it just sets sizes.
+    pub assertions: List<Assertion, 0, ANY>,
 }
 
 impl SubmitPlanInput {
     /// The key sizes the plan names.
     pub fn key_sizes(&self) -> impl Iterator<Item = &PlanParameter> {
         self.parameters.iter().flat_map(|list| list.iter())
+    }
+
+    /// What `part` is printed in, as far as the plan says: the id of the
+    /// material. A plan that says two says none.
+    pub fn material_of(&self, part: &str) -> Option<&str> {
+        let about = |a: &&Assertion| a.part.as_ref().is_some_and(|p| p.as_str() == part);
+        let of_it = self.assertions.iter().filter(about);
+        let mut named = of_it.filter_map(|a| a.material.as_deref());
+        let first = named.next()?;
+        named
+            .all(|other| other.eq_ignore_ascii_case(first))
+            .then_some(first)
     }
 
     /// The components the build is made around.
@@ -619,6 +643,18 @@ impl SubmitPlanInput {
             .iter()
             .flat_map(|list| list.iter())
             .map(BuildTool::as_str)
+    }
+
+    /// Whether the build only sets sizes, such as the first stage of a run
+    /// (F-215): it names them, and no tool that makes or changes anything
+    /// else. Verify measures the sizes themselves, and there may be no part
+    /// yet to assert anything of.
+    pub fn only_sets_sizes(&self) -> bool {
+        let changes = build_tools();
+        let mut needs = self.needs().filter(|name| changes.contains(name));
+        self.key_sizes().next().is_some()
+            && needs.next() == Some(SET_PARAMETER)
+            && needs.all(|name| name == SET_PARAMETER)
     }
 
     /// The tool calls the plan's build needs, as far as the plan says: its
@@ -747,6 +783,13 @@ impl Validate for SubmitPlanInput {
         self.check_stages()?;
         self.check_tools()?;
         self.check_calls()?;
+        if self.assertions.is_empty() && !self.only_sets_sizes() {
+            return Err(Problem::new(
+                "assertions",
+                "at least one assertion has to prove the result; only a plan that names its \
+                 `parameters`, and no tool but set_parameter in `tools`, may have none",
+            ));
+        }
         let mut seen = std::collections::BTreeSet::new();
         for (i, a) in self.assertions.iter().enumerate() {
             if !seen.insert(a.id.as_str()) {

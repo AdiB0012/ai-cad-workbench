@@ -40,7 +40,7 @@
   import { costWarnings, limitNote } from '../lib/costs';
   import { answers as somebodyAnswers } from '../lib/programs';
   import { modelLabel } from '../lib/project-actions';
-  import { cardAt, modelGap, openRun, stepLabel } from '../lib/runs';
+  import { cardAt, modelGap, openRun, stepLabel, tally } from '../lib/runs';
   import { selectionLabel } from '../lib/selection-label';
   import { turnWait } from '../lib/turn-wait';
   import type { View } from '../lib/view.svelte';
@@ -606,13 +606,12 @@
             </ul>
           {/if}
           {#if message.verdict}
-            {@const held = message.verdict.checks.filter((c) => c.status === 'passed').length}
-            {@const all = message.verdict.checks.length}
+            {@const { held, all, waits } = tally(message.verdict.checks)}
             <!-- AD-18: the app's own word on the build, set apart from the
                  assistant's text so it never reads as part of it. -->
-            <p class="verdict" data-all-hold={held === all}>
+            <p class="verdict" data-all-hold={waits ? undefined : held === all}>
               {#if held === all}<Icon name="check" size={12} />{:else}<span class="dot" aria-hidden="true"></span>{/if}
-              <span>{t('chat.verdict', { held: String(held), all: String(all) })}</span>
+              <span>{t(waits ? 'chat.verdictWaits' : 'chat.verdict', { held: String(held), all: String(all) })}</span>
             </p>
           {/if}
           <!-- F-206: the app's word on the pictures, too. -->
@@ -942,7 +941,14 @@
     background: var(--ok-soft);
   }
   /* All checks hold: a green check on a soft green band. Not all hold: a
-     warning dot on a soft warning band with a warning line, so it stands out. */
+     warning dot on a soft warning band with a warning line, so it stands out.
+     What waits for a later stage is neither. */
+  .verdict:not([data-all-hold]) {
+    background: var(--panel);
+  }
+  .verdict:not([data-all-hold]) .dot {
+    background: var(--muted);
+  }
   .verdict[data-all-hold='true'] {
     color: var(--ok);
   }

@@ -19,7 +19,7 @@ pub enum Detail {
     Outline,
     /// Feature trees and parameters.
     Features,
-    /// Also the inputs of each feature, as set_feature takes them.
+    /// Also each feature's inputs, as set_feature takes them.
     Inputs,
     /// Also every face name.
     Names,
