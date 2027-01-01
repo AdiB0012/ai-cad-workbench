@@ -12,6 +12,10 @@
 //!   rules engine says how deep each of them may go ([`fits`], AD-04). What
 //!   lies deeper is a finding, such as a screw that is longer than its hole.
 //!   Two bought parts give way to each other nowhere.
+//! - **A soft ring may sit on a round thing it is too small for**, such as a
+//!   tyre on its rim. The worker says how far it is stretched there, and that
+//!   the two share no more than that ([`Stretched`]). Whether the ring is soft
+//!   enough is the caller's to say, who knows its material.
 //! - **A keep-out zone** is room a component needs free, such as for its plug
 //!   (F-404). A body or another component that lies in one is a finding, though
 //!   the two do not touch.
@@ -109,6 +113,9 @@ pub enum How {
         /// How much room a component has at a body it runs into (F-407).
         #[serde(default)]
         room: Option<Box<Free>>,
+        /// One of two bodies is a ring too small for the other.
+        #[serde(default)]
+        stretched: Option<Stretched>,
     },
     /// One of them lies in the room the other, a component, keeps free.
     KeepOut {
@@ -142,6 +149,20 @@ pub enum How {
         #[serde(default)]
         held: bool,
     },
+}
+
+/// A ring round something it is too small for, so that it only goes on when it
+/// is stretched.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Stretched {
+    /// Which of the two is the ring.
+    pub of: Of,
+    /// How wide its bore is, and how much smaller that is than what is in it,
+    /// to a side.
+    pub round_mm: f64,
+    pub tight_mm: f64,
+    /// How much of what the two share lies deeper than that.
+    past_mm3: f64,
 }
 
 /// What a meeting counts as.
@@ -178,6 +199,15 @@ impl Met {
         }
     }
 
+    /// How far a ring is stretched, when the two share nothing but that: an
+    /// overlap that is meant if the ring is soft.
+    pub fn stretched(&self) -> Option<Stretched> {
+        match &self.how {
+            How::Overlap { stretched, .. } => stretched.filter(|s| s.past_mm3 <= PAST_FIT_MM3),
+            _ => None,
+        }
+    }
+
     fn sound(&self) -> bool {
         let length = |n: &f64| n.is_finite() && *n >= 0.0;
         let place = |at: &[f64; 3]| at.iter().all(|c| c.is_finite());
@@ -189,12 +219,15 @@ impl Met {
                 deep_mm,
                 past_fit_mm3,
                 room,
+                stretched,
                 ..
             } => {
                 let sizes = size_mm.iter().chain([volume_mm3, deep_mm]);
+                let of_ring = |s: &Stretched| [s.round_mm, s.tight_mm, s.past_mm3];
                 place(at_mm)
                     && sizes.chain(past_fit_mm3).all(length)
                     && room.iter().all(|room| room.sound())
+                    && stretched.iter().flat_map(of_ring).all(|n| length(&n))
             }
             How::KeepOut {
                 volume_mm3,
@@ -331,6 +364,25 @@ mod tests {
             assert_eq!(read[0].found[0].counts(), counts, "{what}");
             assert!(read[0].failed.is_empty());
         }
+    }
+
+    #[test]
+    fn a_ring_is_stretched_when_the_two_share_no_more_than_that() {
+        let on = |past_mm3: f64| {
+            let mut on = overlap(Value::Null);
+            on["stretched"] =
+                json!({ "of": "b", "round_mm": 55.0, "tight_mm": 0.5, "past_mm3": past_mm3 });
+            on
+        };
+        let read = |what: Value| one(what).unwrap()[0].found[0].stretched();
+        let stretched = read(on(0.5)).unwrap();
+        assert_eq!((stretched.of, stretched.tight_mm), (Of::B, 0.5));
+        assert_eq!(read(on(0.6)), None);
+        assert_eq!(read(overlap(Value::Null)), None);
+        assert_eq!(read(gap(0.3, false)), None);
+        // It stays an overlap for who does not ask what the ring is made of.
+        assert_eq!(one(on(0.0)).unwrap()[0].found[0].counts(), Counts::Overlap);
+        assert!(one(on(-1.0)).is_err());
     }
 
     #[test]

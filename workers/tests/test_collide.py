@@ -260,6 +260,90 @@ def test_several_pairs_share_their_parts_and_one_that_fails_stops_no_other(
     assert [one["kind"] for one in second["found"]] == ["gap"]
 
 
+# ---- A ring stretched over what is in it -------------------------------------
+
+
+def turned(name: str, points: list[tuple[float, float]], deg: float | None = None) -> Features:
+    """A body whose half section has these corners, turned round Z."""
+    lines = [{"id": f"l{i}", "line": {"from_mm": list(point), "to_mm": list(points[(i + 1) % len(points)])}}
+             for i, point in enumerate(points)]
+    return [{**sketch(f"{name}_half", lines), "on": {"plane": "XZ"}},
+            {"id": name, "type": "revolve", "profile": f"{name}_half", "axis": {"axis": "Z"},
+             "angle_deg": 360.0 if deg is None else deg, "operation": "new"}]
+
+
+def bed(r: float, width: float = 26.0, lip: float = 1.5) -> list[tuple[float, float]]:
+    """The line on which a tyre and its rim meet, as the ready-made ones have
+    it: a bed with a lip at each end."""
+    slope = 2.0 + 1.25 * lip
+    return [(r + lip, 0.0), (r + lip, 2.0), (r, slope),
+            (r, width - slope), (r + lip, width - 2.0), (r + lip, width)]
+
+
+def rim(r: float = 28.0) -> Features:
+    return turned("rim", [*bed(r), (r - 2.4, 26.0), (r - 2.4, 0.0)])
+
+
+def tyre(r: float = 28.0, grip: float = 0.5, deg: float | None = None) -> Features:
+    return turned("tyre", [*bed(r - grip), (r + 7.5, 26.0), (r + 7.5, 0.0)], deg)
+
+
+@pytest.mark.parametrize("r", [20.0, 28.0, 55.0])
+@pytest.mark.parametrize("grip", [0.5, 1.0])
+def test_a_tyre_on_its_rim_is_stretched_over_it(r: float, grip: float) -> None:
+    (one,) = found(rim(r), tyre(r, grip), at())
+    assert one["kind"] == "overlap"
+    stretched = one["stretched"]
+    assert stretched == {"of": "b", "round_mm": pytest.approx(2 * (r - grip)),
+                         "tight_mm": pytest.approx(grip), "past_mm3": 0.0}
+    # Whichever comes first, and however it stands.
+    (one,) = found(tyre(r, grip), rim(r), at(z=26.0, turned=True))
+    assert one["stretched"] == {**stretched, "of": "a"}
+
+
+def test_a_tyre_beside_its_rim_is_further_in_than_its_stretch() -> None:
+    def past(**where: float) -> float | None:
+        (one,) = found(rim(), tyre(), at(**where))
+        stretched = one.get("stretched")
+        return None if stretched is None else stretched["past_mm3"]
+
+    # The slopes lean by 1.25 mm for each mm, and what is soft gives 0.2 mm.
+    assert past(z=0.1) == 0.0
+    assert past(z=2.0) == pytest.approx(past(z=-2.0), rel=1e-6)
+    assert past(z=2.0) > 100.0
+    assert past(z=8.0) > past(z=2.0)
+    # A large one that is off its bed altogether, and on the lip alone.
+    (one,) = found(rim(55.0), tyre(55.0), at(z=20.0))
+    assert one["stretched"]["tight_mm"] == pytest.approx(0.5)
+    assert one["stretched"]["past_mm3"] > 100.0
+    # To the side the two have no axis in common.
+    assert past(x=0.1) is None
+    assert past(x=2.0) is None
+
+
+def test_what_else_a_ring_runs_into_is_not_explained_by_its_stretch() -> None:
+    # A knob on the wheel, in the way of the tyre's side.
+    knob = [*rim(), {**sketch("foot", rect("k", 26, -2, 33, 2)), "on": {"plane": "XY"}},
+            extrude("knob", "foot", 3.0, "add")]
+    (one,) = found(knob, tyre(), at())
+    # It is 3 mm high, and 3.3 mm of it are deeper than the stretch.
+    assert one["stretched"]["past_mm3"] == pytest.approx(3.3 * 4.0 * 3.0, rel=0.05)
+    # In a chassis nothing is round.
+    (one,) = found(CHASSIS, tyre(), at(50.0))
+    assert "stretched" not in one
+
+
+def test_only_a_whole_ring_that_is_too_small_is_stretched() -> None:
+    (one,) = found(rim(), tyre(deg=180.0), at())
+    assert one["kind"] == "overlap" and "stretched" not in one
+    # One that is wide enough sits beside its rim, and shares nothing with it.
+    (one,) = found(rim(), tyre(grip=-0.2), at())
+    assert one["kind"] == "gap"
+    # A disc for the bed of the rim, without any stretch, that is on its lip.
+    (one,) = found(rim(), turned("disc", [(28.0, 5.0), (40.0, 5.0), (40.0, 30.0), (28.0, 30.0)]), at())
+    assert "stretched" not in one
+
+
 # ---- Bought parts ------------------------------------------------------------
 
 

@@ -520,7 +520,7 @@ impl Gate {
         out.waiting_count = usize::from(!plan.paired);
         let mut told = Told::default();
         // What shares space where it stands is told there, and the end of a
-        // drive shaft belongs into its differential.
+        // drive shaft belongs into its differential, as a tyre on its rim.
         let findings = still.findings.iter().map(|found| (&found.a, &found.b));
         let taken_in = still.touching.iter().filter(|touch| touch.taken_in);
         let shares: BTreeSet<[&str; 2]> = findings

@@ -21,14 +21,16 @@
 //! Nothing here changes the model or holds a commit (AD-17).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use acw_checks::collisions::{self, Compared, Counts, How, Met};
+use acw_checks::collisions::{self, Compared, Counts, How, Met, Stretched};
 use acw_checks::spaces::{Free, Of, Remedy, remedy};
 use acw_core::ProjectState;
 use acw_core::assembly::Pose;
 use acw_core::rebuild::as_modeled;
+use acw_print::Target;
 use acw_rules::component::{Category, Component, ZoneKind};
+use acw_rules::filament::FilamentRules;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -127,7 +129,8 @@ pub struct Collision {
 pub struct Touch {
     pub a: Side,
     pub b: Side,
-    /// They share room where the one is made to take the other in.
+    /// They share room where the one is made to take the other in, or to be
+    /// stretched over it.
     #[serde(skip)]
     pub taken_in: bool,
 }
@@ -273,7 +276,7 @@ impl Gate {
                 }
             }
         }
-        self.read_pairs(wanted, clearance_mm, &trouble)
+        self.read_pairs(state, wanted, clearance_mm, &trouble)
     }
 
     /// What the worker is to be asked next, for the clearance the project
@@ -562,6 +565,7 @@ impl Gate {
     /// says why some have none.
     fn read_pairs(
         &mut self,
+        state: &ProjectState,
         wanted: Wanted,
         clearance_mm: Option<f64>,
         trouble: &BTreeMap<String, ToolError>,
@@ -604,11 +608,10 @@ impl Gate {
                 }),
                 Some(Ok(compared)) => {
                     for met in &compared.found {
-                        if in_its_cup(met, one, other) {
-                            let item = |item: &Option<String>| (item.clone(), None);
+                        if in_its_cup(met, one, other) || stretched_on(state, met, one, other) {
                             out.touching.push(Touch {
-                                a: side(one, &item(&met.a), &[]),
-                                b: side(other, &item(&met.b), &[]),
+                                a: side(one, &(met.a.clone(), met.a_body.clone()), &[]),
+                                b: side(other, &(met.b.clone(), met.b_body.clone()), &[]),
                                 taken_in: true,
                             });
                             continue;
@@ -820,6 +823,33 @@ fn in_its_cup(met: &Met, one: &Standing, other: &Standing) -> bool {
     let in_a = a.seen(*at_mm);
     let in_b = b.seen(one.pose.seen_from(&other.pose).apply(*at_mm));
     a.spec.takes_end_of(&b.spec, in_a, in_b) || b.spec.takes_end_of(&a.spec, in_b, in_a)
+}
+
+/// Whether two items share no more than a soft ring that is stretched over
+/// what is in it, such as a tyre on its rim. What its part is made for says
+/// whether it is soft (F-800), since a part's shape does not.
+fn stretched_on(state: &ProjectState, met: &Met, one: &Standing, other: &Standing) -> bool {
+    static RULES: OnceLock<Option<FilamentRules>> = OnceLock::new();
+    let Some(Stretched {
+        of,
+        round_mm,
+        tight_mm,
+        ..
+    }) = met.stretched()
+    else {
+        return false;
+    };
+    let ring = match of {
+        Of::A => one,
+        Of::B => other,
+    };
+    let soft = || {
+        let name = state.target_of(&state.placement(&ring.place)?.part)?;
+        let target = Target::read(name, state.target(name)?).ok()?;
+        let rules = RULES.get_or_init(|| FilamentRules::builtin().ok()).as_ref();
+        Some(rules?.holds_stretched(&target.material, round_mm, tight_mm))
+    };
+    soft().unwrap_or(false)
 }
 
 /// Lists what two items come to, in the project's space.
