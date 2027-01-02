@@ -312,6 +312,8 @@ interface Model {
   laid?: Record<string, Laid>;
   /** The warnings the user accepted on each part (F-900). */
   accepted?: Record<string, MockAccepted[]>;
+  /** The parts the user prints with supports (F-900). */
+  supported?: string[];
   /** The components the project holds, as components.lock keeps them (F-402). */
   kept?: KeptComponents;
   /** The project plan (F-901). */
@@ -333,10 +335,10 @@ interface Model {
 }
 
 /** What tells two designs apart (F-114): all of the model but the prints, the plan, the decisions, the prices and the variants. */
-function designKey({ parts, parameters, made_for, pins = {}, feedback, layout = NO_LAYOUT, links = {}, start = null, laid = {}, accepted = {}, kept = {}, brought = NOTHING_BROUGHT, resolution = 'fine', plates = [] }: Model): string {
+function designKey({ parts, parameters, made_for, pins = {}, feedback, layout = NO_LAYOUT, links = {}, start = null, laid = {}, accepted = {}, supported = [], kept = {}, brought = NOTHING_BROUGHT, resolution = 'fine', plates = [] }: Model): string {
   const written = parts.map(({ id, name, aliases, made_for: own, not_printed, features }) => [id, name, aliases, own, not_printed ?? false, features.map((f) => [f.id, f.name, f.kind, f.suppressed, f.inputs])]);
   const values = parameters.map(({ name, expression }) => [name, expression]);
-  return JSON.stringify([written, values, made_for, pins, feedback?.corrections ?? {}, layout, links, start, laid, accepted, kept, brought, resolution, plates]);
+  return JSON.stringify([written, values, made_for, pins, feedback?.corrections ?? {}, layout, links, start, laid, accepted, supported, kept, brought, resolution, plates]);
 }
 
 /** `now` with the design of `then`. Prints, the plan, decisions and prices stay, as in the core. */
@@ -448,6 +450,7 @@ const EDITS = [
   'set_alias',
   'set_orientation',
   'accept_warning',
+  'print_with_supports',
   'delete_feature',
   'delete_part',
   'record_print',
@@ -718,6 +721,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return setOrientation(args, model, context);
     case 'accept_warning':
       return acceptWarning(args, model, context);
+    case 'print_with_supports':
+      return printWithSupports(args, model);
     case 'record_print':
       return recordPrint(args, model, context);
     case 'arrange_plates':
@@ -1428,6 +1433,25 @@ function acceptWarning(args: Record<string, unknown>, model: Model, { checks }: 
   return {
     model: { ...model, accepted: { ...model.accepted, [id]: others } },
     result: { ok: true, measure: { check, target, accepted: args.withdraw !== true }, warnings: [], affected: [id], rebuilt: [], moves: [], error: null },
+  };
+}
+
+/** `print_with_supports` (F-900): the user prints a part with supports, or takes that back. */
+function printWithSupports(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'print_with_supports';
+  const [id, supports] = [String(args.part), args.supports === true];
+  const was = model.supported ?? [];
+  const part = model.parts.find((p) => p.id === id);
+  if (!part) return refusal(tool, 'INVALID_INPUT', `there is no part "${id}"`, { field: 'part' });
+  if (part.not_printed) return refusal(tool, 'INVALID_INPUT', `${id} is bought, so nobody prints it`, { part: id, field: 'part' });
+  if (was.includes(id) === supports) {
+    const why = supports ? `${id} prints with supports already` : `nobody said that ${id} prints with supports`;
+    return refusal(tool, 'INVALID_INPUT', why, { part: id, field: 'supports' });
+  }
+  const parts = [id, ...model.parts.filter((p) => p.follows === id).map((p) => p.id)];
+  return {
+    model: { ...model, supported: supports ? [...was, id] : was.filter((one) => one !== id) },
+    result: { ok: true, measure: { supports, parts }, warnings: [], affected: parts, rebuilt: [], moves: [], error: null },
   };
 }
 
@@ -3280,6 +3304,8 @@ export function createMockCore(
   let links: MockLinks = {};
   /** The warnings the user accepted on each part of the open project (F-900); undo brings back which. */
   let accepted: Record<string, MockAccepted[]> = {};
+  /** The parts of it the user prints with supports (F-900); undo brings back which. */
+  let supported: string[] = [];
   /** The components the open project holds (F-402); undo brings back which. */
   let kept: KeptComponents = {};
   /** The open project's plan (F-901); undo brings back what it was. */
@@ -4130,7 +4156,7 @@ export function createMockCore(
     const stagedBoxes = new Map<string, MockBox>();
     const ghost = partMeshes(seated(change), change.parameters, meshFiles, stagedBoxes, asSketched, change.kept, change.brought?.one_to);
     const compared = mockPreview({ ...modelNow(), seated: seated(modelNow()), meshes: state.meshes }, { ...change, seated: seated(change) }, ghost, boxes, stagedBoxes, materials.view());
-    const altered = mockChecks(ghost, change.parts, stagedBoxes, usableOf, new Map(), new Set(), walls, change.laid ?? {}, wayChanges, accepted, change.parameters)
+    const altered = mockChecks(ghost, change.parts, stagedBoxes, usableOf, new Map(), new Set(), walls, change.laid ?? {}, wayChanges, accepted, change.parameters, new Set(supported))
       .filter(({ part }) => compared.parts.some((p) => p.part === part))
       .map((own) => ({ ...own, fits: null, waiting_corrections: [], components: [] }));
     const weighed = change.parts.map((part) => ({ part, weight: compared.parts.find((p) => p.part === part.id)?.after?.weight ?? null }));
@@ -4257,7 +4283,7 @@ export function createMockCore(
     state.plates = mockPlates(state.parts, state.meshes, boxes, laid, usableOf);
     // F-504: the core checks each part after its rebuild; here at once.
     const [committed, fits] = [modelNow(), fitLibrary()];
-    state.checks = mockChecksInPieces(mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges, accepted, state.parameters), state.parts).map((checks) => {
+    state.checks = mockChecksInPieces(mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges, accepted, state.parameters, new Set(supported)), state.parts).map((checks) => {
       const part = state.parts.find((p) => p.id === checks.part);
       return {
         ...checks,
@@ -4430,7 +4456,7 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, links, start, asSketched, laid, accepted, kept, plan, decided, prices, brought, plates, variants, resolution: state.project?.resolution.now };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, links, start, asSketched, laid, accepted, supported, kept, plan, decided, prices, brought, plates, variants, resolution: state.project?.resolution.now };
   }
 
   function showModel(model: Model): void {
@@ -4441,6 +4467,7 @@ export function createMockCore(
     start = model.start ?? null;
     laid = model.laid ?? {};
     accepted = model.accepted ?? {};
+    supported = model.supported ?? [];
     kept = model.kept ?? {};
     plan = model.plan ?? whole(null);
     decided = model.decided ?? [];
@@ -4465,6 +4492,7 @@ export function createMockCore(
     asSketched = project.asSketched ?? false;
     laid = structuredClone(project.laid ?? {});
     accepted = {};
+    supported = [];
     variants = NO_VARIANTS;
     versions.open();
     const taken = keptFor(project.parts, {}, components.view().components, null);
@@ -6097,7 +6125,7 @@ export function createMockCore(
         target: made.name,
         made_for: [printer.name, `${nozzle_mm} mm nozzle`, material.name, plate.name].join(' · '),
         settings: MOCK_SLICER_SETTINGS,
-        // F-900: the user accepted to print the part with supports.
+        // F-900: the user prints the part with supports.
         ...(state.checks.find((c) => c.part === part)?.accepted.some((a) => a.supports) ? { supports: true } : {}),
         ...(slicerMoves ? { slicer_move_mm: slicerMoves } : {}),
       };

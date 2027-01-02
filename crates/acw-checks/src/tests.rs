@@ -716,7 +716,8 @@ fn the_worst_status_decides_a_part_s_badge() {
         worst(&[pass.clone(), warn.clone()], &[]),
         Some(Status::Warn)
     );
-    // One the user accepted counts as a note; a failure stays one (F-900).
+    // One the user accepted counts as a note; a failure stays one (F-900),
+    // but for one that the part's supports hold.
     let accepted = [Check::MinWall, Check::SmallestFeature];
     let warned = [pass.clone(), warn.clone()];
     assert_eq!(worst(&warned, &accepted), Some(Status::Note));
@@ -725,6 +726,9 @@ fn the_worst_status_decides_a_part_s_badge() {
         Some(Status::Pass)
     );
     assert_eq!(worst(&[fail, pass, warn], &accepted), Some(Status::Fail));
+    let island = [CheckResult::new(Check::Island, Status::Fail)];
+    assert_eq!(worst(&island, &[]), Some(Status::Fail));
+    assert_eq!(worst(&island, &[Check::Island]), Some(Status::Note));
 }
 
 #[test]

@@ -8869,7 +8869,8 @@ mod tests {
         assert_eq!(checked.worst, Some(acw_checks::Status::Note));
         assert_eq!(
             serde_json::to_value(&checked.accepted).unwrap(),
-            serde_json::json!([{ "check": "overhang", "reason": reason, "supports": true }])
+            serde_json::json!([{ "check": "overhang", "reason": reason, "supports": true,
+                "whole_part": false }])
         );
         // The assistant is not told of it as an open finding.
         let summary = serde_json::json!({ "warnings": [] });
@@ -8906,6 +8907,43 @@ mod tests {
         wb.undo(shown_revision(&wb), AT).unwrap();
         wb.publish();
         assert_eq!(stands(&wb), (Status::PrintReady, 0, 1));
+    }
+
+    /// ACW-281 (F-900): what the user says of the whole part holds when the
+    /// overhang gets worse, and is in the project's files.
+    #[test]
+    fn a_part_printed_with_supports_stays_checked_when_its_ledge_gets_steeper() {
+        use acw_core::lifecycle::Status;
+
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.ledge_deg.lock().unwrap() = Some(60.0);
+        let mut wb = meshed(&dir, geometry.clone());
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        run_checks(&mut wb);
+        assert!(!checks_of(&wb).with_supports);
+        let version = version_of(&wb, "plate");
+        let said = serde_json::json!({ "part": "plate", "supports": true });
+        assert!(clicked(&mut wb, "print_with_supports", &said).ok);
+        wb.publish();
+        let stands = |wb: &Workbench| {
+            let life = lifecycle_of(wb, "plate");
+            (life.status, life.warnings, life.accepted)
+        };
+        assert_eq!(version_of(&wb, "plate"), version);
+        assert_eq!(stands(&wb), (Status::Checked, 0, 1));
+        let shown = checks_of(&wb);
+        assert!(shown.with_supports && shown.accepted[0].whole_part);
+
+        *geometry.ledge_deg.lock().unwrap() = Some(75.0);
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        run_checks(&mut wb);
+        assert_eq!(stands(&wb), (Status::Checked, 0, 1));
+        wb.close().unwrap();
+        wb.open(&folder, AT).unwrap();
+        run_checks(&mut wb);
+        assert_eq!(stands(&wb), (Status::Checked, 0, 1));
+        assert!(checks_of(&wb).with_supports);
     }
 
     /// F-505: the first fix that works shows by itself. When the worker dies

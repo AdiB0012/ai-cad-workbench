@@ -639,7 +639,7 @@ fn a_call_changes_one_thing_and_names_it_right() {
         ),
         (
             "change_plates",
-            json!({ "place": { "part": "cube", "copy": 1, "turn_deg": 45 } }),
+            json!({ "place": { "part": "cube", "copy": 1, "turn_deg": 360 } }),
             "place.turn_deg",
         ),
         (

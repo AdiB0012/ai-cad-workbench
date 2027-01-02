@@ -330,10 +330,14 @@ pub struct PartChecks {
 
 /// The worst status among `results`; `None` for none. A finding of a check
 /// in `accepted` counts as a note: the user accepted it, or prints the part
-/// with the supports that hold it, so it holds nothing back (F-900).
+/// with the supports that hold it, so it holds nothing back (F-900). A failure
+/// that no supports hold stays one whatever `accepted` says.
 pub fn worst(results: &[CheckResult], accepted: &[Check]) -> Option<Status> {
     let status = |result: &CheckResult| match result.status {
-        Status::Warn | Status::Fail if accepted.contains(&result.check) => Status::Note,
+        Status::Warn if accepted.contains(&result.check) => Status::Note,
+        Status::Fail if result.check.held_by_supports() && accepted.contains(&result.check) => {
+            Status::Note
+        }
         status => status,
     };
     results.iter().map(status).max()

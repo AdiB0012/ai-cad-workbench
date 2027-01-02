@@ -295,8 +295,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     // Act adds the propose tools, and builds the approved plan
     // without asking or planning again (F-204); it alone corrects a check of
     // that plan. So it has every other tool but
-    // measure_cut, record_print, report_failure, report_fit, accept_warning,
-    // print_with_supports,
+    // measure_cut, record_print, report_failure, report_fit, accept_warning, print_with_supports,
     // set_project_plan, set_decisions, set_clearance, nudge_part, set_cable, set_prices,
     // set_export_resolution, export_shopping_list, start_layout, trace_line, the
     // five that bring files in, the four of the build plates, the two of a test piece,
@@ -366,7 +365,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         .filter(|id| !id.contains("export") && !id.contains("slicer"))
         .collect();
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all - 31);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 32);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements

@@ -84,8 +84,12 @@ export function reasonExample(check: CheckName): MessageKey {
   return 'checks.acceptExample.supports';
 }
 
-/** What the row of an accepted warning says: the user's reason, as text (F-810), and what to do in the slicer. */
-export function acceptedLine({ reason, supports }: AcceptedWarning): string {
+/** Whether a part that prints with supports has nothing left of what `check` finds (`acw_checks::Check::held_by_supports`). */
+export const heldBySupports = (check: CheckName): boolean => check === 'overhang' || check === 'horizontal_hole' || check === 'bridge' || check === 'island';
+
+/** What the row of a finding the user answered for says: that supports hold it, or the user's reason, as text (F-810), and what to do in the slicer. */
+export function acceptedLine({ reason, supports, whole_part }: AcceptedWarning): string {
+  if (whole_part) return t('checks.heldBySupports');
   const said = reason === null ? t('checks.accepted') : t('checks.acceptedFor', { reason: t('checks.quote', { name: reason }) });
   return supports ? `${said} ${t('checks.supports')}` : said;
 }
@@ -133,17 +137,20 @@ function volumeDetail(result: CheckResult): string {
   if (result.status === 'warn') {
     const zones = (result.zones ?? []).map((name) => t('checks.quote', { name }));
     // Too big as modeled, a box may meet only a zone once turned.
-    const key = result.turned
+    const key = result.turn_deg
       ? zones.length === 1
         ? 'checks.detail.volumeZoneTurned'
         : 'checks.detail.volumeZonesTurned'
       : zones.length === 1
         ? 'checks.detail.volumeZone'
         : 'checks.detail.volumeZones';
-    return t(key, { size, usable, zones: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(zones) });
+    return t(key, { size, usable, turn: turnText(result.turn_deg), zones: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(zones) });
   }
-  return t(result.turned ? 'checks.detail.volumeTurned' : 'checks.detail.volumePass', { size, usable });
+  return t(result.turn_deg ? 'checks.detail.volumeTurned' : 'checks.detail.volumePass', { size, usable, turn: turnText(result.turn_deg) });
 }
+
+/** How far a part is turned on the plate, such as "45°". */
+const turnText = (deg = 0): string => `${deg}°`;
 
 type Counted = 'island' | 'trapped_volume' | 'sharp_corner';
 

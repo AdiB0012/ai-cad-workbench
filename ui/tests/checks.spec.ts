@@ -296,6 +296,58 @@ test('a warning can be accepted with a reason, and the part goes on to the slice
   expect(errors).toEqual([]);
 });
 
+/** ACW-281 (F-900, F-504): the user's word on the whole part. What supports hold is no open finding, and a thin wall stays one. */
+test('a part the user prints with supports keeps only what supports do not solve', async ({ page }, info) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await page.evaluate(() =>
+    window.__acwMockCore?.checkAs('motor_mount', [
+      { check: 'overhang', status: 'warn', angle_deg: 62, limit_deg: 45, faces: ['base.side[front]'] },
+      { check: 'island', status: 'fail', count: 1, faces: ['base.end'] },
+      { check: 'min_wall', status: 'warn', value_mm: 0.6, limit_mm: 0.84, faces: ['base.side[left]'] },
+    ]),
+  );
+  const mount = part(page, 'motor_mount');
+  const row = (check: string) => mount.locator(`li[data-check="${check}"]`);
+  const signs = page.locator('.label.sign');
+  await expect(signs).toHaveCount(3);
+  await page.screenshot({ path: info.outputPath('without.png') });
+  await mount.getByRole('button', { name: 'I print this part with supports' }).click();
+
+  // The signs of both are gone. Their rows stay, with what was found.
+  await expect(signs).toHaveCount(1);
+  await expect(row('overhang')).toContainText('Overhang 62°');
+  await expect(row('overhang')).toContainText('Supports hold this.');
+  for (const check of ['overhang', 'island']) {
+    await expect(row(check)).toHaveAttribute('data-status', 'accepted');
+    await expect(row(check).locator('.status')).toHaveText('With supports');
+    // The part's own row takes it back, and nothing is left to mend.
+    await expect(row(check).getByRole('button', { name: /^(Accept…|Take back|Fix…)$/ })).toHaveCount(0);
+  }
+  await expect(row('min_wall')).toHaveAttribute('data-status', 'warn');
+  const project = page.getByRole('complementary', { name: 'Project', exact: true });
+  const status = project.getByRole('region', { name: 'Parts' }).locator('.status').first();
+  await expect(status).toHaveText('Modeled · 1 warning · 2 accepted');
+  await expect(row('with_supports')).toContainText('You print this part with supports');
+  await expect(row('with_supports')).toContainText('Set “Threshold angle” to 44 there');
+  await expect(mount).toBeFocused();
+  await page.screenshot({ path: info.outputPath('with.png') });
+
+  // With the wall accepted it goes on to the slicer.
+  await row('min_wall').getByRole('button', { name: 'Accept…' }).click();
+  await page.keyboard.press('Enter');
+  await expect(status).toHaveText('Checked · 3 accepted');
+
+  // Taken back, both count again.
+  await row('with_supports').getByRole('button', { name: 'Take back' }).click();
+  await expect(row('island')).toHaveAttribute('data-status', 'fail');
+  await expect(row('with_supports')).toHaveCount(0);
+  await expect(signs).toHaveCount(2);
+  await page.getByRole('banner').getByRole('button', { name: 'Undo' }).click();
+  await expect(row('island')).toHaveAttribute('data-status', 'accepted');
+  expect(errors).toEqual([]);
+});
+
 /** F-900: a reason typed for one finding never goes to a worse one. */
 test('an open Accept form closes once the model changes', async ({ page }) => {
   const { errors } = await open(page);

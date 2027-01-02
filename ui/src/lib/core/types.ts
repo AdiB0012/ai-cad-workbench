@@ -1363,8 +1363,8 @@ export interface CheckResult {
   usable_mm?: number[];
   /** build_volume, on a warning: the exclusion zones that leave the box no place on the plate. Shown as text (F-810). */
   zones?: string[];
-  /** build_volume: true when the box fits only turned a quarter turn about Z. */
-  turned?: boolean;
+  /** build_volume: how far the part is turned about Z for it to fit, in degrees, counter-clockwise from above; left out when it is not. */
+  turn_deg?: number;
 }
 
 /** How far a part's checks have come. */
@@ -1377,13 +1377,15 @@ export interface NotChecked {
   reason: string;
 }
 
-/** A warning the user accepted, as the part has it now (F-900). */
+/** A finding the user answered for, as the part has it now (F-900). */
 export interface AcceptedWarning {
   check: CheckName;
   /** Why, in the user's own words. Shown as text (F-810). */
   reason: string | null;
   /** The part prints that way only with support, so the slicer must have it turned on. */
   supports: boolean;
+  /** It is covered since the user prints the whole part with supports, and not since they accepted this warning. */
+  whole_part: boolean;
 }
 
 /** One part's checks (D-10). */
@@ -1395,9 +1397,11 @@ export interface PartChecks {
   results: CheckResult[];
   /** The checks that could not run, each with why. */
   not_checked: NotChecked[];
-  /** The warnings among the results that the user accepted (F-900). */
+  /** The findings among the results that the user answered for (F-900): the warnings they accepted, and what supports hold on a part they print with them. */
   accepted: AcceptedWarning[];
-  /** The worst status, with an accepted warning no worse than a note. */
+  /** Whether the user prints the part with supports. */
+  with_supports: boolean;
+  /** The worst status, with a finding the user answered for no worse than a note. */
   worst: PrintCheckStatus | null;
   /**
    * Why a check has no result: `no_target`, `target_unusable`, `not_built`,

@@ -44,6 +44,7 @@ It never holds:
 | `bought` | `true` when the user buys the part, such as a steel rod, so nobody prints it (F-404). `false` on a mirror image that is printed although its original is bought. Absent, the part is printed, and a mirror image follows its original, unless it is cut into pieces | No |
 | `orientation` | How the part lies on the plate when it prints (F-506). Absent, it prints as modeled, its +Z up | No |
 | `accepted` | The print warnings the user accepted (F-900). Absent, there are none | No |
+| `supports` | `true` when the user prints the part with supports, so what supports hold is no open finding (F-900). `false` on a mirror image or a piece that prints without them although the part it follows prints with them. Absent, the part prints without, or as the part it follows | No |
 | `bodies` | The ids of the part's bodies: `main`, and any helper body such as a cutter. An R1 part ends with one body, so every helper body is used up by a `boolean` | Yes |
 | `aliases` | Short names that point at a face name, for people and the AI, such as `"top": "floor.end"` | No |
 | `features` | The features, in rebuild order | Yes |
@@ -615,7 +616,7 @@ A failed check is `INVALID_INPUT` and names the feature and the field.
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
-- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit`, `split_joint`, `text`, `component`, `import` and `gear` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction`, a `name` or a part's `orientation` and `accepted`, and for a new sketch entity such as `rect`, `slot`, `polygon`, `outline`, `spline` and `wing`.
+- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit`, `split_joint`, `text`, `component`, `import` and `gear` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction`, a `name` or a part's `orientation`, `accepted` and `supports`, and for a new sketch entity such as `rect`, `slot`, `polygon`, `outline`, `spline` and `wing`.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - The project's other files, such as `skeleton.json`, `assembly.json` and `interfaces.json`, carry versions of their own (architecture, "Files").
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.

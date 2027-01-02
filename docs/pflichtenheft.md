@@ -343,7 +343,7 @@ Sources: [Bambu Lab P1 specifications](https://bambulab.com/en-gb/p1), [Bambu La
 | --- | --- | --- | --- |
 | F-800 | Manufacturing target as a project setting, overridable per part: printer, nozzle, plate type, material and fit table. | Must | R1 |
 | F-801 | Built-in Bambu Lab P1P and P1S profiles: 256 × 256 × 256 mm, usable area with margins and exclusion zones, nozzle sizes, plate types. | Must | R1 |
-| F-802 | Live fit check: while modeling, a part that no longer fits the target's usable volume is flagged at once, with the excess in mm per axis. | Must | R1 |
+| F-802 | Live fit check: while modeling, a part that no longer fits the target's usable volume is flagged at once, with the excess in mm per axis. A part that fits once turned about the vertical, such as a long one by 45 degrees, fits: the app says so, and the plates and the file for the slicer lay it that way. | Must | R1 |
 | F-803 | Split on one click: planar cuts chosen so every piece fits the plate in its best print orientation, with alignment pins and an engraved piece number. | Must | R2 |
 | F-804 | Automatic split mode, set to off, ask or auto. Cut planes are parametric, so the split re-runs after upstream edits and keeps the same pieces where possible. | Must | R2 |
 | F-805 | Changing the target re-checks everything: fits, splits, orientation and print checks run again, and the app lists what changed. | Must | R1 |
@@ -363,7 +363,7 @@ Sections 4.1 to 4.8 say what the app can do. This section fixes the path through
 | --- | --- | --- |
 | Planned | Named in the project plan; no geometry yet | Project plan |
 | Modeled | Geometry exists and rebuilds without errors | Rebuild |
-| Checked | Size, clearance and print checks pass for the target, or the user accepted what they warn of | Checks |
+| Checked | Size, clearance and print checks pass for the target, or the user accepted what they warn of, or prints the part with the supports that hold it | Checks |
 | Print-ready | Oriented, split if needed and placed in the 3MF | Print prep |
 | Printed | A print of this exact version is recorded | User |
 | Fit confirmed | The user confirmed that the printed part fits | User |
@@ -372,7 +372,7 @@ An edit that changes a part's geometry returns it to Modeled and marks its earli
 
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
-| F-900 | Part lifecycle: every part and split piece carries one status from the table above, shown in the project tree. The app derives the status from the model, the checks and the print records. Only Printed and Fit confirmed are set by the user. The user, never the AI, can accept a warning of a print check, with a reason such as "print it with supports", so that it no longer holds the part. That counts for this finding on this target: a new place, a worse value or another target brings the warning back. A failure cannot be accepted. | Must | R1 |
+| F-900 | Part lifecycle: every part and split piece carries one status from the table above, shown in the project tree. The app derives the status from the model, the checks and the print records. Only Printed and Fit confirmed are set by the user. The user, never the AI, can accept a warning of a print check, with a reason such as "print it with supports", so that it no longer holds the part. That counts for this finding on this target: a new place, a worse value or another target brings the warning back. A failure cannot be accepted. The user, never the AI, can also say of a part that they print it with supports. Then what supports hold no longer holds the part, a place that starts in mid-air included, until they take it back. Thin walls, the size and every other finding stay. | Must | R1 |
 | F-901 | Project plan: a work breakdown for the whole build that persists across sessions, with parts, order, dependencies, status and open questions. The AI proposes it from the user's brief, and the user edits it. Every session opens with the plan and a proposed next step. | Must | R2 |
 | F-902 | One command path: hand edits, chat, scripts and MCP clients change the model through the same tool registry. Undo, the action log and the intent record work the same for all of them. | Must | R1 |
 | F-903 | Print record: when the user marks a part as printed, the app stores the part version, target, material, date and result. A later geometry change marks the record as outdated. | Must | R1 |

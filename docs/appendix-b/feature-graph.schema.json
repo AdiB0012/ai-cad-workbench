@@ -23,6 +23,10 @@
     "target": {
       "$ref": "#/$defs/id"
     },
+    "bought": {
+      "type": "boolean",
+      "description": "Whether the user buys the part, so nobody prints it (F-404). Absent: printed, or as the part it follows."
+    },
     "orientation": {
       "description": "How the part lies on the plate when it prints (section 2, F-506).",
       "type": "object",
@@ -170,6 +174,10 @@
           }
         }
       }
+    },
+    "supports": {
+      "type": "boolean",
+      "description": "Whether the user prints the part with supports, so what supports hold is no open finding (F-900). Absent: without, or as the part it follows."
     },
     "bodies": {
       "type": "array",
