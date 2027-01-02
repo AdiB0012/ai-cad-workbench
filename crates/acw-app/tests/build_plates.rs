@@ -35,6 +35,8 @@ const SUPPORTS_MM: f64 = 12.0;
 const ZONE_MM: f64 = 1.0;
 /// What two numbers of the kernel may differ by, in mm.
 const NOISE_MM: f64 = 0.01;
+/// How much larger the outline of a long part may be than the part, in mm.
+const MESH_MM: f64 = 0.5;
 
 fn rect(length: f64, width: f64) -> Value {
     json!([{ "id": "r", "rect": { "centre_mm": [0, 0], "length_mm": length, "width_mm": width } }])
@@ -132,9 +134,9 @@ fn ready(run: &Run, parts: usize) -> Value {
     }
 }
 
-/// The button "Plate": what is ready goes on plates.
-fn arrange(run: &Run) -> Value {
-    let pieces: Vec<Value> = ready(run, 12)
+/// The button "Plate": what is ready, `parts` parts, goes on plates.
+fn arrange(run: &Run, parts: usize) -> Value {
+    let pieces: Vec<Value> = ready(run, parts)
         .as_array()
         .unwrap()
         .iter()
@@ -142,7 +144,7 @@ fn arrange(run: &Run) -> Value {
         .collect();
     let began = Instant::now();
     let measure = run.edit("arrange_plates", json!({ "pieces": pieces }));
-    println!("F-511 twelve parts arranged in {:?}", began.elapsed());
+    println!("F-511 {parts} parts arranged in {:?}", began.elapsed());
     assert_eq!(measure["left"], json!([]));
     plates(run)["plates"].clone()
 }
@@ -235,17 +237,26 @@ fn in_file(file: &Path) -> Vec<Rect> {
         .collect()
 }
 
-fn export(run: &Run, plate: &Value) -> std::path::PathBuf {
-    let input = json!({ "plate": plate["number"] });
+/// What `tool` answers, which writes a file for the slicer.
+fn for_slicer(run: &Run, tool: &str, input: Value) -> Value {
     let done = run
         .invoke(
             "export_call",
-            json!({ "tool": "export_plate", "input": input, "label": "For the slicer" }),
+            json!({ "tool": tool, "input": input, "label": "For the slicer" }),
         )
         .unwrap();
     assert_eq!(done["ok"], true, "{done}");
     assert_eq!(done["warnings"], json!([]), "{done}");
-    run.project.join(done["measure"]["file"].as_str().unwrap())
+    done["measure"].clone()
+}
+
+fn written(run: &Run, measure: &Value) -> std::path::PathBuf {
+    run.project.join(measure["file"].as_str().unwrap())
+}
+
+fn export(run: &Run, plate: &Value) -> std::path::PathBuf {
+    let input = json!({ "plate": plate["number"] });
+    written(run, &for_slicer(run, "export_plate", input))
 }
 
 #[test]
@@ -254,7 +265,7 @@ fn twelve_parts_of_a_car_lie_on_plates_as_the_file_has_them() {
     let dir = tempfile::tempdir().unwrap();
     let run = window::start(dir.path(), None);
     car(&run);
-    let laid = arrange(&run);
+    let laid = arrange(&run, 12);
     let all = laid.as_array().unwrap();
     for plate in all {
         let material = plate["target"]["material"]["name"].as_str().unwrap();
@@ -350,11 +361,105 @@ fn twelve_parts_of_a_car_lie_on_plates_as_the_file_has_them() {
         }
         plates
     };
-    assert_eq!(bare(arrange(&run)), bare(laid.clone()));
+    assert_eq!(bare(arrange(&run, 12)), bare(laid.clone()));
     run.stop();
     let other = tempfile::tempdir().unwrap();
     let run = window::start(other.path(), None);
     car(&run);
-    assert_eq!(bare(arrange(&run)), bare(laid.clone()));
+    assert_eq!(bare(arrange(&run, 12)), bare(laid.clone()));
+    run.stop();
+}
+
+/// The outline of a part with these corners.
+fn lines(corners: &[[f64; 2]]) -> Value {
+    let next = corners.iter().cycle().skip(1);
+    let lines = corners.iter().zip(next).enumerate();
+    lines
+        .map(|(n, (from, to))| {
+            json!({ "id": format!("l{n}"), "line": { "from_mm": from, "to_mm": to } })
+        })
+        .collect()
+}
+
+/// That `file` holds one piece, where the window shows it: at `rect`. The
+/// window shows a turned piece a little larger than it is, by how far a mesh
+/// may lie off the part's surface.
+fn holds_it_there(file: &Path, rect: &Rect) {
+    let there = in_file(file);
+    assert_eq!(there.len(), 1);
+    for (now, shown) in there[0].iter().zip(rect) {
+        let more = [now[0] - shown[0], shown[1] - now[1]];
+        let close = more.iter().all(|mm| (-NOISE_MM..MESH_MM).contains(mm));
+        assert!(close, "{there:?} is not {rect:?}");
+    }
+}
+
+/// ACW-281 (F-802): a beam longer than the plate passes its checks, since it
+/// fits on the slant. It gets a plate to itself, and its files hold it as the
+/// window shows it. A longer one with slender ends fits by its outline, where
+/// its box does not. A small one the user turns by hand is where the window
+/// shows it too.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_part_longer_than_the_plate_lies_on_the_slant_in_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = window::start(dir.path(), None);
+    part(&run, "beam", rect(277.0, 80.2), 20.0);
+    let corners = [
+        [-165.0, -3.0],
+        [0.0, -30.0],
+        [165.0, -3.0],
+        [165.0, 3.0],
+        [0.0, 30.0],
+        [-165.0, 3.0],
+    ];
+    part(&run, "blade", lines(&corners), 4.0);
+    let corners = [
+        [0.0, 0.0],
+        [90.0, 0.0],
+        [90.0, 20.0],
+        [20.0, 20.0],
+        [20.0, 90.0],
+        [0.0, 90.0],
+    ];
+    part(&run, "elbow", lines(&corners), 5.0);
+
+    let laid = arrange(&run, 3);
+    let all = laid.as_array().unwrap();
+    assert_eq!(all.len(), 3, "{laid}");
+    for name in ["beam", "blade"] {
+        let checks = run.slices()["checks"].clone();
+        let checks = checks.as_array().unwrap().iter();
+        let of_part = checks.clone().find(|c| c["part"] == name).unwrap();
+        let results = of_part["results"].as_array().unwrap();
+        let volume = results.iter().find(|r| r["check"] == "build_volume");
+        let turn = volume.unwrap()["turn_deg"].as_u64().unwrap();
+        assert_eq!(volume.unwrap()["status"], "pass");
+        // The plate's front left corner is the filament cutter's.
+        assert_eq!(turn, if name == "beam" { 45 } else { 135 });
+
+        let plate = all.iter().find(|p| p["pieces"][0]["part"] == name).unwrap();
+        assert_eq!(plate["pieces"].as_array().unwrap().len(), 1);
+        assert_eq!(plate["pieces"][0]["turn_deg"].as_u64(), Some(turn));
+        assert_eq!(plate["in_slicer"], Value::Null, "{plate}");
+        let (_, rect) = shown(plate).remove(0);
+        assert!(rect.iter().all(|[low, high]| *low > 0.0 && *high < 256.0));
+        let own = for_slicer(&run, "export_slicer_3mf", json!({ "part": name }));
+        assert_eq!(own["turn_deg"].as_u64(), Some(turn), "{own}");
+        for file in [export(&run, plate), written(&run, &own)] {
+            holds_it_there(&file, &rect);
+        }
+    }
+
+    let of_elbow = |p: &&Value| p["pieces"][0]["part"] == "elbow";
+    let number = all.iter().find(of_elbow).unwrap()["number"].clone();
+    run.edit(
+        "change_plates",
+        json!({ "place": { "part": "elbow", "copy": 1, "plate": number, "turn_deg": 45 } }),
+    );
+    let now = plates(&run)["plates"].clone();
+    let plate = now.as_array().unwrap().iter().find(of_elbow).unwrap();
+    assert_eq!(plate["pieces"][0]["turn_deg"], 45);
+    holds_it_there(&export(&run, plate), &shown(plate).remove(0).1);
     run.stop();
 }

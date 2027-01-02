@@ -15,7 +15,10 @@
   // print was made at another size has a note too (F-904), and so has a bought
   // component whose sizes nobody has measured (F-414). A warning, never a failure, has an Accept
   // button: the user may print the part as it is, such as with supports, and
-  // the row then says so and takes it back (F-900). The first row says how the part lies on the
+  // the row then says so and takes it back (F-900). Of a whole part the user can
+  // say that they print it with supports: then what supports hold, also a place
+  // that starts in mid-air, is no open finding, and a row of the part says so and
+  // takes it back. The first row says how the part lies on the
   // plate, which every check goes by, and which way prints better (F-506).
   // A part that is too big for its printer has a button that splits it, and so
   // has a piece of one (F-803).
@@ -50,9 +53,11 @@
   import { isMade } from '../lib/references';
   import { betterWay, showsOrientation } from '../lib/orientation';
   import { isTooBig, wholeOf } from '../lib/pieces';
+  import { supportSettings } from '../lib/slicing';
   import { jumpTo } from '../lib/reveal';
   import { madeForLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
+  import { registerWithSupports, withSupportsId } from '../lib/with-supports';
   import AcceptForm from './AcceptForm.svelte';
   import ActionButton from './ActionButton.svelte';
   import AssemblyChecks from './AssemblyChecks.svelte';
@@ -377,7 +382,8 @@
   $effect.pre(() => {
     const removes = core.checks.flatMap((part) =>
       part.results
-        .filter((result) => result.status === 'warn')
+        // What the supports of the whole part hold is for that part to take back.
+        .filter((result) => result.status === 'warn' && !acceptedOf(part, result.check)?.whole_part)
         .map(({ check }) => {
           const params = () => ({ part: partName(part.part), check: checkName(check) });
           return acceptedOf(part, check)
@@ -414,6 +420,15 @@
     );
     return () => removes.forEach((remove) => remove());
   });
+
+  // The word on a whole part that prints with supports (F-900). Its button
+  // goes from the part's head to a row of its own and back, so the part takes
+  // the focus the clicked one lost.
+  $effect.pre(() =>
+    registerWithSupports(actions, core, (part) => {
+      void tick().then(() => document.activeElement === document.body && sectionOf(part)?.focus());
+    }),
+  );
 
   // Each Show button is an action, so the palette lists it (NF-20). It is
   // registered before the list draws the button, which looks it up.
@@ -465,9 +480,12 @@
             <span class="against">{t('checks.against', { target: madeForLine(part.made_for, t) })}</span>
           {/if}
           {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}
-          {#if improvable(part)}<ActionButton id={`optimize.start.${part.part}`} variant="text" />{/if}
-          <!-- What a check finds on a part that is bought is no fault of it: this says so (F-404). -->
-          {#if (part.worst === 'warn' || part.worst === 'fail') && actions.has(`part.buy.${part.part}`)}<ActionButton id={`part.buy.${part.part}`} variant="text">{t('part.buyIt')}</ActionButton>{/if}
+          <span class="ways">
+            {#if improvable(part)}<ActionButton id={`optimize.start.${part.part}`} variant="text" />{/if}
+            <!-- What a check finds on a part that is bought is no fault of it: this says so (F-404). -->
+            {#if (part.worst === 'warn' || part.worst === 'fail') && actions.has(`part.buy.${part.part}`)}<ActionButton id={`part.buy.${part.part}`} variant="text">{t('part.buyIt')}</ActionButton>{/if}
+            {#if !part.with_supports && actions.has(withSupportsId(part.part))}<ActionButton id={withSupportsId(part.part)} variant="text" />{/if}
+          </span>
         </div>
         {#if part.error}
           <p class="error">{checksError(part.error)}</p>
@@ -477,6 +495,15 @@
         {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits || part.waiting_corrections.length > 0 || part.components.length > 0 || showsOrientation(part)}
           <ul>
             <PartOrientation checks={part} bind:open={compared[part.part]} />
+            {#if part.with_supports}
+              <li data-check="with_supports" data-status="note" tabindex="-1">
+                <span class="badge none" aria-hidden="true"></span>
+                <span class="label">{t('checks.withSupports.label')}</span>
+                <span class="detail">{t('checks.withSupports.said')} {supportSettings(core.slicer)}</span>
+                {#if actions.has(withSupportsId(part.part))}<ActionButton id={withSupportsId(part.part)} variant="text" />{/if}
+                <span class="status">{t('checks.status.accepted')}</span>
+              </li>
+            {/if}
             {#each part.results.filter((result) => !foundNothing(result)) as result (result.check)}
               {@const accepted = acceptedOf(part, result.check)}
               {@const answering = accepting?.part === part.part && accepting.check === result.check ? accepting : null}
@@ -492,12 +519,12 @@
                 {#if shows(result)}<ActionButton id={showId(part.part, result)} variant="text" />{/if}
                 {#if isTooBig(result)}{#each splitIds(part.part) as id (id)}<ActionButton {id} variant="text" />{/each}{/if}
                 {#if fixes(part, result) && !answering}<ActionButton id={fixId(part.part, result.check)} variant="text" />{/if}
-                {#if accepted}
+                {#if accepted && !accepted.whole_part}
                   <ActionButton id={withdrawId(part.part, result.check)} variant="text" />
-                {:else if result.status === 'warn' && !answering}
+                {:else if result.status === 'warn' && !accepted && !answering}
                   <ActionButton id={acceptId(part.part, result.check)} variant="text" />
                 {/if}
-                <span class="status">{accepted ? t('checks.status.accepted') : statusName(result.status)}</span>
+                <span class="status">{accepted ? t(accepted.whole_part ? 'checks.status.supports' : 'checks.status.accepted') : statusName(result.status)}</span>
                 {#if refusal}<div class="below"><EditResultLine result={refusal} /></div>{/if}
                 {#if answering && result.status === 'warn' && !accepted}<div class="below"><AcceptForm form={answering} /></div>{/if}
                 {#if asked[whyId(part.part, result.check)]}
@@ -606,6 +633,13 @@
     gap: 2px 10px;
     min-height: 30px;
     padding: 2px 8px 0;
+  }
+  /* What can be done for the part goes to the next line as one, under its name. */
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    margin-left: 10px;
   }
   .name {
     font-weight: 600;

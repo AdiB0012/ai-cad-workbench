@@ -55,7 +55,7 @@ const SAME_MM: f64 = 0.01;
 /// What a tool may still do to a part that follows another one: what the part
 /// has for itself. Every other tool that proposes a change to a part changes
 /// its features.
-const OF_ITS_OWN: [&str; 16] = [
+const OF_ITS_OWN: [&str; 17] = [
     "accept_warning",
     "add_ready_part",
     "create_part",
@@ -63,6 +63,7 @@ const OF_ITS_OWN: [&str; 16] = [
     "mirror_part",
     "optimize_part",
     "place_part",
+    "print_with_supports",
     "propose_fit_correction",
     "record_print",
     "record_test_piece",
@@ -794,6 +795,9 @@ fn go_its_own_way(
     }
     if model.is_bought(part) {
         own["bought"] = json!(true);
+    }
+    if model.prints_with_supports(part) {
+        own["supports"] = json!(true);
     }
     let mut change = ChangeSet::default().set_part(part, own);
     if let Some(intent) = &input.intent {

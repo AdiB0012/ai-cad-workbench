@@ -110,11 +110,11 @@ export function slicerWarning(warning: string): string {
   return known ? t(known) : t('printDialog.warn.other', { warning: warning.replaceAll('_', ' ') });
 }
 
-/** The warnings of the print checks that the user accepted, with the part's name where several print. */
+/** The warnings of the print checks that the user accepted, with the part's name where several print. Not what the part's supports hold: that prints as it should. */
 export function stillWarns(core: CoreState, of: PrintOf): string[] {
   return partsOf(core, of).flatMap((part) => {
     const accepted = core.checks.find((row) => row.part === part)?.accepted ?? [];
-    return accepted.map(({ check }) => ('part' in of ? checkName(check) : t('printDialog.ofPart', { check: checkName(check), part: partName(part) })));
+    return accepted.filter((one) => !one.whole_part).map(({ check }) => ('part' in of ? checkName(check) : t('printDialog.ofPart', { check: checkName(check), part: partName(part) })));
   });
 }
 

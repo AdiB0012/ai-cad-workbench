@@ -1,4 +1,5 @@
-//! The print warnings the user accepted (F-900, AD-17; Appendix A, 2.28).
+//! The print warnings the user accepted, and the parts they print with
+//! supports (F-900, AD-17; Appendix A, 2.28 and 2.57).
 //!
 //! `accept_warning@1` keeps an accepted warning in the part's graph
 //! (Appendix B, section 2): the check, the target and what the check had
@@ -11,26 +12,40 @@
 //! gate asks which of their warnings it still covers
 //! ([`acw_checks::acceptance::covers`]), so an edit that makes one worse
 //! brings the warning back, and undoing the edit covers it again.
+//!
+//! `print_with_supports@1` keeps one word for a whole part: the user prints it
+//! with supports. That covers every finding supports hold, whatever it
+//! measures ([`Check::held_by_supports`]), also the one failure among them, a
+//! place that starts in mid-air. It says how the part is printed and not what
+//! somebody looked at, so it holds through later edits and for any target. No
+//! model may say it either.
 
 use acw_checks::acceptance::{acceptable, covers};
 use acw_checks::{Check, CheckResult, Status};
 use acw_core::graph::Accepted;
-use acw_core::{ChangeSet, ProjectState};
-use serde_json::{Map, Value};
+use acw_core::{ChangeSet, ProjectState, pieces};
+use serde_json::{Map, Value, json};
 
 use crate::envelope::Outcome;
 use crate::error::ToolError;
 use crate::geometry::Gate;
 use crate::tools::accept_warning::{AcceptWarningInput, AcceptanceMeasure};
+use crate::tools::print_with_supports::{PrintWithSupportsInput, SupportsMeasure};
 
 /// The graph's field.
 const FIELD: &str = "accepted";
 
-/// A warning the user accepted that a part's checks give now.
+/// The graph's field for a part that prints with supports.
+const SUPPORTS: &str = "supports";
+
+/// A finding of a part's checks that the user has answered for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Covered {
     pub check: Check,
     pub reason: Option<String>,
+    /// Whether it is covered since the whole part prints with supports, and
+    /// not since somebody accepted this warning.
+    pub whole_part: bool,
 }
 
 /// What the user accepted on `part` of `model`. An entry that does not
@@ -59,15 +74,19 @@ struct Seen {
     outline: Option<String>,
 }
 
-/// The warnings the user accepted on one part for one target.
+/// What the user answered for on one part: the warnings they accepted for one
+/// target, and whether they print it with supports.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Warnings(Vec<Seen>);
+pub(crate) struct Warnings {
+    seen: Vec<Seen>,
+    with_supports: bool,
+}
 
 impl Warnings {
     pub(crate) fn of(model: &ProjectState, part: &str, target: &str) -> Self {
         let entries = of(model, part).into_iter();
-        Self(
-            entries
+        Self {
+            seen: entries
                 .filter(|entry| entry.target == target)
                 .filter_map(|entry| {
                     Some(Seen {
@@ -77,11 +96,13 @@ impl Warnings {
                     })
                 })
                 .collect(),
-        )
+            with_supports: model.prints_with_supports(part),
+        }
     }
 
-    /// Those among `results` that are accepted, in their order: the results
-    /// of the part with this `version`, lying as `lies` says.
+    /// Those among `results` that are covered, in their order: the results
+    /// of the part with this `version`, lying as `lies` says. What the user
+    /// accepted goes first, since it has their reason.
     pub(crate) fn covered(
         &self,
         results: &[CheckResult],
@@ -90,21 +111,34 @@ impl Warnings {
     ) -> Vec<Covered> {
         let covered = |now: &CheckResult| {
             let outline = outline(now.check, version, lies);
-            let seen = self
-                .0
-                .iter()
-                .find(|seen| covers(&seen.found, now) && seen.outline == outline)?;
+            let mut seen = self.seen.iter();
+            let accepted = seen.find(|seen| covers(&seen.found, now) && seen.outline == outline);
+            if accepted.is_none() && !self.holds(now) {
+                return None;
+            }
             Some(Covered {
                 check: now.check,
-                reason: seen.reason.clone(),
+                reason: accepted.and_then(|seen| seen.reason.clone()),
+                whole_part: accepted.is_none(),
             })
         };
         results.iter().filter_map(covered).collect()
     }
 
-    /// The checks whose accepted warning says to print with supports.
+    /// Whether the supports the part prints with hold what `now` finds.
+    fn holds(&self, now: &CheckResult) -> bool {
+        self.with_supports
+            && now.check.held_by_supports()
+            && matches!(now.status, Status::Warn | Status::Fail)
+    }
+
+    /// The checks of which a covered finding says to print with supports.
     pub(crate) fn supported(&self) -> Vec<Check> {
-        let checks = self.0.iter().map(|seen| seen.found.check);
+        if self.with_supports {
+            let all = Check::ALL.into_iter();
+            return all.filter(|check| check.held_by_supports()).collect();
+        }
+        let checks = self.seen.iter().map(|seen| seen.found.check);
         checks.filter(|check| check.needs_support()).collect()
     }
 }
@@ -193,6 +227,59 @@ pub(crate) fn accept_warning(
     Ok(outcome)
 }
 
+/// `print_with_supports@1` on `model`, the committed model the user sees.
+pub(crate) fn print_with_supports(
+    model: &ProjectState,
+    input: &PrintWithSupportsInput,
+) -> Result<Outcome, ToolError> {
+    let (part, supports) = (input.part.as_str(), input.supports);
+    let refused = |field: &str, message: String| ToolError::invalid(field, message).in_part(part);
+    let mut graph = model
+        .part(part)
+        .cloned()
+        .ok_or_else(|| ToolError::invalid("part", format!("there is no part {part:?}")))?;
+    crate::references::to_print(model, part)?;
+    if !crate::references::is_made(model, part) {
+        let why = format!("{part} is a component or a model to design around: nobody prints it");
+        return Err(refused("part", why));
+    }
+    if model.prints_with_supports(part) == supports {
+        let why = match supports {
+            true => format!("{part} prints with supports already"),
+            false => format!("nobody said that {part} prints with supports"),
+        };
+        return Err(refused("supports", why));
+    }
+    let fields = graph
+        .as_object_mut()
+        .ok_or_else(|| refused("part", format!("part {part:?} is not a graph")))?;
+    // Only what differs from the part it follows needs a word.
+    let follows =
+        pieces::follows(model, part).is_some_and(|other| model.prints_with_supports(other));
+    if supports == follows {
+        fields.remove(SUPPORTS);
+    } else {
+        fields.insert(SUPPORTS.into(), json!(supports));
+    }
+    let change = ChangeSet::default().set_part(part, graph);
+    let mut after = model.clone();
+    after
+        .apply(&change)
+        .map_err(|err| refused("supports", err.to_string()))?;
+    let parts: Vec<String> = after
+        .part_ids()
+        .filter(|id| model.prints_with_supports(id) != after.prints_with_supports(id))
+        .map(str::to_string)
+        .collect();
+    let mut outcome = Outcome::measured(&SupportsMeasure {
+        supports,
+        parts: parts.clone(),
+    });
+    outcome.change = serde_json::to_value(&change).ok();
+    outcome.affected = parts;
+    Ok(outcome)
+}
+
 /// The warning `check` gives on `part` now, with the [`outline`] it is on,
 /// or why there is none to accept.
 fn finding_of(
@@ -218,7 +305,12 @@ fn finding_of(
         Some(result) if acceptable(&result) => Ok((result, outline)),
         Some(result) if result.status == Status::Fail => Err(refused(format!(
             "the {check} check fails: the part does not print as it is, so only a change of the \
-             part or its target helps. Only a warning can be accepted"
+             part or its target helps. Only a warning can be accepted{}",
+            if check.held_by_supports() {
+                ", or the whole part printed with supports"
+            } else {
+                ""
+            }
         ))),
         _ => Err(refused(format!(
             "the {check} check has no warning to accept on {part}"

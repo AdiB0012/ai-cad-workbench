@@ -89,9 +89,12 @@
             }
           ]
         },
-        "turned": {
-          "description": "build_volume: true when the box fits only turned a quarter turn\nabout Z, as the slicer may turn it on the plate.",
-          "type": "boolean"
+        "turn_deg": {
+          "description": "build_volume: how far the part is turned about Z where it fits only\nlike that, counter-clockwise from above. The file for the slicer and\nthe plates turn it.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
         },
         "unnamed_count": {
           "description": "How many more faces are past the limit that no feature named. Left\nout when there are none.",
@@ -8889,9 +8892,9 @@
                 "type": "integer"
               },
               "turn_deg": {
-                "description": "Turned about Z from the way the part lies, counter-clockwise from\nabove: 0, 90, 180 or 270. Default: as it is.",
+                "description": "Turned about Z from the way the part lies, counter-clockwise from\nabove, in whole degrees. Default: as it is; for one more piece, as the\npart fits the plate.",
                 "format": "uint16",
-                "maximum": 270,
+                "maximum": 359,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -9838,7 +9841,7 @@
         "additionalProperties": false,
         "properties": {
           "accepted": {
-            "description": "The checks whose warning the user accepted: it holds the part no\nmore.",
+            "description": "The checks whose finding holds the part no more: a warning the user\naccepted, or what supports hold on a part they print with them.",
             "items": {
               "enum": [
                 "overhang",
@@ -11200,7 +11203,7 @@
             "type": "integer"
           },
           "supports": {
-            "description": "true when the user accepted a warning that needs it, such as an\noverhang: turn supports on in the slicer (F-900). Left out otherwise.",
+            "description": "true when the user accepted a warning that needs it, such as an\noverhang, or prints the part with supports and it has a place for\nthem: turn supports on in the slicer (F-900). Left out otherwise.",
             "type": "boolean"
           },
           "target": {
@@ -11209,6 +11212,13 @@
           },
           "triangles": {
             "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "turn_deg": {
+            "description": "How far the part is turned about Z in the file, counter-clockwise from\nabove, since it fits the plate only like that. Left out when it is not.",
+            "format": "uint16",
+            "maximum": 65535,
             "minimum": 0,
             "type": "integer"
           },
@@ -13659,7 +13669,7 @@
             "type": "integer"
           },
           "supports": {
-            "description": "true when the user accepted a warning that needs it, such as an\noverhang: turn supports on in the slicer (F-900). Left out otherwise.",
+            "description": "true when the user accepted a warning that needs it, such as an\noverhang, or prints the part with supports and it has a place for\nthem: turn supports on in the slicer (F-900). Left out otherwise.",
             "type": "boolean"
           },
           "target": {
@@ -13668,6 +13678,13 @@
           },
           "triangles": {
             "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "turn_deg": {
+            "description": "How far the part is turned about Z in the file, counter-clockwise from\nabove, since it fits the plate only like that. Left out when it is not.",
+            "format": "uint16",
+            "maximum": 65535,
             "minimum": 0,
             "type": "integer"
           },
@@ -14194,6 +14211,77 @@
       ],
       "risk": "safe",
       "summary": "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "part": "wing_bracket",
+          "supports": true
+        },
+        "measure": {
+          "parts": [
+            "wing_bracket"
+          ],
+          "supports": true
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "manufacturing",
+      "id": "print_with_supports@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "supports": {
+            "description": "false takes it back, so what supports would hold counts as open again.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "part",
+          "supports"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `print_with_supports@1` reports.",
+        "properties": {
+          "parts": {
+            "description": "The parts it is said of now: the part, and what follows it, such as\nits mirror image.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "supports": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "supports",
+          "parts"
+        ],
+        "type": "object"
+      },
+      "name": "print_with_supports",
+      "requirements": [
+        "F-900",
+        "F-504"
+      ],
+      "risk": "never_ai",
+      "summary": "The user prints a part with supports, so what supports hold no longer holds it back: overhangs, bridges, holes on their side and places that start in mid-air. Or takes that back. Every other finding stays.",
       "version": 1
     },
     {

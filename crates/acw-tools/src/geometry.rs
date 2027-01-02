@@ -1106,9 +1106,9 @@ impl Gate {
             .laid(state, part, request, input.orientation)
             .map_err(|err| export_error(part, err))?;
         let label = FileLabel::of(state, part, &request);
-        // F-802: the box of the part as it lies, from the kept rebuild,
-        // picks its place on the plate clear of the exclusion zones, or says
-        // why it has none.
+        // F-802: how the part lies, from the kept rebuild, picks its place on
+        // the plate clear of the exclusion zones, and its turn about Z, or
+        // says why it has none.
         let rebuilt = self
             .rebuild(&request)
             .map_err(|err| export_error(part, err))?;
@@ -1131,6 +1131,7 @@ impl Gate {
             supports,
             support_angle_deg: export_slicer_3mf::support_angle_deg(supports),
             slicer_move_mm: placed.slicer_move_mm,
+            turn_deg: (placed.turn_deg != 0).then_some(placed.turn_deg),
         });
         // A part goes beside the middle only where the middle is not clear.
         if placed.slicer_move_mm.is_some() {
@@ -1477,15 +1478,15 @@ fn on_plate(
     name: &str,
     target: &acw_print::Target,
 ) -> (export_slicer_3mf::Placement, Value) {
-    let size = acw_checks::orientation::print_size(rebuilt).ok();
-    let placed = export_slicer_3mf::placement(target, size);
+    let lying = acw_checks::orientation::Lying::of(rebuilt).ok();
+    let placed = export_slicer_3mf::placement(target, lying.as_ref());
     let layout = export_slicer_3mf::layout(
         part,
         &display::of_part(state, part),
         request.version(),
         name,
         target,
-        placed.plate_center_mm,
+        &placed,
         &request.lies(),
     );
     (placed, layout)

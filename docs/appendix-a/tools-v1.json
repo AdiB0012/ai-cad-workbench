@@ -755,9 +755,9 @@
           },
           "description": "build_volume, on a warning: the exclusion zones that leave the box no place on the plate"
         },
-        "turned": {
-          "type": "boolean",
-          "description": "build_volume: true when the box fits only turned a quarter turn about Z"
+        "turn_deg": {
+          "type": "integer",
+          "description": "build_volume: how far the part is turned about Z where it fits only like that, in degrees, counter-clockwise from above; slicer files and the plates turn it. Left out when it is not turned"
         }
       }
     },
@@ -15604,9 +15604,9 @@
                       },
                       "description": "build_volume, on a warning: the exclusion zones that leave the box no place on the plate"
                     },
-                    "turned": {
-                      "type": "boolean",
-                      "description": "build_volume: true when the box fits only turned a quarter turn about Z"
+                    "turn_deg": {
+                      "type": "integer",
+                      "description": "build_volume: how far the part is turned about Z where it fits only like that, in degrees, counter-clockwise from above; slicer files and the plates turn it. Left out when it is not turned"
                     }
                   },
                   "description": "What the check still finds after it, as one of the results; left out when it passes"
@@ -16821,9 +16821,9 @@
                 },
                 "description": "build_volume, on a warning: the exclusion zones that leave the box no place on the plate"
               },
-              "turned": {
-                "type": "boolean",
-                "description": "build_volume: true when the box fits only turned a quarter turn about Z"
+              "turn_deg": {
+                "type": "integer",
+                "description": "build_volume: how far the part is turned about Z where it fits only like that, in degrees, counter-clockwise from above; slicer files and the plates turn it. Left out when it is not turned"
               }
             },
             "description": "What was accepted: the check's result as it is now, as check_printability gives it. Left out when the acceptance was taken back."
@@ -16857,6 +16857,75 @@
             "status": "warn"
           },
           "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg"
+        }
+      }
+    },
+    {
+      "name": "print_with_supports",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user prints a part with supports, so what supports hold no longer holds it back: overhangs, bridges, holes on their side and places that start in mid-air. Or takes that back. Every other finding stays.",
+      "requirements": [
+        "F-900",
+        "F-504"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "supports"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "supports": {
+            "type": "boolean",
+            "description": "false takes it back, so what supports would hold counts as open again."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "supports",
+          "parts"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "supports": {
+            "type": "boolean",
+            "description": "Whether the part prints with supports now."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The parts it is said of now: the part, and what follows it, such as its mirror image."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "part": "wing_bracket",
+          "supports": true
+        },
+        "measure": {
+          "supports": true,
+          "parts": [
+            "wing_bracket"
+          ]
         }
       }
     },
@@ -18252,7 +18321,7 @@
           },
           "supports": {
             "type": "boolean",
-            "description": "true when the user accepted a warning that needs it, such as an overhang: turn supports on in the slicer (F-900). Left out otherwise."
+            "description": "true when the user accepted a warning that needs it, such as an overhang, or prints the part with supports and it has a place for them: turn supports on in the slicer (F-900). Left out otherwise."
           },
           "support_angle_deg": {
             "type": "integer",
@@ -18267,6 +18336,10 @@
             },
             "minItems": 2,
             "maxItems": 2
+          },
+          "turn_deg": {
+            "description": "How far the part is turned about Z in the file, counter-clockwise from above, since it fits the plate only like that. Left out when it is not.",
+            "type": "integer"
           }
         }
       },
@@ -18401,7 +18474,7 @@
           },
           "supports": {
             "type": "boolean",
-            "description": "true when the user accepted a warning that needs it, such as an overhang: turn supports on in the slicer (F-900). Left out otherwise."
+            "description": "true when the user accepted a warning that needs it, such as an overhang, or prints the part with supports and it has a place for them: turn supports on in the slicer (F-900). Left out otherwise."
           },
           "support_angle_deg": {
             "type": "integer",
@@ -18416,6 +18489,10 @@
             },
             "minItems": 2,
             "maxItems": 2
+          },
+          "turn_deg": {
+            "description": "How far the part is turned about Z in the file, counter-clockwise from above, since it fits the plate only like that. Left out when it is not.",
+            "type": "integer"
           }
         }
       },
@@ -18750,8 +18827,8 @@
                 "type": "integer"
               },
               "turn_deg": {
-                "description": "Turned about Z from the way the part lies, counter-clockwise from above: 0, 90, 180 or 270. Default: as it is.",
-                "maximum": 270,
+                "description": "Turned about Z from the way the part lies, counter-clockwise from above, in whole degrees. Default: as it is, or as the part fits the plate.",
+                "maximum": 359,
                 "minimum": 0,
                 "type": "integer"
               }

@@ -76,6 +76,15 @@ pub struct PartGraph {
         deserialize_with = "flag_or_none"
     )]
     pub bought: Option<bool>,
+    /// Whether the user prints the part with supports
+    /// ([`crate::ProjectState::prints_with_supports`]). No geometry comes from
+    /// it, so what is no yes or no counts as absent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "flag_or_none"
+    )]
+    pub supports: Option<bool>,
     /// The part it is the mirror image of. Its bodies, aliases and features
     /// are that part's ([`crate::mirrored`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]

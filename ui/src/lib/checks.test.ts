@@ -262,8 +262,8 @@ describe('the words for a check result (F-504)', () => {
     const pass: CheckResult = { check: 'build_volume', status: 'pass', size_mm: [120, 80, 20.25], usable_mm: [256, 256, 250] };
     expect(resultLabel(pass)).toBe('Fits the printer');
     expect(resultDetail(pass)).toBe('The part measures 120 × 80 × 20.25 mm and fits the printer’s 256 × 256 × 250 mm.');
-    expect(resultDetail({ ...pass, size_mm: [200, 280, 10], usable_mm: [300, 256, 250], turned: true })).toBe(
-      'The part measures 200 × 280 × 10 mm and fits the printer’s 300 × 256 × 250 mm once turned a quarter turn on the plate.',
+    expect(resultDetail({ ...pass, size_mm: [200, 280, 10], usable_mm: [300, 256, 250], turn_deg: 90 })).toBe(
+      'The part measures 200 × 280 × 10 mm and fits the printer’s 300 × 256 × 250 mm once turned by 90° on the plate. Plates and slicer files lay it like that.',
     );
     expect(resultDetail({ check: 'build_volume', status: 'pass' })).toBe('');
   });
@@ -281,8 +281,8 @@ describe('the words for a check result (F-504)', () => {
       'The part measures 250 × 250 × 10 mm and fits the printer’s 256 × 256 × 250 mm, but finds no place on the plate clear of the exclusion zone “Filament cutter stopper”. It fits only if its outline clears it.',
     );
     // Too big as modeled, turned it meets only the zone: the words say it is turned.
-    expect(resultDetail({ ...warn, size_mm: [200, 280, 10], usable_mm: [300, 256, 250], turned: true })).toBe(
-      'The part measures 200 × 280 × 10 mm and fits the printer’s 300 × 256 × 250 mm once turned a quarter turn on the plate, but then finds no place clear of the exclusion zone “Filament cutter stopper”. It fits only if its outline clears it.',
+    expect(resultDetail({ ...warn, size_mm: [200, 280, 10], usable_mm: [300, 256, 250], turn_deg: 90 })).toBe(
+      'The part measures 200 × 280 × 10 mm and fits the printer’s 300 × 256 × 250 mm once turned by 90° on the plate, but then finds no place clear of the exclusion zone “Filament cutter stopper”. It fits only if its outline clears it.',
     );
     expect(resultDetail({ ...warn, zones: ['front left', '<b>back</b>'] })).toBe(
       'The part measures 250 × 250 × 10 mm and fits the printer’s 256 × 256 × 250 mm, but finds no place on the plate clear of the exclusion zones “front left” and “<b>back</b>”. It fits only if its outline clears them.',
@@ -384,12 +384,12 @@ describe('the words for an accepted warning (F-900)', () => {
   afterEach(() => setLocale('en'));
 
   it("gives the user's reason, and says when to turn supports on", () => {
-    expect(acceptedLine({ check: 'min_wall', reason: null, supports: false })).toBe('You accepted this.');
-    expect(acceptedLine({ check: 'overhang', reason: 'print it with supports', supports: true })).toBe(
+    expect(acceptedLine({ check: 'min_wall', reason: null, supports: false, whole_part: false })).toBe('You accepted this.');
+    expect(acceptedLine({ check: 'overhang', reason: 'print it with supports', supports: true, whole_part: false })).toBe(
       'You accepted this: “print it with supports”. Turn supports on in the slicer.',
     );
     setLocale('de');
-    expect(acceptedLine({ check: 'overhang', reason: 'mit Stützen', supports: true })).toBe(
+    expect(acceptedLine({ check: 'overhang', reason: 'mit Stützen', supports: true, whole_part: false })).toBe(
       'Sie haben das akzeptiert: „mit Stützen“. Schalten Sie im Slicer die Stützen ein.',
     );
   });
@@ -478,13 +478,13 @@ describe("the mocked core's checks", () => {
       zones: ['Filament cutter stopper'],
     });
     // 240 x 230 clears the corner only turned: x 18 to 248, y 0 to 240.
-    expect(mockVolume(p1s, [240, 230, 10])).toMatchObject({ status: 'pass', turned: true });
+    expect(mockVolume(p1s, [240, 230, 10])).toMatchObject({ status: 'pass', turn_deg: 90 });
     // Too big as modeled, and turned it meets only the cutter corner.
     const long = { ...p1s, x_mm: 300 };
-    expect(mockVolume(long, [250, 290, 10])).toMatchObject({ status: 'warn', turned: true, zones: ['Filament cutter stopper'] });
+    expect(mockVolume(long, [250, 290, 10])).toMatchObject({ status: 'warn', turn_deg: 90, zones: ['Filament cutter stopper'] });
     // A margin and a plate that is not square.
     const wide = { ...p1s, x_mm: 300, edge_margin_mm: 5, exclusion_zones: [] };
-    expect(mockVolume(wide, [200, 280, 10])).toMatchObject({ status: 'pass', turned: true });
+    expect(mockVolume(wide, [200, 280, 10])).toMatchObject({ status: 'pass', turn_deg: 90 });
     // Too big either way round, the excess is given as modeled.
     expect(mockVolume(wide, [200, 300, 10])).toEqual({
       check: 'build_volume',
@@ -494,7 +494,7 @@ describe("the mocked core's checks", () => {
       usable_mm: [290, 246, 250],
     });
     expect(mockVolume(wide, [200, 246, 10])).toMatchObject({ status: 'pass' });
-    expect(mockVolume(wide, [246, 200, 10]).turned).toBeUndefined();
+    expect(mockVolume(wide, [246, 200, 10]).turn_deg).toBeUndefined();
   });
 
   it('covers a warning the user accepted as the core does: the same finding, no worse (F-900)', () => {
@@ -517,7 +517,7 @@ describe("the mocked core's checks", () => {
 
   it('takes the worst status as the core does', () => {
     const wall: CheckResult = { check: 'min_wall', status: 'warn' };
-    expect(worstOf([wall], [{ check: 'min_wall', reason: null, supports: false }])).toBe('note');
+    expect(worstOf([wall], [{ check: 'min_wall', reason: null, supports: false, whole_part: false }])).toBe('note');
     expect(worstOf([])).toBeNull();
     expect(
       worstOf([

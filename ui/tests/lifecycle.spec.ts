@@ -28,7 +28,7 @@ test('each part shows its lifecycle status beside its name', async ({ page }) =>
   await expect(statuses(page).nth(1)).toHaveAttribute('title', 'A print of this version is recorded.');
   await expect(statuses(page).first()).toHaveAttribute(
     'title',
-    'The geometry exists and rebuilds without errors. Check findings hold the part at Modeled until they are fixed or, for a warning, accepted.',
+    'The geometry exists and rebuilds without errors. Check findings hold the part at Modeled until you fix them, accept a warning, or say that you print the part with the supports that hold them.',
   );
   expect(errors).toEqual([]);
 });

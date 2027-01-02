@@ -7,6 +7,7 @@
 // `acw_print::Usable::fit` does it. The wall limits follow the
 // target's nozzle, so another one can change a result (F-805). A test can
 // give a part another wall, or make its checks find something else.
+import { heldBySupports } from '../checks';
 import { moduleOf } from './mock-gears';
 import type { MockBox } from './mock-mesh';
 import { resolve } from './mock-model';
@@ -76,7 +77,7 @@ export interface Found {
 
 const ORDER: PrintCheckStatus[] = ['pass', 'note', 'warn', 'fail'];
 
-/** The worst of the results' statuses, as the core works it out: a warning the user accepted is no worse than a note. */
+/** The worst of the results' statuses, as the core works it out: a finding the user answered for is no worse than a note. */
 export function worstOf(results: CheckResult[], accepted: AcceptedWarning[] = []): PrintCheckStatus | null {
   const statuses = results.map((r) => (accepted.some((a) => a.check === r.check) ? 'note' : r.status));
   return statuses.reduce<PrintCheckStatus | null>(
@@ -99,9 +100,6 @@ function roofed(result: CheckResult, part: PartView | undefined): CheckResult {
   const faces = (result.faces ?? []).filter((face) => !holes.has(face.split(/[.[]/)[0]!));
   return faces.length > 0 ? { ...result, faces } : { check: result.check, status: 'pass', limit_mm: result.limit_mm, faces };
 }
-
-/** The checks whose warning means "print it with supports" (`acw_checks::Check::needs_support`). */
-const SUPPORTED: CheckName[] = ['overhang', 'horizontal_hole', 'bridge'];
 
 /**
  * Whether the user's word on `seen` holds for `now`: the same check and
@@ -129,11 +127,13 @@ export function mockCovers(seen: CheckResult, now: CheckResult): boolean {
   );
 }
 
-/** Which of a part's `results` on `target` the user accepted, in their order. */
-function acceptedOf(results: CheckResult[], target: string, entries: MockAccepted[]): AcceptedWarning[] {
+/** Which of a part's `results` on `target` the user answered for, in their order: what they accepted, and what supports hold on a part printed `withSupports`. */
+function acceptedOf(results: CheckResult[], target: string, entries: MockAccepted[], withSupports: boolean): AcceptedWarning[] {
   return results.flatMap((now) => {
     const entry = entries.find((e) => e.target === target && mockCovers(e.found, now));
-    return entry ? [{ check: now.check, reason: entry.reason, supports: SUPPORTED.includes(now.check) }] : [];
+    const supports = heldBySupports(now.check);
+    if (!entry && !(withSupports && supports && (now.status === 'warn' || now.status === 'fail'))) return [];
+    return [{ check: now.check, reason: entry?.reason ?? null, supports, whole_part: !entry }];
   });
 }
 
@@ -175,13 +175,13 @@ function place(usable: Usable, size: number[], limit: number[]): { excess: numbe
   return { excess, verdict: zones.length > 0 ? 1 : 0, zones };
 }
 
-/** The build_volume result of a box of `size` on a printer's usable volume, as modeled or turned a quarter turn about Z. */
+/** The build_volume result of a box of `size` on a printer's usable volume: as modeled, or turned a quarter turn about Z. The core also tries a long part on the slant. */
 export function mockVolume(usable: Usable, size: number[]): CheckResult {
   const limit = [usable.x_mm - 2 * usable.edge_margin_mm, usable.y_mm - 2 * usable.edge_margin_mm, usable.height_mm];
   const modeled = place(usable, size, limit);
   const turnedAround = place(usable, [size[1] ?? 0, size[0] ?? 0, size[2] ?? 0], limit);
-  const turned = turnedAround.verdict < modeled.verdict;
-  const best = turned ? turnedAround : modeled;
+  const quarter = turnedAround.verdict < modeled.verdict;
+  const best = quarter ? turnedAround : modeled;
   const status: PrintCheckStatus = (['pass', 'warn', 'fail'] as const)[best.verdict];
   return {
     check: 'build_volume',
@@ -190,7 +190,7 @@ export function mockVolume(usable: Usable, size: number[]): CheckResult {
     size_mm: size,
     usable_mm: limit,
     ...(status === 'warn' ? { zones: best.zones } : {}),
-    ...(turned ? { turned: true } : {}),
+    ...(quarter ? { turn_deg: 90 } : {}),
   };
 }
 
@@ -204,7 +204,8 @@ export function mockVolume(usable: Usable, size: number[]): CheckResult {
  * `mockComponentNotes` what to know about its components (F-414). `laid`
  * says how a part was laid down, and `ways` what a test
  * made of the ways it could lie (F-506). `accepted` holds the warnings the
- * user accepted, by part (F-900).
+ * user accepted, by part, and `supported` the parts they print with supports
+ * (F-900).
  */
 export function mockChecks(
   meshes: PartMesh[],
@@ -218,8 +219,12 @@ export function mockChecks(
   ways: ReadonlyMap<string, Record<string, WayChange>> = new Map(),
   accepted: Record<string, MockAccepted[]> = {},
   parameters: ParameterView[] = [],
+  supported: ReadonlySet<string> = new Set(),
 ): Omit<PartChecks, 'fits' | 'waiting_corrections' | 'components'>[] {
   return meshes.map((mesh) => {
+    // A mirror image prints as its original does.
+    const original = parts.find((p) => p.id === mesh.part)?.follows;
+    const with_supports = supported.has(mesh.part) || (original !== undefined && original !== null && supported.has(original));
     const { made_for = null, not_printed: bought = false } = parts.find((p) => p.id === mesh.part) ?? {};
     const orientation = mockLies(laid[mesh.part]);
     if (!made_for || bought) {
@@ -230,6 +235,7 @@ export function mockChecks(
         results: [],
         not_checked: [],
         accepted: [],
+        with_supports,
         worst: null,
         error: bought ? { code: 'bought', detail: `${mesh.part} is bought, so nobody prints it` } : { code: 'no_target', detail: `${mesh.part} is made for no printer yet` },
         orientation,
@@ -243,6 +249,7 @@ export function mockChecks(
         results: [],
         not_checked: [],
         accepted: [],
+        with_supports,
         worst: null,
         error: { code: stopped.has(mesh.part) ? 'rebuild_stopped' : 'not_built', detail: mesh.error ?? '' },
         orientation,
@@ -257,6 +264,7 @@ export function mockChecks(
         results: [],
         not_checked: [],
         accepted: [],
+        with_supports,
         worst: null,
         error: { code: 'no_shape', detail: 'the part has no body to check' },
         orientation,
@@ -275,6 +283,7 @@ export function mockChecks(
         results: [],
         not_checked: [],
         accepted: [],
+        with_supports,
         worst: null,
         error: { code: 'orientation_lost', detail: `the part cannot lie on ${face}: ${lost}; lay it down again with set_orientation` },
         orientation: lying.view,
@@ -301,7 +310,7 @@ export function mockChecks(
     }
     const { results: all, not_checked } = structuredClone(found.get(mesh.part) ?? { results: flat, not_checked: [] });
     const results = all.map((result) => roofed(result, parts.find((p) => p.id === mesh.part)));
-    const covered = acceptedOf(results, made_for.name, accepted[mesh.part] ?? []);
+    const covered = acceptedOf(results, made_for.name, accepted[mesh.part] ?? [], with_supports);
     return {
       part: mesh.part,
       state: 'checked',
@@ -309,6 +318,7 @@ export function mockChecks(
       results,
       not_checked,
       accepted: covered,
+      with_supports,
       worst: worstOf(results, covered),
       error: null,
       orientation: lying?.view ?? orientation,

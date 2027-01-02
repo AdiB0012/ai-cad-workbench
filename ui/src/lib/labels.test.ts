@@ -15,7 +15,8 @@ const checked = (part: string, results: CheckResult[], accepted: CheckResult['ch
   made_for: null,
   results,
   not_checked: [],
-  accepted: accepted.map((check) => ({ check, reason: null, supports: true })),
+  accepted: accepted.map((check) => ({ check, reason: null, supports: true, whole_part: false })),
+  with_supports: false,
   worst: null,
   error: null,
   fits: null,
@@ -64,7 +65,7 @@ describe('ownLabels', () => {
 });
 
 describe('signLabels', () => {
-  it('marks each face of an open finding, the failures first', () => {
+  it('marks each open finding once, however many faces it names, the failures first', () => {
     const findings = openFindings([
       checked('mount', [overhang(['bore[m].wall', 'bore[n].wall']), { check: 'sharp_corner', status: 'note', count: 1, faces: ['base.end'] }]),
       checked('gear', [island(['base.end']), { check: 'build_volume', status: 'fail' }]),
@@ -74,24 +75,39 @@ describe('signLabels', () => {
     const labels = signLabels(findings, [MOUNT, GEAR]);
     expect(labels.map(({ places, sign }) => [sign!.status, places])).toEqual([
       ['fail', [{ ghost: false, face: { body: 'b', face: 0 } }]],
-      ['warn', [{ ghost: false, face: { body: 'a', face: 2 } }]],
-      ['warn', [{ ghost: false, face: { body: 'a', face: 3 } }]],
+      // It stands at the first of its faces in sight.
+      ['warn', [{ ghost: false, face: { body: 'a', face: 2 } }, { ghost: false, face: { body: 'a', face: 3 } }]],
     ]);
     expect(labels[1]!.sign!.title).toBe('Mount: Warning: Overhang 62°. Click for its row in the Checks tab.');
   });
 
-  it('leaves out a warning the user accepted', () => {
+  it('leaves out what the user answered for, also a failure that supports hold', () => {
     expect(openFindings([checked('mount', [overhang(['base.end'])], ['overhang'])])).toEqual([]);
+    const held = checked('mount', [overhang(['base.end']), island(['bore[m].wall'])], ['overhang', 'island']);
+    expect(openFindings([held])).toEqual([]);
+    expect(openFindings([{ ...held, accepted: [] }])).toHaveLength(2);
   });
 
   it('shares one sign among the findings of a face: the worst says how it looks and what it opens', () => {
     setLocale('de');
-    const findings = openFindings([checked('mount', [overhang(['base.end', 'bore[m].wall']), island(['base.end'])])]);
-    const [shared, other, ...rest] = signLabels(findings, [MOUNT]);
+    const findings = openFindings([checked('mount', [overhang(['bore[m].wall', 'base.end']), island(['base.end'])])]);
+    const [shared, ...rest] = signLabels(findings, [MOUNT]);
     expect(rest).toEqual([]);
     expect([shared!.sign!.status, shared!.sign!.action]).toEqual(['fail', 'checks.open.mount.island']);
     expect(shared!.sign!.title).toContain('Überhang 62°');
-    expect(other!.sign!.action).toBe('checks.open.mount.overhang');
+    // At the place of the worst first.
+    expect(shared!.places).toEqual([{ ghost: false, face: { body: 'a', face: 1 } }, { ghost: false, face: { body: 'a', face: 2 } }]);
+  });
+
+  it('keeps findings of other places and other parts apart, until one links them', () => {
+    const bridge = (faces: string[]): CheckResult => ({ check: 'bridge', status: 'warn', value_mm: 14, limit_mm: 10, faces });
+    const apart = [checked('mount', [overhang(['base.end']), bridge(['bore[m].wall'])]), checked('gear', [overhang(['base.end'])])];
+    expect(signLabels(openFindings(apart), [MOUNT, GEAR])).toHaveLength(3);
+    const hole: CheckResult = { check: 'horizontal_hole', status: 'warn', value_mm: 8, limit_mm: 6, faces: ['base.end', 'bore[m].wall'] };
+    const linked = [checked('mount', [overhang(['base.end']), bridge(['bore[m].wall']), hole])];
+    const [one, ...rest] = signLabels(openFindings(linked), [MOUNT]);
+    expect(rest).toEqual([]);
+    expect(one!.places).toHaveLength(2);
   });
 
   it('has no place for a finding of a hidden part', () => {

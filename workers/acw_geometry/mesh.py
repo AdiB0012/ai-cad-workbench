@@ -90,6 +90,9 @@ class Mesh:
     triangles: int
     # The two faces of each edge, by their numbers, in the file's order.
     edges: list[tuple[int, int]]
+    # Its points, and how far the surface may lie outside them, in mm.
+    points: NDArray[np.float64]
+    stray_mm: float
 
     @property
     def handle(self) -> str:
@@ -181,6 +184,8 @@ class Arrays:
     edge_smooth: list[int]
     edge_start: list[int]
     points: NDArray[np.float64]
+    # How far the surface may lie from the triangles, in mm.
+    stray_mm: float = 0.0
 
     def moved(self, to: gp_Trsf) -> Arrays:
         """The same mesh moved and turned by `to`, which keeps sizes."""
@@ -214,13 +219,15 @@ class Arrays:
 def tessellate(shape: TopoDS_Shape) -> Mesh:
     """The display mesh of `shape`."""
     faces, mesh = arrays(shape)
-    return Mesh(data=mesh.packed(), faces=faces, triangles=len(mesh.triangles), edges=mesh.edges)
+    return Mesh(data=mesh.packed(), faces=faces, triangles=len(mesh.triangles), edges=mesh.edges,
+                points=mesh.positions, stray_mm=mesh.stray_mm)
 
 
 def arrays(shape: TopoDS_Shape) -> tuple[list[TopoDS_Face], Arrays]:
     """The faces of `shape` in the mesh's order, and its display mesh."""
     BRepTools.Clean_s(shape)
-    mesh_closely(shape, deflection(shape), ANGULAR_RAD)
+    stray = deflection(shape)
+    mesh_closely(shape, stray, ANGULAR_RAD)
     faces = faces_of(shape)
     positions: list[float] = []
     normals: list[float] = []
@@ -279,7 +286,7 @@ def arrays(shape: TopoDS_Shape) -> tuple[list[TopoDS_Face], Arrays]:
         normals=np.array(normals, dtype=np.float64).reshape(-1, 3),
         triangles=np.array(triangles, dtype=np.int64).reshape(-1, 3),
         face_start=face_start, edges=edge_faces, edge_smooth=edge_smooth, edge_start=edge_start,
-        points=np.array(points, dtype=np.float64).reshape(-1, 3))
+        points=np.array(points, dtype=np.float64).reshape(-1, 3), stray_mm=stray)
 
 
 _swept: set[Path] = set()

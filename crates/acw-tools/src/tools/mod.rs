@@ -72,6 +72,7 @@ pub mod open_variant;
 pub mod open_version;
 pub mod optimize_part;
 pub mod place_part;
+pub mod print_with_supports;
 pub mod propose_decision;
 pub mod propose_fit_correction;
 pub mod propose_project_plan;
@@ -278,6 +279,7 @@ catalogue! {
     OptimizePart => optimize_part::OptimizePart,
     SplitPart => split_part::SplitPart,
     AcceptWarning => accept_warning::AcceptWarning,
+    PrintWithSupports => print_with_supports::PrintWithSupports,
     // Component
     AddStandardPart => add_standard_part::AddStandardPart,
     FindComponents => find_components::FindComponents,

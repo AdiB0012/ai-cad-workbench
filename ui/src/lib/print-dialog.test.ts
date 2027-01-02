@@ -27,7 +27,7 @@ describe('the print dialog (F-807)', () => {
       state.checks = [{ ...row!, worst }, ...others];
       expect(whyNotPrint(state, { part: row!.part })).toBe('printDialog.whyChecks');
     }
-    state.checks = [{ ...row!, worst: 'note', accepted: [{ check: 'overhang', reason: null, supports: true }] }, ...others];
+    state.checks = [{ ...row!, worst: 'note', accepted: [{ check: 'overhang', reason: null, supports: true, whole_part: false }] }, ...others];
     expect(whyNotPrint(state, { part: row!.part })).toBeNull();
     expect(stillWarns(state, { part: row!.part })).toEqual(['Overhangs']);
     expect(whyNotPrint((await project('no-target')).state, { part: 'bracket' })).toBe('plates.whyNoTarget');
