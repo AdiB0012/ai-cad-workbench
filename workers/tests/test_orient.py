@@ -203,6 +203,16 @@ def test_the_ways_are_the_six_axes_and_the_faces_that_can_carry_the_part() -> No
         assert w["size_mm"] == pytest.approx(box_of(ledge(), up=w["axis"])["bbox_mm"]["size"])
 
 
+def test_a_long_way_says_how_far_the_part_reaches() -> None:
+    # ACW-281: 120 mm long, 20 mm wide and 10 mm high, so it is short on its end.
+    bar = [sketch("s", rect("e", 0, 0, 120, 20)), extrude("bar", "s", 10.0)]
+    found = {w["axis"]: w for w in ways(bar)["orientations"] if "axis" in w}
+    assert {axis for axis, w in found.items() if "reach_mm" in w} == {"+Y", "-Y", "+Z", "-Z"}
+    # It is what the part says of itself once it lies like that.
+    for axis in ("+Y", "-Z"):
+        assert found[axis]["reach_mm"] == pytest.approx(rebuild_part(lying(bar, up=axis))["reach_mm"], abs=1e-4)
+
+
 def test_support_is_the_volume_under_what_overhangs() -> None:
     answer = ways(ledge())
     # As modeled: 10 × 20 × 6 mm under the slab on either side.

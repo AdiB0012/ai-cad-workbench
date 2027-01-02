@@ -1181,6 +1181,7 @@ mod tests {
             made_for: None,
             results: Vec::new(),
             accepted: Vec::new(),
+            with_supports: false,
             not_checked: Vec::new(),
             worst: None,
             error: None,

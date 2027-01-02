@@ -7,7 +7,7 @@
 //! the model is free ([`super::Aside`]), after the part's checks.
 
 use acw_core::ProjectState;
-use acw_print::Target;
+use acw_print::{Target, VolumeVerdict};
 use serde_json::Value;
 
 use super::aside::Question;
@@ -115,7 +115,7 @@ impl Gate {
             return None;
         }
         // A part without a body has no box, and nothing to print.
-        let size = acw_checks::orientation::print_size(&rebuilt).ok()?;
+        let lying = acw_checks::orientation::Lying::of(&rebuilt).ok()?;
         let (_, layout) = super::on_plate(state, part, &request, &rebuilt, &name, &target);
         let fine = resolution::tag(state.export_resolution());
         let key = format!("{}{fine} {} {layout}", request.version(), request.lies());
@@ -131,7 +131,7 @@ impl Gate {
         });
         let part = ToSlice {
             key,
-            fits: target.printer.usable.fit(size).excess_mm == [0.0; 3],
+            fits: lying.fit(&target.printer.usable).verdict != VolumeVerdict::TooBig,
             target,
             file: file.map(|kept| kept.map_err(|failed: Failed| failed.err)),
         };

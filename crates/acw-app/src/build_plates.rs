@@ -80,7 +80,7 @@ pub struct PieceView {
     /// Its box along X and Y as it lies there. `None` for a part whose
     /// rebuild waits or failed, or that has no body.
     pub size_mm: Option<[f64; 2]>,
-    /// 0, 90, 180 or 270, counter-clockwise from above.
+    /// In whole degrees, counter-clockwise from above.
     pub turn_deg: u16,
     /// Where the part's own mesh lies, in plate coordinates, as
     /// [`crate::plate::OnPlate::pose`].
@@ -145,32 +145,13 @@ pub struct ToArrange {
 /// Where `now` lies on its plate, for the part's own mesh. `lying` is the
 /// part as it lies on a plate of its own.
 fn pose(now: &PieceNow, lying: &Lying) -> Pose {
-    let turned = Pose::upright(lying.up).turned_about_z(f64::from(now.piece.turn_deg));
-    let middle = |axis: usize| (lying.min_mm[axis] + lying.max_mm[axis]) / 2.0;
-    // The box is that of the part laid down, so only the turn moves its
-    // middle.
-    let [x, y, _] = Pose::AS_MODELED
-        .turned_about_z(f64::from(now.piece.turn_deg))
-        .apply([middle(0), middle(1), 0.0]);
-    Pose {
-        move_mm: [
-            now.piece.x_mm - x,
-            now.piece.y_mm - y,
-            0.0 - lying.min_mm[2],
-        ],
-        ..turned
-    }
+    let piece = &now.piece;
+    crate::plate::standing(lying, piece.turn_deg, [piece.x_mm, piece.y_mm])
 }
 
 fn piece(now: &PieceNow, lying: Option<&Lying>) -> PieceView {
-    let size_mm = now.footprint.map(|footprint| {
-        let [x, y, _] = footprint.size_mm;
-        if now.piece.is_across() {
-            [y, x]
-        } else {
-            [x, y]
-        }
-    });
+    let footprint = now.footprint.as_ref();
+    let size_mm = footprint.map(|footprint| footprint.size_mm(now.piece.turn_deg));
     PieceView {
         part: now.piece.part.clone(),
         copy: now.piece.copy,
@@ -178,7 +159,7 @@ fn piece(now: &PieceNow, lying: Option<&Lying>) -> PieceView {
         size_mm,
         turn_deg: now.piece.turn_deg,
         pose: lying.filter(|_| size_mm.is_some()).map(|l| pose(now, l)),
-        supports: now.footprint.and_then(|footprint| footprint.supports),
+        supports: footprint.and_then(|footprint| footprint.supports),
         in_the_way: now.in_the_way.iter().map(InTheWay::from).collect(),
     }
 }
@@ -294,7 +275,7 @@ mod tests {
 
     use super::*;
 
-    /// A quarter turn turns the mesh round its own middle, also that of a
+    /// A turn turns the mesh round its own middle, also that of a
     /// part that was laid down and modeled away from its origin.
     #[test]
     fn a_turned_piece_stays_over_its_place() {
@@ -304,12 +285,16 @@ mod tests {
             up: [0.0, 1.0, 0.0],
             min_mm: [20.0, -15.0, 0.0],
             max_mm: [80.0, -5.0, 120.0],
+            reach_mm: Vec::new(),
         };
+        let slant = 70.0 * std::f64::consts::FRAC_1_SQRT_2;
         for (turn_deg, size) in [
             (0, [60.0, 10.0]),
             (90, [10.0, 60.0]),
             (180, [60.0, 10.0]),
             (270, [10.0, 60.0]),
+            // On the slant: 60 and 10 mm, each by the root of a half.
+            (45, [slant, slant]),
         ] {
             let now = PieceNow {
                 piece: Piece {
@@ -320,13 +305,17 @@ mod tests {
                     turn_deg,
                 },
                 footprint: Some(Footprint {
-                    size_mm: lying.size_mm(),
+                    lying: lying.clone(),
                     supports: Some(false),
                 }),
                 in_the_way: Vec::new(),
             };
             let shown = piece(&now, Some(&lying));
-            assert_eq!(shown.size_mm, Some(size));
+            let shown_mm = shown.size_mm.unwrap();
+            assert!(
+                (0..2).all(|axis| (shown_mm[axis] - size[axis]).abs() < 1e-9),
+                "{turn_deg}: {shown_mm:?}"
+            );
             let (low, high) = shown.pose.unwrap().box_of(modeled.0, modeled.1);
             for axis in 0..2 {
                 let middle = (low[axis] + high[axis]) / 2.0;

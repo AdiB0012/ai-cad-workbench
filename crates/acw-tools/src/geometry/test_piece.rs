@@ -373,10 +373,7 @@ fn lay(target: &Target, blocks: &mut [Block]) -> Result<(), ToolError> {
         let mut from = from;
         for block in &*blocks {
             let [length, width, _] = block.size_mm;
-            let piece = Laid {
-                size_mm: [length, width],
-                supports: block.supports,
-            };
+            let piece = Laid::boxed([length, width], block.supports);
             let center_mm = usable.nearest_free(&piece, &others, [from + length / 2.0, y])?;
             others.push(Lying { piece, center_mm });
             from += length + APART_MM;

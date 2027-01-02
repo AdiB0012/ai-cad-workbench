@@ -138,6 +138,7 @@ impl Executor for CoreExecutor {
             Call::ChangeVariant(input) => versions::change(input, model),
             Call::DeleteFeature(input) => delete::delete_feature(input, ctx, model),
             Call::SetName(input) => naming::set_name(input, model),
+            Call::PrintWithSupports(input) => crate::acceptance::print_with_supports(model, input),
             Call::SetAlias(input) => alias::set_alias(input, model),
             // The skeleton and the placed parts (F-111, F-117).
             Call::SetSkeleton(input) => assembly::set_skeleton(input, ctx, model),
@@ -589,6 +590,10 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
         // Nobody prints it (F-404).
         if model.is_bought(part) {
             entry.insert("bought".into(), json!(true));
+        }
+        // The user's word, as an accepted warning is (F-900).
+        if model.prints_with_supports(part) {
+            entry.insert("printed_with_supports".into(), json!(true));
         }
         // How the part lies on the plate, once someone said (F-506).
         if let Some(orientation) = model.part(part).and_then(|g| g.get("orientation")) {

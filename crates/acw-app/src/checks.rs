@@ -41,7 +41,7 @@ pub enum ChecksState {
     Unchecked,
 }
 
-/// A warning the user accepted, and the part still gives (F-900).
+/// A finding the user answered for, and the part still gives (F-900).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AcceptedView {
     pub check: Check,
@@ -50,6 +50,9 @@ pub struct AcceptedView {
     /// Whether the part prints that way only with support, so the slicer
     /// must have it turned on.
     pub supports: bool,
+    /// Whether it is covered since the whole part prints with supports, and
+    /// not since the user accepted this warning.
+    pub whole_part: bool,
 }
 
 impl From<Covered> for AcceptedView {
@@ -57,7 +60,8 @@ impl From<Covered> for AcceptedView {
         Self {
             check: covered.check,
             reason: covered.reason,
-            supports: covered.check.needs_support(),
+            supports: covered.check.held_by_supports(),
+            whole_part: covered.whole_part,
         }
     }
 }
@@ -72,14 +76,17 @@ pub struct PartChecksView {
     pub made_for: Option<MadeFor>,
     /// One result for each check that ran, in the order of the check list.
     pub results: Vec<CheckResult>,
-    /// The warnings among `results` the user accepted. Their results stay
-    /// warnings: the part still prints that way.
+    /// The findings among `results` the user answered for: the warnings they
+    /// accepted, and what supports hold when `with_supports`. Their results
+    /// stay what they are: the part still prints that way.
     pub accepted: Vec<AcceptedView>,
+    /// Whether the user prints the part with supports.
+    pub with_supports: bool,
     /// The checks that could not run because the target lacks what they
     /// measure against, such as a line width, each with the reason.
     pub not_checked: Vec<NotChecked>,
-    /// The worst of the results' statuses. An accepted warning counts as a
-    /// note, since it holds nothing.
+    /// The worst of the results' statuses. One the user answered for counts
+    /// as a note, since it holds nothing.
     pub worst: Option<Status>,
     /// Why a check has no result. `code` is one of `bought`, `no_target`,
     /// `target_unusable`, `in_pieces`, `not_built`, `rebuild_stopped`, `check_failed`,
@@ -100,7 +107,7 @@ pub struct PartChecksView {
 }
 
 impl PartChecksView {
-    /// Whether the user accepted the warning `check` gives.
+    /// Whether the user answered for what `check` finds.
     pub fn accepts(&self, check: Check) -> bool {
         self.accepted.iter().any(|a| a.check == check)
     }
@@ -176,12 +183,14 @@ pub fn view(
         .map(|id| {
             let lies = OrientationView::of(state, id);
             let waiting = crate::fit_flag::waiting(state, id);
-            (id.to_string(), of_part(state, id), lies, waiting)
+            let said = (waiting, state.prints_with_supports(id));
+            (id.to_string(), of_part(state, id), lies, said)
         })
         .collect();
     parts
         .into_iter()
-        .map(|(part, made_for, mut orientation, waiting_corrections)| {
+        .map(|(part, made_for, mut orientation, said)| {
+            let (waiting_corrections, with_supports) = said;
             let fits = flags.remove(&part);
             let components = notes.remove(&part).unwrap_or_default();
             let checks = match &made_for {
@@ -227,6 +236,7 @@ pub fn view(
                         worst: acw_checks::worst(&checked.checks.results, &accepted),
                         results: checked.checks.results,
                         accepted: checked.accepted.into_iter().map(Into::into).collect(),
+                        with_supports,
                         not_checked: checked.checks.not_checked,
                         error: checked.failed.as_ref().map(check_failure),
                         part,
@@ -243,6 +253,7 @@ pub fn view(
                     made_for,
                     results: Vec::new(),
                     accepted: Vec::new(),
+                    with_supports,
                     not_checked: Vec::new(),
                     worst: None,
                     error: Some(error),

@@ -40,8 +40,6 @@
 
   /** How long a frame may look for the spots that show, in ms. */
   const LOOK_MS = 3;
-  /** Signs that say the same are one this near to each other, in pixels: a thin wall names both its sides. */
-  const SAME_PX = 32;
   /** How far from its face the middle of an arrow stands, and half the room it takes, in pixels. */
   const ARROW_OUT = 26;
   const ARROW_ROOM = 14;
@@ -144,12 +142,7 @@
     }
     for (const item of standing) {
       const spot = item !== own && item.spot && scene.spotOnScreen(item.spot);
-      if (!spot) continue;
-      const { sign } = item.label;
-      // They say the same, so the one that stays leaves out no finding.
-      const same = (other: Standing) => sign !== undefined && other.label.sign?.title === sign.title;
-      if (seen.some((s) => same(s.item) && Math.hypot(s.spot[0] - spot[0], s.spot[1] - spot[1]) < SAME_PX)) continue;
-      seen.push({ item, spot });
+      if (spot) seen.push({ item, spot });
     }
     const wanted = seen.map(({ item, spot }) => ({ kind: item.label.kind, spot, size: item.size }));
     const places = seen.length > 0 ? placeLabels(wanted, size, taken, scene.middleOnScreen(), clicked ? [clicked] : []) : [];

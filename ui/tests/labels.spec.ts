@@ -202,28 +202,33 @@ test('a warning and a failure show a sign at their face, whose click opens the r
   expect(errors).toEqual([]);
 });
 
-test('signs near each other are one while they say the same', async ({ page }) => {
+/** ACW-281: an overhang on seventeen faces was seventeen signs. */
+test('a finding has one sign, however many faces it names, and it stands where the user looks', async ({ page }) => {
   await openGearbox(page);
-  const thin = { check: 'min_wall' as const, status: 'warn' as const, value_mm: 0.6, limit_mm: 0.84, faces: ['base.side[front]', 'base.side[right]'] };
-  const check = (more: boolean) =>
+  const sides = ['front', 'right', 'back', 'left'].map((side) => `base.side[${side}]`);
+  const check = (ledge: string[]) =>
     page.evaluate(
-      ([wall, also]) => {
-        const ledge = { check: 'overhang' as const, status: 'warn' as const, angle_deg: 62, limit_deg: 45, faces: ['base.side[right]'] };
-        window.__acwMockCore?.checkAs('motor_mount', also ? [wall, ledge] : [wall]);
+      ([wall, over]) => {
+        window.__acwMockCore?.checkAs('motor_mount', [
+          { check: 'min_wall', status: 'warn', value_mm: 0.6, limit_mm: 0.84, faces: wall },
+          { check: 'overhang', status: 'warn', angle_deg: 62, limit_deg: 45, faces: over },
+        ]);
       },
-      [thin, more] as const,
+      [sides, ledge] as const,
     );
-  const shown = () => signs(page).evaluateAll((all) => all.filter((el) => getComputedStyle(el).visibility === 'visible').map((el) => el.getAttribute('title') ?? ''));
-  await check(false);
-  await expect.poll(async () => (await shown()).length).toBe(2);
-  const box = (await canvas(page).boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  for (let i = 0; i < 12; i += 1) await page.mouse.wheel(0, 400);
-  await expect.poll(async () => (await shown()).length).toBe(1);
-  // The second finding of one of the two faces keeps its sign.
-  await check(true);
-  await expect.poll(async () => (await shown()).length).toBe(2);
-  expect((await shown()).filter((title) => title.includes('Overhang'))).toHaveLength(1);
+  await check(['base.end']);
+  await expect(signs(page)).toHaveCount(2);
+  const wall = page.locator('.label.sign:not([title*="Overhang"])');
+  // Isometric, from the front, the back and the left: one of its faces is in
+  // sight each time, and so is its sign. On the right stands the gear.
+  for (const key of ['0', '1', '4', '6']) {
+    await page.keyboard.press(key);
+    await expect(wall).toBeVisible();
+  }
+  // Two findings of the same place are one sign that names both.
+  await check([sides[0]!]);
+  await expect(signs(page)).toHaveCount(1);
+  await expect(signs(page)).toHaveAttribute('title', /0\.60 mm.*Overhang 62°/);
 });
 
 test('a label hides behind its part, and a hidden part has none', async ({ page }) => {
@@ -303,16 +308,24 @@ test('a cut through the model takes the labels of what it hides', async ({ page 
   await expect(page.locator('.label.sign.warn')).toBeVisible();
 });
 
-test('fifty findings keep apart and cost a frame little time (NF-01)', async ({ page }) => {
-  const { errors } = await openGearbox(page);
+/** A whole car with two findings a part, each on two faces. */
+test('sixty findings keep apart and cost a frame little time (NF-01)', async ({ page }) => {
+  const { errors } = await open(page);
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/full-car'));
+  await panel(page).getByRole('button', { name: 'Open project…' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', /^\d\d$/);
   await page.evaluate(async () => {
-    const core = window.__acwMockCore;
-    const at = Array.from({ length: 50 }, (_, i) => ({ id: `p${i}`, at_mm: [6 * (i % 10) - 27, 8 * Math.floor(i / 10) - 16] }));
-    const hole = { part: 'motor_mount', id: 'grid', face: 'base.end', kind: 'clearance', size: 'M3', at };
-    await core?.invoke('edit_call', { tool: 'add_hole', input: hole, label: 'Holes', based_on: 0 });
-    core?.checkAs('motor_mount', [{ check: 'horizontal_hole', status: 'warn', value_mm: 9, limit_mm: 6.35, faces: at.map(({ id }) => `grid[${id}].wall`) }]);
+    const core = window.__acwMockCore!;
+    const { meshes } = (await core.invoke('project_snapshot')).slices;
+    for (const { part, bodies } of meshes) {
+      const names = bodies.flatMap(({ faces }) => faces.flat());
+      core.checkAs(part, [
+        { check: 'min_wall', status: 'warn', value_mm: 0.6, limit_mm: 0.84, faces: names.slice(0, 2) },
+        { check: 'overhang', status: 'warn', angle_deg: 62, limit_deg: 45, faces: names.slice(2, 4) },
+      ]);
+    }
   });
-  await expect(signs(page)).toHaveCount(50);
+  await expect(signs(page)).toHaveCount(60);
   await page.keyboard.press('2');
   const shown = () => page.locator('.label.sign').evaluateAll((all) => all.filter((el) => getComputedStyle(el).visibility === 'visible').map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
   await expect.poll(async () => (await shown()).length).toBeGreaterThan(20);

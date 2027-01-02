@@ -5,6 +5,7 @@
 //! file records them and the answer lists them; the user picks them in the
 //! slicer (Appendix A, 2.14).
 
+use acw_checks::orientation;
 use acw_print::packing::{Lying, Piece};
 use acw_print::{Target, VolumeVerdict};
 use schemars::JsonSchema;
@@ -70,7 +71,8 @@ pub struct ExportedForSlicer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<SlicerSettings>,
     /// true when the user accepted a warning that needs it, such as an
-    /// overhang: turn supports on in the slicer (F-900). Left out otherwise.
+    /// overhang, or prints the part with supports and it has a place for
+    /// them: turn supports on in the slicer (F-900). Left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports: Option<bool>,
     /// With `supports`: the threshold angle to set there. What leaves small
@@ -83,6 +85,10 @@ pub struct ExportedForSlicer {
     /// plate. Left out when it lies there already.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slicer_move_mm: Option<[f64; 2]>,
+    /// How far the part is turned about Z in the file, counter-clockwise from
+    /// above, since it fits the plate only like that. Left out when it is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_deg: Option<u16>,
 }
 
 /// The warning on what lies in the way once the slicer moved it to the middle
@@ -129,52 +135,56 @@ pub struct Placement {
     /// The point of the plate the middle of the part's box sits over,
     /// counted from the front-left corner of the printable area.
     pub plate_center_mm: [f64; 2],
+    /// How far it is turned about Z, counter-clockwise from above: 0 unless it
+    /// fits only like that.
+    pub turn_deg: u16,
     /// How far a slicer moves it from there ([`acw_print::Usable::slicer_move`]).
     pub slicer_move_mm: Option<[f64; 2]>,
     /// Why the part does not fit the plate as it lies, in English, for a
     /// `DOES_NOT_FIT` warning. The file is written all the same: the user
-    /// may scale, turn or split the part in the slicer (AD-17).
+    /// may scale or split the part in the slicer (AD-17).
     pub problem: Option<String>,
 }
 
-/// Where a part whose box is `size_mm`, along X, Y and Z, goes on the
-/// plate of `target` (F-509, F-802). The middle of the bed when
-/// the part lies there clear of every exclusion zone, else the free place
+/// Where a part that lies as `lying` goes on the plate of `target` (F-509,
+/// F-802), turned about Z where it fits only like that. The middle of the bed
+/// when the part lies there clear of every exclusion zone, else the free place
 /// nearest it ([`acw_print::Usable::spot_on_plate`]). A part with no such
 /// place, or too tall, goes on the middle with the reason. A part whose box
 /// is not known, such as one without a body, goes on the middle: the
 /// worker then refuses what it cannot export.
-pub fn placement(target: &Target, size_mm: Option<[f64; 3]>) -> Placement {
+pub fn placement(target: &Target, lying: Option<&orientation::Lying>) -> Placement {
     let usable = &target.printer.usable;
     let middle = usable.middle_mm();
-    let Some(size) = size_mm else {
+    let Some(lying) = lying else {
         return Placement {
             plate_center_mm: middle,
+            turn_deg: 0,
             slicer_move_mm: None,
             problem: None,
         };
     };
-    let fit = usable.fit(size);
-    let spot = usable.spot_on_plate(size[0], size[1]);
+    let fit = lying.fit(usable);
+    let turned = lying.outline().turned(fit.turn_deg);
+    let piece = Piece::of(&turned, false);
+    let spot = if usable.clears_the_middle(&piece) {
+        Some(middle)
+    } else {
+        usable.spot_on_plate(turned.size_mm[0], turned.size_mm[1])
+    };
     let problem = if spot.is_some() && fit.verdict != VolumeVerdict::TooBig {
         None
     } else {
-        // A part that fits only turned a quarter turn about Z says so: the
-        // file keeps it as it lies, and the slicer turns it.
         let why = fit
             .problem()
-            .or_else(|| fit.note().map(|n| format!("{n}; turn it in the slicer")))
             .unwrap_or_else(|| "it finds no place on the plate".to_owned());
         // NF-12: an imported printer's name came from a slicer's file.
         Some(format!("on the {}, {why}", target.printer.label()))
     };
     let center_mm = spot.unwrap_or(middle);
-    let piece = Piece {
-        size_mm: [size[0], size[1]],
-        supports: false,
-    };
     Placement {
         plate_center_mm: center_mm,
+        turn_deg: fit.turn_deg,
         slicer_move_mm: usable.slicer_move(&[Lying { piece, center_mm }]),
         problem,
     }
@@ -191,7 +201,7 @@ pub fn layout(
     version: &str,
     name: &str,
     target: &Target,
-    plate_center_mm: [f64; 2],
+    placed: &Placement,
     lies: &str,
 ) -> Value {
     let lies = if lies.is_empty() { "as_modeled" } else { lies };
@@ -205,8 +215,12 @@ pub fn layout(
     ] {
         metadata.insert(key.to_owned(), Value::String(value.to_owned()));
     }
-    let center = target.printer.usable.in_slicer(plate_center_mm);
-    json!({ "plate_center_mm": center, "metadata": metadata })
+    let center = target.printer.usable.in_slicer(placed.plate_center_mm);
+    let mut print = json!({ "plate_center_mm": center, "metadata": metadata });
+    if placed.turn_deg != 0 {
+        print["turn_deg"] = json!(placed.turn_deg);
+    }
+    print
 }
 
 /// What the metadata of a file for a slicer says of the target `name` it is

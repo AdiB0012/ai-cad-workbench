@@ -63,7 +63,7 @@ describe('the lifecycle status beside a part (F-900)', () => {
     expect(lifecycleLabel(life('checked', { accepted: 1 }), t)).toBe('Checked · 1 accepted');
     expect(lifecycleLabel(life('modeled', { warnings: 1, accepted: 2 }), t)).toBe('Modeled · 1 warning · 2 accepted');
     expect(lifecycleTitle(life('print_ready', { accepted: 1 }), t)).toBe(
-      'Checked, and placed in a 3MF for the slicer. You accepted a warning of the checks, so it no longer holds the part.',
+      'Checked, and placed in a 3MF for the slicer. You accepted what a check found, or print the part with supports that hold it, so it no longer holds the part back.',
     );
     setLocale('de');
     expect(lifecycleLabel(life('checked', { accepted: 1 }), t)).toBe('Geprüft · 1 akzeptiert');

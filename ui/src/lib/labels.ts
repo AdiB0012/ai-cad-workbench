@@ -84,7 +84,7 @@ export function sizeLabels(sizes: readonly SizeChange[], stands: Stand[]): ViewL
   }));
 }
 
-/** A warning or a failure the user has not accepted (F-900), which names faces. */
+/** A warning or a failure the user has not answered for (F-900), which names faces. */
 export interface Finding {
   part: string;
   check: CheckName;
@@ -96,7 +96,7 @@ export function openFindings(checks: readonly PartChecks[]): Finding[] {
   const found = checks.flatMap(({ part, results, accepted }) =>
     results
       .filter(({ check, status, faces }) => {
-        const open = status === 'fail' || (status === 'warn' && !accepted.some((a) => a.check === check));
+        const open = (status === 'fail' || status === 'warn') && !accepted.some((a) => a.check === check);
         return open && (faces?.length ?? 0) > 0;
       })
       .map((result) => ({ part, check: result.check, result })),
@@ -109,28 +109,34 @@ export function openFindings(checks: readonly PartChecks[]): Finding[] {
 export const findingAction = ({ part, check }: Finding): string => `checks.open.${part}.${check}`;
 
 /**
- * A sign at each face that open findings name. Several findings of one face
- * share its sign: it looks like the worst of them and opens that one's row,
- * and its title names them all.
+ * One sign for each open finding, however many faces it names: it stands at
+ * the first of them in sight, and its row selects them all. Findings of a
+ * part that share a face share the sign, since it speaks of the same place:
+ * it looks like the worst of them and opens that one's row, and its title
+ * names them all.
  */
 export function signLabels(findings: readonly Finding[], stands: Stand[]): ViewLabel[] {
-  const at = new Map<string, { part: string; face: string; findings: Finding[] }>();
+  let signs: { part: string; faces: Set<string>; findings: Finding[] }[] = [];
   for (const finding of findings) {
-    for (const face of finding.result.faces ?? []) {
-      const key = `${finding.part}:${face}`;
-      const sign = at.get(key) ?? { part: finding.part, face, findings: [] };
-      sign.findings.push(finding);
-      at.set(key, sign);
-    }
+    const faces = finding.result.faces ?? [];
+    // One finding can be the link between two signs, which are one then.
+    const shared = signs.filter((sign) => sign.part === finding.part && faces.some((face) => sign.faces.has(face)));
+    const first = shared[0] ?? { part: finding.part, faces: new Set(), findings: [] };
+    const others = shared.slice(1);
+    if (shared.length === 0) signs.push(first);
+    first.findings.push(...others.flatMap((other) => other.findings), finding);
+    [...others.flatMap((other) => [...other.faces]), ...faces].forEach((face) => first.faces.add(face));
+    signs = signs.filter((sign) => !others.includes(sign));
   }
-  return [...at].map(([key, { part, face, findings }]) => {
+  return signs.map(({ part, faces, findings }) => {
+    // The failures came first, so the worst is the first of them.
     const worst = findings[0]!;
     const said = findings.map(({ result }) => t('labels.finding', { status: statusName(result.status), finding: resultLabel(result) }));
     return {
-      id: `sign:${key}`,
+      id: `sign:${part}:${worst.check}`,
       kind: 'sign',
       text: '!',
-      places: facesNamed(stands, part, [face]).map((face) => ({ ghost: false, face })),
+      places: facesNamed(stands, part, [...faces]).map((face) => ({ ghost: false, face })),
       sign: {
         status: worst.result.status === 'fail' ? 'fail' : 'warn',
         action: findingAction(worst),

@@ -7,11 +7,12 @@
 //! The file of a plate holds each part once and every piece where the window
 //! shows it, and is named after the plate's version.
 
+use acw_checks::orientation::Lying as PartLying;
 use acw_checks::{Check, Status};
 use acw_core::plates::{self, PieceId, Standing};
 use acw_core::{ProjectState, display};
 use acw_print::packing::{InTheWay, Lying, Piece as Laid};
-use acw_print::{Target, VolumeVerdict};
+use acw_print::{Target, VolumeFit, VolumeVerdict};
 use serde_json::{Map, Value, json};
 
 use super::aside::Question;
@@ -26,23 +27,30 @@ use crate::tools::export_plate::{ExportedPlate, TOO_NEAR};
 use crate::tools::export_slicer_3mf;
 
 /// How a part lies on a plate.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Footprint {
-    /// Its box along X, Y and Z, as it lies.
-    pub size_mm: [f64; 3],
+    /// Its box, and how far it reaches, as it lies.
+    pub lying: PartLying,
     /// Whether a slicer gives it supports, since a check found a place that
     /// hangs over. `None` while those checks wait.
     pub supports: Option<bool>,
 }
 
 impl Footprint {
-    /// The part as the packer knows it, turned a quarter turn or not.
-    pub(crate) fn laid(&self, across: bool) -> Laid {
-        let [x, y, _] = self.size_mm;
-        Laid {
-            size_mm: if across { [y, x] } else { [x, y] },
-            supports: self.supports == Some(true),
-        }
+    /// The part as the packer knows it, turned about Z by `turn_deg`.
+    pub(crate) fn laid(&self, turn_deg: u16) -> Laid {
+        let turned = self.lying.outline().turned(turn_deg);
+        Laid::of(&turned, self.supports == Some(true))
+    }
+
+    /// Its box along X and Y, turned about Z by `turn_deg`.
+    pub fn size_mm(&self, turn_deg: u16) -> [f64; 2] {
+        self.laid(turn_deg).size_mm
+    }
+
+    /// How it sits on a plate of its own of `target`'s printer.
+    pub(crate) fn fit(&self, target: &Target) -> VolumeFit {
+        self.lying.fit(&target.printer.usable)
     }
 }
 
@@ -99,7 +107,7 @@ pub enum Blocked {
 impl PieceNow {
     /// Whether it gets supports, as far as that is known.
     pub fn supports(&self) -> bool {
-        self.footprint.and_then(|footprint| footprint.supports) == Some(true)
+        self.footprint.as_ref().and_then(|f| f.supports) == Some(true)
     }
 }
 
@@ -122,7 +130,10 @@ impl PlateNow {
     /// Whether a piece on it gets supports. `None` while that is not known
     /// of each piece.
     pub fn supports(&self) -> Option<bool> {
-        let each = self.pieces.iter().map(|now| now.footprint?.supports);
+        let each = self
+            .pieces
+            .iter()
+            .map(|now| now.footprint.as_ref()?.supports);
         let known: Option<Vec<bool>> = each.collect();
         known.map(|known| known.contains(&true))
     }
@@ -168,8 +179,7 @@ impl Gate {
         if let Some(lost) = acw_checks::orientation::lost(&rebuilt) {
             return Err(super::orientation::lost_error(part, &lost));
         }
-        let size_mm = acw_checks::orientation::print_size(&rebuilt)
-            .map_err(|err| super::checks::core_error(part, &err))?;
+        let lying = PartLying::of(&rebuilt).map_err(|err| super::checks::core_error(part, &err))?;
         let hangs: Vec<Check> = Check::ALL.into_iter().filter(|c| c.hangs()).collect();
         // What cannot be checked says nothing of supports: the Checks tab
         // says why.
@@ -184,7 +194,7 @@ impl Gate {
             Ok(_) => None,
             Err(_) => Some(false),
         };
-        Ok(Some(Footprint { size_mm, supports }))
+        Ok(Some(Footprint { lying, supports }))
     }
 
     /// The plates of `state` as the window shows them, from what the gate
@@ -224,12 +234,12 @@ impl Gate {
             };
             footprints.push((&piece.part, footprint));
         }
-        let of = |part: &str| footprints.iter().find(|(id, _)| *id == part)?.1;
+        let of = |part: &str| footprints.iter().find(|(id, _)| *id == part)?.1.as_ref();
         // The pieces whose box is known, as they lie.
         let known: Vec<(PieceId, Lying)> = plate
             .pieces
             .iter()
-            .filter_map(|piece| Some((piece.id(), lying(piece, &of(&piece.part)?))))
+            .filter_map(|piece| Some((piece.id(), lying(piece, of(&piece.part)?))))
             .collect();
         let boxes: Vec<Lying> = known.iter().map(|(_, lying)| *lying).collect();
         let moved = usable
@@ -252,7 +262,7 @@ impl Gate {
                     let others: Vec<&(PieceId, Lying)> =
                         known.iter().filter(|(id, _)| !piece.is(id)).collect();
                     let boxes: Vec<Lying> = others.iter().map(|(_, lying)| *lying).collect();
-                    let found = usable.in_the_way(&lying(piece, &footprint), &boxes);
+                    let found = usable.in_the_way(&lying(piece, footprint), &boxes);
                     let mut out: Vec<Blocked> = found
                         .into_iter()
                         .map(|why| match why {
@@ -261,14 +271,14 @@ impl Gate {
                             InTheWay::TooNear(i) => Blocked::TooNear(others[i].0.clone()),
                         })
                         .collect();
-                    if too_tall(&target, &footprint) && !out.contains(&Blocked::Plate) {
+                    if too_tall(&target, footprint) && !out.contains(&Blocked::Plate) {
                         out.insert(0, Blocked::Plate);
                     }
                     out
                 });
                 PieceNow {
                     piece: (*piece).clone(),
-                    footprint,
+                    footprint: footprint.cloned(),
                     in_the_way,
                 }
             })
@@ -531,7 +541,7 @@ pub fn file_stem(number: u32) -> String {
 /// The piece where it lies, with the box of its part.
 pub(crate) fn lying(piece: &plates::Piece, footprint: &Footprint) -> Lying {
     Lying {
-        piece: footprint.laid(piece.is_across()),
+        piece: footprint.laid(piece.turn_deg),
         center_mm: [piece.x_mm, piece.y_mm],
     }
 }
@@ -539,7 +549,7 @@ pub(crate) fn lying(piece: &plates::Piece, footprint: &Footprint) -> Lying {
 /// Whether a part is higher than the printer prints: no place on a plate
 /// helps it.
 pub(crate) fn too_tall(target: &Target, footprint: &Footprint) -> bool {
-    let fit = target.printer.usable.fit(footprint.size_mm);
+    let fit = footprint.fit(target);
     fit.verdict == VolumeVerdict::TooBig && fit.excess_mm[2] > 0.0
 }
 

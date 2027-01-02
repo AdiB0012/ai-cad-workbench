@@ -654,19 +654,22 @@ fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, dept
             _ => return Check::failed(id, None, err.message.clone()),
         },
     };
-    let accepted = |r: &CheckResult| checked.accepted.iter().any(|a| a.check == r.check);
+    let covered = |r: &CheckResult| checked.accepted.iter().find(|a| a.check == r.check);
     let of = |held: bool| -> Vec<String> {
         let results = checked.checks.results.iter();
         results
             .filter(|r| match r.status {
                 PrintStatus::Pass => false,
                 PrintStatus::Note => !held,
-                PrintStatus::Warn | PrintStatus::Fail => held != accepted(r),
+                PrintStatus::Warn | PrintStatus::Fail => held != covered(r).is_some(),
             })
             .map(|r| {
                 let mut text = finding(r);
-                if accepted(r) {
-                    text.push_str(", accepted by the user");
+                if let Some(covered) = covered(r) {
+                    text.push_str(match covered.whole_part {
+                        true => ", and the user prints the part with supports",
+                        false => ", accepted by the user",
+                    });
                 }
                 text
             })
@@ -914,8 +917,8 @@ fn fits_target(
         let detail = format!("it is set to {set}, and the plan says {planned}: set_target sets it");
         return Check::new(id, status, None, Some(detail));
     }
-    let size = match acw_checks::orientation::print_size(&result) {
-        Ok(size) => size,
+    let lying = match acw_checks::orientation::Lying::of(&result) {
+        Ok(lying) => lying,
         // How the part lies is the user's choice too, and the check of the
         // part says so as well (F-506).
         Err(err @ acw_checks::Error::Lost(_)) => {
@@ -923,7 +926,7 @@ fn fits_target(
         }
         Err(_) => return Check::failed(id, None, format!("part {part:?} has no body")),
     };
-    let fit = target.printer.usable.fit(size);
+    let fit = lying.fit(&target.printer.usable);
     // NF-12: the name of a printer imported from a slicer came from the
     // slicer's file, so the verdict calls it the imported printer.
     let printer = target.printer.label();

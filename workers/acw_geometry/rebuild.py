@@ -131,7 +131,7 @@ from acw_geometry.loft import (
     straight_loft,
 )
 from acw_geometry.match import cut_through, side_by_side
-from acw_geometry.mesh import tessellate, write
+from acw_geometry.mesh import Mesh, tessellate, write
 from acw_geometry.naming import (
     BuilderHistory,
     Expect,
@@ -150,6 +150,7 @@ from acw_geometry.naming import (
 )
 from acw_geometry.packing import pack, packed_class, unpack
 from acw_geometry.placing import frames
+from acw_geometry.reach import reach_of
 from acw_geometry.sketch import (
     SQUARE_RAD,
     Frame,
@@ -4072,11 +4073,13 @@ def _build(state: Replay, i: int, f: Any) -> None:
     state.features.append(made)
 
 
-def _mesh(body: Body, folder: Path) -> dict[str, Any]:
-    """The `mesh` of a body's result, or the `mesh_error` that says why
-    there is none. The reason names no path, which may hold a user name."""
+def _mesh(name: str, body: Body, folder: Path, made: dict[str, Mesh]) -> dict[str, Any]:
+    """The `mesh` of the result of the body `name`, or the `mesh_error` that
+    says why there is none. The reason names no path, which may hold a user
+    name. The mesh itself goes to `made`."""
     try:
         mesh = tessellate(body.shape)
+        made[name] = mesh
         handle = write(mesh, folder)
     except OSError as err:
         return {"mesh_error": f"the mesh could not be written: {err.strerror or type(err).__name__}"}
@@ -4091,6 +4094,26 @@ def _mesh(body: Body, folder: Path) -> dict[str, Any]:
         # Which faces meet: the core names an edge by its two faces (F-110).
         "edges": [list(pair) for pair in mesh.edges],
     }}
+
+
+def _reach(state: Replay, result: dict[str, Any], made: dict[str, Mesh]) -> list[float] | None:
+    """How far the part of `result` reaches over the plate each way round, as
+    it lies (F-802). `made` holds the meshes there are already. A body that
+    does not mesh leaves the part without, and then its box counts."""
+    lies = result.get("orientation", {"up": (0.0, 0.0, 1.0)})
+    if "up" not in lies or not state.bodies:
+        return None
+    # orient.py builds on this module.
+    from acw_geometry.orient import rotation  # noqa: PLC0415
+
+    try:
+        meshes = [made.get(name) or tessellate(body.shape)
+                  for name, body in sorted(state.bodies.items())]
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 - what it says is a help, and stops no rebuild
+        return None
+    return reach_of([(mesh.points, mesh.stray_mm) for mesh in meshes], rotation(tuple(lies["up"])))
 
 
 def _imports(state: Replay, folder: Path | None) -> dict[str, Any]:
@@ -4134,7 +4157,9 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
 
     With an `orientation`, the result says beside the bodies as modeled how
     the part prints: which way is up and the box of the turned part, or why
-    it cannot lie that way, which stops no rebuild (F-506).
+    it cannot lie that way, which stops no rebuild (F-506). `reach_mm` says
+    how far the part reaches over the plate each way round, as it lies
+    (F-802, `reach.py`).
 
     With a `cut`, the result describes the block it asks for in place of the
     part: the bodies as they lie on the plate, and nothing beside them
@@ -4144,13 +4169,15 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     _refuse_touching(state, params["features"])
     _refuse_open_blends(state)
 
+    made: dict[str, Mesh] = {}
+
     def described(solids: dict[str, Body]) -> dict[str, Any]:
         out = {}
         for name, body in sorted(solids.items()):
             out[name] = {**measure(body.shape), "names": body.names.counts(),
                          "frames": frames(body.names)}
             if folder is not None:
-                out[name].update(_mesh(body, folder))
+                out[name].update(_mesh(name, body, folder, made))
         return out
 
     if "cut" in params:
@@ -4161,6 +4188,7 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
                 "features": features, "references": list(state.references.values())}
     result = {"part": params["part"], "bodies": described(state.bodies), "features": features,
               "references": list(state.references.values())}
+    own = dict(made)
     if state.standard or state.imported:
         result["standard_parts"] = {**described(state.standard), **_imports(state, folder)}
     if params.get("orientation") is not None:
@@ -4168,4 +4196,7 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
         from acw_geometry import orient  # noqa: PLC0415
 
         result["orientation"] = orient.described(state, params["orientation"])
+    reach = _reach(state, result, own)
+    if reach is not None:
+        result["reach_mm"] = reach
     return result

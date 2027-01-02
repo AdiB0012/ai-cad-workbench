@@ -365,6 +365,7 @@ pub fn graph(coupon: &Coupon) -> PartGraph {
         orientation: None,
         accepted: Vec::new(),
         bought: None,
+        supports: None,
         mirrored: None,
         split: None,
         piece: None,

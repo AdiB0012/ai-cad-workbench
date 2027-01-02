@@ -43,6 +43,9 @@ pub const MAX_PIECES: usize = 300;
 /// is smaller.
 pub const MAX_MM: f64 = 10_000.0;
 
+/// The furthest a piece is turned. One degree more is not turned at all.
+pub const MAX_TURN_DEG: u16 = 359;
+
 /// The project's build plates, by their number.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -81,8 +84,8 @@ pub struct Piece {
     /// corner.
     pub x_mm: f64,
     pub y_mm: f64,
-    /// How far it is turned about Z: 0, 90, 180 or 270, counter-clockwise
-    /// from above, from the way the part lies on a plate of its own (F-506).
+    /// How far it is turned about Z, in whole degrees from 0 to 359,
+    /// counter-clockwise from above, from the way the part lies (F-506).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub turn_deg: u16,
 }
@@ -101,11 +104,6 @@ impl Piece {
         }
     }
 
-    /// Whether it lies with X and Y changed over.
-    pub fn is_across(&self) -> bool {
-        self.turn_deg % 180 == 90
-    }
-
     /// Whether it is the piece `id` names.
     pub fn is(&self, id: &PieceId) -> bool {
         self.part == id.part && self.copy == id.copy
@@ -122,8 +120,8 @@ impl Piece {
         if !(on(self.x_mm) && on(self.y_mm)) {
             return Some(format!("a piece lies at most {MAX_MM} mm from the corner"));
         }
-        (!matches!(self.turn_deg, 0 | 90 | 180 | 270))
-            .then(|| "a piece is turned by 0, 90, 180 or 270 degrees".into())
+        (self.turn_deg > MAX_TURN_DEG)
+            .then(|| format!("a piece is turned by 0 to {MAX_TURN_DEG} degrees"))
     }
 }
 
@@ -381,14 +379,16 @@ mod tests {
                 ..wheel.clone()
             }])
         };
-        assert_eq!(turned(270).problem(), None);
+        for turn in [45, 270, 359] {
+            assert_eq!(turned(turn).problem(), None);
+        }
         for (bad, why) in [
             (on(vec![]), "is empty"),
             (on(vec![piece("Wheel", 1, 1.0, 1.0)]), "not a part id"),
             (on(vec![piece("wheel", 0, 1.0, 1.0)]), "from 1"),
             (on(vec![piece("wheel", 1, f64::NAN, 1.0)]), "at most"),
             (on(vec![piece("wheel", 1, 1.0, 10_001.0)]), "at most"),
-            (turned(45), "0, 90, 180 or 270"),
+            (turned(360), "0 to 359"),
             (on(vec![wheel.clone(), wheel.clone()]), "two places"),
             (
                 Plates(vec![

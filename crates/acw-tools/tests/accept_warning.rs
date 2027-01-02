@@ -2,6 +2,10 @@
 //! The user accepts a warning of a print check; a failure stays one. It is
 //! one undo step, no model may call it, and it holds for that finding
 //! alone: a worse value, a new face or another target brings it back.
+//!
+//! ACW-281 (F-900, F-504): `print_with_supports@1` says of the whole part that
+//! it prints with supports. That covers what supports hold, also a place that
+//! starts in mid-air, and nothing else.
 
 // Tests may unwrap (.claude/rules/rust.md); clippy's test exemption does not
 // reach the helpers below, which are not themselves #[test] functions.
@@ -506,4 +510,168 @@ fn the_checks_and_the_slicer_file_say_what_was_accepted() {
     // The ledge is gone, and with it the need, though the entry stays.
     set(&mut path, "t", "8 mm");
     assert_eq!(supports(&mut path), None);
+}
+
+/// The user prints the plate with supports, or takes that back.
+fn with_supports(path: &mut CommandPath, supports: bool) -> Envelope {
+    let input = json!({ "part": "plate", "supports": supports });
+    hand(path, "print_with_supports", &input)
+}
+
+/// ACW-281: a part printed with supports has no open finding left that
+/// supports hold, also no place that starts in mid-air, whatever it measures.
+/// One undo takes the word back.
+#[test]
+fn supports_answer_for_all_that_they_hold() {
+    let mut path = made_for_pla();
+    set(&mut path, "t", "7 mm");
+    let before = path.transactions().state().clone();
+    let was = version(&path);
+    let envelope = with_supports(&mut path, true);
+    assert!(envelope.ok, "{envelope:?}");
+    let measure = json!({ "supports": true, "parts": ["plate"] });
+    assert_eq!(Value::Object(envelope.measure), measure);
+    assert_eq!(envelope.affected, ["plate"]);
+    // It is no geometry, so the version stays (AD-14).
+    assert_eq!(graph(&path)["supports"], json!(true));
+    assert_eq!(version(&path), was);
+
+    // The findings stay what they are, and readable.
+    let checked = path.part_checks("plate", &Check::ALL, true).unwrap();
+    let status = |check: Check| {
+        let mut results = checked.checks.results.iter();
+        results.find(|r| r.check == check).unwrap().status
+    };
+    assert_eq!(status(Check::Island), Status::Fail);
+    assert_eq!(status(Check::Overhang), Status::Warn);
+    let covered: Vec<_> = checked
+        .accepted
+        .iter()
+        .map(|a| (a.check, a.whole_part))
+        .collect();
+    assert_eq!(covered, [(Check::Overhang, true), (Check::Island, true)]);
+    // A thin wall is as thin with supports.
+    assert_eq!(accepted_of(&mut path), (2, Some(Status::Warn)));
+    assert!(accept(&mut path, "min_wall").ok);
+    assert_eq!(accepted_of(&mut path), (3, Some(Status::Note)));
+
+    undo(&mut path);
+    undo(&mut path);
+    assert_eq!(path.transactions().state(), &before);
+    assert!(accepted(&mut path).is_empty());
+}
+
+/// How many findings the user answered for, and the worst that is left.
+fn accepted_of(path: &mut CommandPath) -> (usize, Option<Status>) {
+    let checked = path.part_checks("plate", &Check::ALL, true).unwrap();
+    let accepted: Vec<Check> = checked.accepted.iter().map(|a| a.check).collect();
+    let worst = acw_checks::worst(&checked.checks.results, &accepted);
+    (accepted.len(), worst)
+}
+
+/// The word is of the part and not of a finding, so it holds through edits,
+/// for another material, and beside a warning the user accepted.
+#[test]
+fn the_word_holds_through_edits() {
+    let mut path = made_for_pla();
+    assert!(accept(&mut path, "overhang").ok);
+    assert!(with_supports(&mut path, true).ok);
+    // The warning keeps the reason the user gave for it.
+    let checked = path.part_checks("plate", &Check::ALL, true).unwrap();
+    assert_eq!(checked.accepted[0].reason.as_deref(), Some(SUPPORTS));
+    assert!(!checked.accepted[0].whole_part);
+    for (t, holds) in [
+        ("5 mm", vec![Check::Overhang]),
+        ("6 mm", vec![Check::Overhang]),
+        ("7 mm", vec![Check::Overhang, Check::Island]),
+        ("8 mm", vec![]),
+        ("9 mm", vec![Check::Overhang, Check::HorizontalHole]),
+    ] {
+        set(&mut path, "t", t);
+        assert_eq!(accepted(&mut path), holds, "{t}");
+    }
+    set_material(&mut path, "petg");
+    let holds = [Check::Overhang, Check::HorizontalHole];
+    assert_eq!(accepted(&mut path), holds);
+
+    // Taken back, each counts again, and the field goes.
+    let back = with_supports(&mut path, false);
+    assert_eq!(back.measure["supports"], json!(false));
+    assert_eq!(graph(&path).get("supports"), None);
+    assert!(accepted(&mut path).is_empty());
+}
+
+#[test]
+fn what_says_nothing_new_or_of_nobody_is_refused() {
+    let mut path = made_for_pla();
+    let says = |envelope: Envelope, field: &str, words: &str| {
+        let (code, at, message) = refused(&envelope);
+        assert_eq!((code, at), (ErrorCode::InvalidInput, field), "{message}");
+        assert!(message.contains(words), "{message}");
+    };
+    says(with_supports(&mut path, false), "supports", "nobody said");
+    assert!(with_supports(&mut path, true).ok);
+    says(with_supports(&mut path, true), "supports", "already");
+    let nobody = json!({ "part": "lid", "supports": true });
+    let none = hand(&mut path, "print_with_supports", &nobody);
+    says(none, "part", "there is no part");
+
+    // What is bought is not printed.
+    let bought = json!({ "part": "plate", "bought": true });
+    assert!(hand(&mut path, "set_target", &bought).ok);
+    let envelope = with_supports(&mut path, false);
+    assert_eq!(refused(&envelope).1, "part");
+}
+
+/// The slicer file says to turn supports on where the part has a place for
+/// them, and Verify and the checks count what they hold as answered for.
+#[test]
+fn a_part_printed_with_supports_says_so_everywhere() {
+    let mut path = made_for_pla();
+    set(&mut path, "t", "7 mm");
+    assert!(accept(&mut path, "min_wall").ok);
+    let plan: SubmitPlanInput = serde_json::from_value(json!({
+        "steps": ["A plate"],
+        "assertions": [{ "id": "checks", "kind": "checks_pass", "part": "plate" }]
+    }))
+    .unwrap();
+    let verdict = |path: &mut CommandPath| {
+        let check = path.verify(&plan, Depth::Full, None).checks.remove(0);
+        (check.status, check.detail.unwrap_or_default())
+    };
+    let (status, said) = verdict(&mut path);
+    assert_eq!(status, verify::Status::Failed);
+    assert!(said.contains("island fails"), "{said}");
+
+    assert!(with_supports(&mut path, true).ok);
+    let (status, said) = verdict(&mut path);
+    assert_eq!(status, verify::Status::Passed, "{said}");
+    let says = "and the user prints the part with supports";
+    assert_eq!(said.matches(says).count(), 2, "{said}");
+    assert!(said.contains("min_wall warns") && said.contains("accepted by the user"));
+
+    let plate = json!({ "part": "plate" });
+    let checked = hand(&mut path, "check_printability", &plate);
+    let all = json!(["overhang", "island", "min_wall"]);
+    assert_eq!(checked.measure["accepted"], all);
+    let file = hand(&mut path, "export_slicer_3mf", &plate);
+    assert_eq!(file.measure["supports"], json!(true));
+    // Nothing hangs over at 8 mm, so the slicer needs none.
+    set(&mut path, "t", "8 mm");
+    let file = hand(&mut path, "export_slicer_3mf", &plate);
+    assert_eq!(file.measure.get("supports"), None);
+}
+
+/// AD-18: as with a warning, a model that could say it would pass its own
+/// work.
+#[test]
+fn no_model_may_say_that_a_part_prints_with_supports() {
+    let path = made_for_pla();
+    let input = json!({ "part": "plate", "supports": true });
+    for ctx in [Context::agent(Phase::Act), Context::mcp_client()] {
+        let offered = path.registry().offered(&ctx);
+        assert!(!offered.iter().any(|s| s.name == "print_with_supports"));
+        let checked = path.registry().check(&ctx, "print_with_supports", &input);
+        assert_eq!(checked.err().unwrap().code, ErrorCode::Denied);
+    }
 }

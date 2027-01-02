@@ -624,6 +624,18 @@ impl ProjectState {
             .unwrap_or(false)
     }
 
+    /// Whether the user said that `part` prints with supports (Appendix B,
+    /// section 2; F-900). What follows another part, as a mirror image or a
+    /// piece does, prints with them when that one does, until its own file says
+    /// otherwise.
+    pub fn prints_with_supports(&self, part: &str) -> bool {
+        std::iter::successors(Some(part), |part| pieces::follows(self, part))
+            // A piece of a mirror image is two away from the original.
+            .take(3)
+            .find_map(|part| self.parts.get(part)?.get("supports")?.as_bool())
+            .unwrap_or(false)
+    }
+
     /// This model with each part made for what `other` makes it for, so the
     /// two differ in nothing a target decides (F-805). A part `other` does
     /// not have keeps the target it names.
@@ -1789,6 +1801,25 @@ mod tests {
         assert_eq!(state.own_target("lid"), None);
         assert_eq!(state.target_of("tyre"), Some("p1s_tpu"));
         assert_eq!(state.target_of("wing"), None);
+    }
+
+    /// F-900: as of `bought`, a mirror image prints with supports when its
+    /// original does, until its own file says otherwise.
+    #[test]
+    fn a_mirror_image_prints_with_supports_as_its_original() {
+        let mut state = ProjectState::new();
+        let image = json!({ "of": "arm", "plane": "YZ", "intent": "i-1" });
+        let own = json!({ "features": [], "mirrored": image, "supports": false });
+        let parts = ChangeSet::default()
+            .set_part("arm", json!({ "features": [], "supports": true }))
+            .set_part("arm_right", json!({ "features": [], "mirrored": image }))
+            .set_part("arm_spare", own)
+            .set_part("lid", json!({ "features": [], "supports": "yes" }));
+        state.apply(&parts).unwrap();
+        let ids = state.part_ids();
+        let printed: Vec<&str> = ids.filter(|id| state.prints_with_supports(id)).collect();
+        assert_eq!(printed, ["arm", "arm_right"]);
+        assert!(!state.prints_with_supports("no_such_part"));
     }
 
     /// F-404: a mirror image and a piece are bought with the part they follow,

@@ -2,8 +2,9 @@
 //!
 //! The worker describes a part that lies otherwise than modeled in its
 //! rebuild result: which way is up and the box of the turned part, or why
-//! the part cannot lie on the face it was laid on. [`print_size`] is the
-//! box every check of the fit and every placement on the plate reads.
+//! the part cannot lie on the face it was laid on. [`Lying`] is what every
+//! check of the fit and every placement on the plate reads: its box, and for a
+//! long part how far it reaches each way round.
 //!
 //! For the ways to lay a part down, the worker measures and
 //! [`acw_rules::orientation`] scores (AD-04). [`scored`] puts them in
@@ -16,7 +17,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use acw_print::{Target, VolumeVerdict};
+use acw_print::{Outline, Target, Usable, VolumeFit, VolumeVerdict};
 use acw_rules::orientation::{Axis, Laid, Up, Whole, points};
 use acw_rules::printability::Printability;
 use schemars::JsonSchema;
@@ -92,7 +93,7 @@ pub fn longest(rebuilt: &Value) -> Result<Axis, Error> {
 }
 
 /// A part as it prints: which way it is turned, and the box around it then.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Lying {
     /// The direction of the model that points up, a unit vector.
     pub up: [f64; 3],
@@ -100,16 +101,20 @@ pub struct Lying {
     /// onto a plate.
     pub min_mm: [f64; 3],
     pub max_mm: [f64; 3],
+    /// How far the turned part reaches from the origin in each whole degree
+    /// along the plate ([`Outline::reaching`]). Empty where the worker could
+    /// not measure it.
+    pub reach_mm: Vec<f64>,
 }
 
 impl Lying {
     /// How the part of the rebuild result `rebuilt` lies as it prints.
     pub fn of(rebuilt: &Value) -> Result<Self, Error> {
         let up = up(rebuilt)?;
+        part_box(rebuilt)?.ok_or(Error::NoBody)?;
         let (min_mm, max_mm) = match rebuilt.get("orientation") {
             None => part_corners(rebuilt)?.ok_or(Error::NoBody)?,
             Some(orientation) => {
-                part_corners(rebuilt)?.ok_or(Error::NoBody)?;
                 let corner = |key: &str| {
                     let corner = orientation.get("bbox_mm").and_then(|b| b.get(key));
                     corner.and_then(point).ok_or_else(|| {
@@ -119,7 +124,30 @@ impl Lying {
                 (corner("min")?, corner("max")?)
             }
         };
-        Ok(Self { up, min_mm, max_mm })
+        let reach = rebuilt.get("reach_mm").and_then(Value::as_array);
+        let reach_mm: Option<Vec<f64>> = reach.map_or_else(
+            || Some(Vec::new()),
+            |reach| reach.iter().map(Value::as_f64).collect(),
+        );
+        Ok(Self {
+            up,
+            min_mm,
+            max_mm,
+            // Without it, the box says what there is to say.
+            reach_mm: reach_mm.unwrap_or_default(),
+        })
+    }
+
+    /// The part from above, for its place on a plate (F-802).
+    pub fn outline(&self) -> Outline {
+        let flat = |[x, y, _]: [f64; 3]| [x, y];
+        Outline::of_box(flat(self.min_mm), flat(self.max_mm)).reaching(&self.reach_mm)
+    }
+
+    /// How the part sits in the volume `usable` of its printer, turned about Z
+    /// where it fits no other way (F-802).
+    pub fn fit(&self, usable: &Usable) -> VolumeFit {
+        usable.fit_turned(&self.outline(), self.size_mm()[2])
     }
 
     /// The box's size along X, Y and Z.
@@ -265,11 +293,25 @@ struct MeasuredWay {
     #[serde(default)]
     face: Option<String>,
     size_mm: [f64; 3],
+    /// As [`Lying::reach_mm`], of a way that is long enough for it to count.
+    #[serde(default)]
+    reach_mm: Vec<f64>,
     contact_mm2: f64,
     foot_mm: f64,
     overhang_deg: f64,
     support_mm3: f64,
     rough_share: f64,
+}
+
+impl MeasuredWay {
+    /// The part from above as it would lie this way. The worker gives the size
+    /// of its box alone, and how far it reaches either way says where that is.
+    fn outline(&self) -> Outline {
+        let reach = |deg: usize| self.reach_mm.get(deg).copied().unwrap_or(0.0);
+        let middle = [0, 90].map(|deg| (reach(deg) - reach(deg + 180)) / 2.0);
+        let side = |sign: f64| [0, 1].map(|i| middle[i] + sign * self.size_mm[i] / 2.0);
+        Outline::of_box(side(-1.0), side(1.0)).reaching(&self.reach_mm)
+    }
 }
 
 /// The worker's answer: every way it measured, and the part itself. It
@@ -350,7 +392,15 @@ pub fn scored(
     load: Option<Axis>,
     rules: &Printability,
 ) -> Vec<Way> {
-    let now = up(rebuilt).ok();
+    let now = Lying::of(rebuilt).ok();
+    let usable = &target.printer.usable;
+    let fits = |way: &MeasuredWay, chosen: Option<&Lying>| {
+        let fit = chosen.map_or_else(
+            || usable.fit_turned(&way.outline(), way.size_mm[2]),
+            |now| now.fit(usable),
+        );
+        fit.verdict != VolumeVerdict::TooBig
+    };
     let whole = Whole {
         volume_mm3: ways.volume_mm3,
         size_mm: ways.size_mm,
@@ -375,6 +425,7 @@ pub fn scored(
                 load,
                 &rules.orientation,
             );
+            let chosen = now.as_ref().filter(|now| same_way(now.up, way.up));
             Way {
                 face: way.face.clone(),
                 up: way.axis.clone(),
@@ -388,8 +439,8 @@ pub fn scored(
                 contact_mm2: way.contact_mm2,
                 holds: points.holds,
                 size_mm: way.size_mm,
-                fits: target.printer.usable.fit(way.size_mm).verdict != VolumeVerdict::TooBig,
-                chosen: now.is_some_and(|now| same_way(now, way.up)),
+                fits: fits(way, chosen),
+                chosen: chosen.is_some(),
             }
         })
         .collect();
@@ -509,6 +560,31 @@ mod tests {
         let fits: Vec<bool> = ways.iter().map(|w| w.fits).collect();
         assert_eq!(fits, [true, true, false, false]);
         assert_eq!(ways[0].up.as_deref(), Some("+Z"));
+    }
+
+    #[test]
+    fn a_long_way_fits_by_what_the_part_reaches() {
+        // ACW-281: lies flat, 340 mm long, 40 mm across and thin at its ends,
+        // with a corner of its box at the origin.
+        let corners = [[0.0, 20.0], [170.0, 0.0], [340.0, 20.0], [170.0, 40.0]];
+        let reach: Vec<f64> = (0..360)
+            .map(|deg| {
+                let (sin, cos) = f64::from(deg).to_radians().sin_cos();
+                let along = corners.iter().map(|[x, y]| x * cos + y * sin);
+                along.fold(f64::MIN, f64::max)
+            })
+            .collect();
+        let fits = |reach: Value| {
+            let mut answer = wing();
+            answer["orientations"][0]["size_mm"] = json!([340.0, 40.0, 10.0]);
+            answer["orientations"][0]["reach_mm"] = reach;
+            // The part stands on an end now.
+            let now = laid([0.0, 1.0, 0.0], [60.0, 10.0, 180.0]);
+            let ways = score(&answer, &now, &target());
+            ways.iter().find(|w| w.size_mm[0] == 340.0).unwrap().fits
+        };
+        assert!(fits(json!(reach)));
+        assert!(!fits(json!([])));
     }
 
     #[test]

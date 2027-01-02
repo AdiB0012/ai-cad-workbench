@@ -61,6 +61,7 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import quoteattr
 
+import numpy as np
 from build123d import Compound, Shape, Unit, export_step
 from lib3mf import Lib3MF
 from OCP.TopoDS import TopoDS_Shape
@@ -114,10 +115,20 @@ def _uuid(part: str, *names: str) -> str:
 Meshes = dict[str, tuple[list[tuple[float, float, float]], Any]]
 
 
-def _box(meshes: Meshes) -> tuple[list[float], list[float]]:
-    points = [p for mesh_points, _ in meshes.values() for p in mesh_points]
-    return ([min(p[i] for p in points) for i in range(3)],
-            [max(p[i] for p in points) for i in range(3)])
+def _box(meshes: Meshes, turn_deg: int) -> tuple[list[float], list[float]]:
+    """The box around `meshes`, turned by `turn_deg` about Z."""
+    points = np.array([p for mesh_points, _ in meshes.values() for p in mesh_points])
+    x, y, z = points[:, 0], points[:, 1], points[:, 2]
+    cos, sin = _way(turn_deg)
+    sides = (cos * x - sin * y, sin * x + cos * y, z)
+    return [float(side.min()) for side in sides], [float(side.max()) for side in sides]
+
+
+def _way(turn_deg: int) -> tuple[float, float]:
+    """The cosine and the sine of a turn: exact for quarter turns."""
+    if turn_deg % 90 == 0:
+        return [(1, 0), (0, 1), (-1, 0), (0, -1)][turn_deg // 90 % 4]
+    return math.cos(math.radians(turn_deg)), math.sin(math.radians(turn_deg))
 
 
 def _placement(meshes: Meshes, centre: list[float],
@@ -125,23 +136,18 @@ def _placement(meshes: Meshes, centre: list[float],
     """The move that puts `meshes`, turned by `turn_deg` about Z, on the
     plate: their lowest point at zero, the middle of their box over `centre`.
     Rounded like the points, so the same part gives the same bytes."""
-    low, high = _box(meshes)
-    cos, sin = _QUARTERS[turn_deg]
+    low, high = _box(meshes, turn_deg)
     x, y = ((low[i] + high[i]) / 2 for i in (0, 1))
     # Adding 0.0 turns a negative zero into zero, so it reads "0" in the file.
-    return (round(centre[0] - (cos * x - sin * y), WELD_DIGITS) + 0.0,
-            round(centre[1] - (sin * x + cos * y), WELD_DIGITS) + 0.0,
+    return (round(centre[0] - x, WELD_DIGITS) + 0.0,
+            round(centre[1] - y, WELD_DIGITS) + 0.0,
             round(-low[2], WELD_DIGITS) + 0.0)
-
-
-# The cosine and the sine of the turns a piece may lie at.
-_QUARTERS = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}
 
 
 def _turned(turn_deg: int, move: tuple[float, float, float]) -> Any:
     """The 3MF transform that turns by `turn_deg` about Z and then moves by
     `move`. A 3MF multiplies a point, as a row, with the matrix."""
-    cos, sin = _QUARTERS[turn_deg]
+    cos, sin = _way(turn_deg)
     transform = Lib3MF.Transform()
     for i, row in enumerate(((cos, sin, 0), (-sin, cos, 0), (0, 0, 1), move)):
         for j, value in enumerate(row):
@@ -223,8 +229,8 @@ def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
         transform = wrapper.GetIdentityTransform()
     else:
         called = layout["metadata"].get("name", part)
-        transform = wrapper.GetTranslationTransform(
-            *_placement(meshes, layout["plate_center_mm"]))
+        turn = layout["turn_deg"]
+        transform = _turned(turn, _placement(meshes, layout["plate_center_mm"], turn))
         _describe(model, called, layout["metadata"])
     for name, mesh in meshes.items():
         shown = name

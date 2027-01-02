@@ -610,15 +610,14 @@ impl Making<'_> {
     ) -> Result<PrintedPiece, ToolError> {
         let (_, target) = Gate::target_of(after, id)?;
         let rebuilt = self.gate.rebuilt(after, id)?.unwrap_or_default();
-        let size_mm = Lying::of(&rebuilt)
-            .map_err(|err| invalid("part", err.to_string()).in_part(id))?
-            .size_mm();
-        let verdict = target.printer.usable.fit(size_mm).verdict;
+        let lying =
+            Lying::of(&rebuilt).map_err(|err| invalid("part", err.to_string()).in_part(id))?;
+        let verdict = lying.fit(&target.printer.usable).verdict;
         Ok(PrintedPiece {
             part: id.to_string(),
             number,
             numbered,
-            size_mm: size_mm.map(|mm| (mm * 1e3).round() / 1e3),
+            size_mm: lying.size_mm().map(|mm| (mm * 1e3).round() / 1e3),
             fits: verdict != VolumeVerdict::TooBig,
         })
     }
@@ -1028,7 +1027,7 @@ fn lay(
         let (_, target) = Gate::target_of(after, part)?;
         let rebuilt = gate.rebuilt(after, part)?.unwrap_or_default();
         let fits = Lying::of(&rebuilt)
-            .is_ok_and(|l| target.printer.usable.fit(l.size_mm()).verdict != VolumeVerdict::TooBig);
+            .is_ok_and(|l| l.fit(&target.printer.usable).verdict != VolumeVerdict::TooBig);
         if fits && !turns {
             return Ok(());
         }
