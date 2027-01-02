@@ -1,7 +1,7 @@
 {
   "replies": [
     {
-      "text": "The rail is 300 mm long, and the printer takes 256 mm.",
+      "text": "The rail is 360 mm long, and the printer takes 256 mm.",
       "calls": [
         {
           "tool": "submit_plan",
