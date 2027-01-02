@@ -24,8 +24,8 @@ other begins. What covers fewer than `SPOTS` points in a row does not count:
 two things that slide along each other, a press fit or a lip of up to 0.4 mm
 are no obstacle, and one that is 0.6 mm wide always is. A mesh strays from
 its surface by at most 0.1 mm, which the same rule takes in, and so it does a
-face that narrow which the kernel finds no triangles for, as at the tip of a
-wedge.
+face that narrow which the kernel finds no triangles for, as the sliver where
+two lofts nearly meet.
 
 A snap hook bends out of the way, so its arm stops nothing, and nor does the
 ridge of a sliding joint that clicks in between two parts. A heat insert is
@@ -148,7 +148,9 @@ def apart(params: dict[str, Any]) -> dict[str, Any]:
 class _Thing:
     """An item of a part, with what this method needs of it."""
 
-    def __init__(self, item: Item, tools: dict[str, Any], hooks: set[str], kinds: dict[str, str]) -> None:
+    def __init__(self, part: str, item: Item, tools: dict[str, Any], hooks: set[str],
+                 kinds: dict[str, str]) -> None:
+        self.part = part
         self.item = item
         self.bars: list[dict[str, float]] = []
         self.kind = None
@@ -176,7 +178,8 @@ class _Thing:
                 if triangles is not None:
                     found.append(triangles)
                 elif _width(face) > NARROW_MM:
-                    raise QueryError("KERNEL_FAILED", "a face of it has no mesh")
+                    which = f"the face {name}" if name is not None else "a face"
+                    raise QueryError("KERNEL_FAILED", f"{which} of {self.part} has no mesh")
             self.item.triangles = np.concatenate(found)
         mesh: Array = self.item.triangles
         return mesh
@@ -208,7 +211,7 @@ def _things(part: dict[str, Any]) -> list[_Thing]:
     hooks = {f["id"] for f in part["features"]
              if (f["type"] == "snap_fit" and f.get("end") == "hook") or f.get("springs", False)}
     kinds = {f["id"]: f.get("kind", f["type"]) for f in part["features"]}
-    return [_Thing(item, part.get("tools", {}), hooks, kinds) for item in _items(part)]
+    return [_Thing(part["part"], item, part.get("tools", {}), hooks, kinds) for item in _items(part)]
 
 
 def _couples(ones: list[_Thing], others: list[_Thing] | None) -> Iterator[tuple[_Thing, _Thing]]:

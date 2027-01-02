@@ -7,9 +7,11 @@ from __future__ import annotations
 import io
 import json
 import math
+import re
 from typing import Any
 
 import pytest
+from build123d import Face, ThreePointArc, Wire
 from test_component import MOTOR, component
 from test_holes_patterns import circle, hole
 from test_rebuild import extrude, part, plate, rect, sketch
@@ -17,7 +19,7 @@ from test_snap_fits import LENGTH, THICK, UNDERCUT, WIDTH, hook
 from test_standard import M3, M3_INSERT, standard
 
 from acw_geometry import frame
-from acw_geometry.apart import _triangles, _width, apart, request
+from acw_geometry.apart import NARROW_MM, _triangles, _width, apart, request
 from acw_geometry.collide import forget
 from acw_geometry.server import INVALID_PARAMS, REBUILD_FAILED, Kernel, serve
 
@@ -240,8 +242,10 @@ def test_an_iron_needs_its_room_over_the_insert() -> None:
 
 def test_only_a_wide_face_without_a_mesh_keeps_a_part_from_being_looked_at(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """The kernel's mesher leaves a face out now and then, as at the thin edge
-    of a wedge. What is narrower than what counts is no reason to say nothing."""
+    """The kernel's mesher leaves a face out now and then, as the sliver where
+    two lofts nearly meet. What is narrower than what counts is no reason to
+    say nothing. For a wider one, the answer says which face it is, and of
+    which of the two parts."""
     wedge = outline([(0, 0), (40, 0), (40, 0.3), (0, 8)], 30)
     above = at(z=40.0)
     whole = stops(wedge, wedge, above, Z)
@@ -253,8 +257,16 @@ def test_only_a_wide_face_without_a_mesh_keeps_a_part_from_being_looked_at(
     assert stops(wedge, wedge, above, Z) == whole
     missing = 8.0
     forget()
-    (failed,) = ask(part(*wedge), part(*wedge), at=above, along=Z)["failed"]
-    assert failed["message"] == "a face of it has no mesh"
+    (failed,) = ask(part(*ROOF), {**part(*wedge), "part": "hood"}, at=above, along=Z)["failed"]
+    assert re.fullmatch(r"the face \S+ of hood has no mesh", failed["message"])
+
+
+def test_a_sliver_is_as_wide_as_it_is_on_the_whole() -> None:
+    """A crescent 13 mm long is 0.07 mm wide in its middle and no wider than
+    0.05 mm on the whole, however long it is."""
+    ends = (-6.5, 0), (6.5, 0)
+    arcs = [ThreePointArc(ends[0], (0, high), ends[1]) for high in (1.0, 1.07)]
+    assert 0.04 < _width(Face(Wire(arcs)).wrapped) < 0.05 < NARROW_MM
 
 
 def test_an_item_is_read_once_however_often_it_is_asked_about(monkeypatch: pytest.MonkeyPatch) -> None:
