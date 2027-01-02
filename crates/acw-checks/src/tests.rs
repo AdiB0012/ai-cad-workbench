@@ -550,7 +550,37 @@ fn a_part_past_the_plate_fails_with_the_excess_per_axis() {
     assert_eq!(result.excess_mm, Some(vec![12.0, 0.0, 5.5]));
     assert_eq!(result.size_mm, Some(vec![268.0, 80.0, 255.5]));
     assert_eq!(result.usable_mm, Some(vec![256.0, 256.0, 250.0]));
-    assert_eq!((result.zones, result.turned), (None, None));
+    assert_eq!((result.zones, result.turn_deg), (None, None));
+}
+
+#[test]
+fn a_part_too_long_for_the_plate_may_fit_on_the_slant() {
+    // ACW-281: 21 mm too long for the P1's plate, until it is turned.
+    let size = [277.0, 80.2, 93.2];
+    let result = fit(&target(), size);
+    assert_eq!((result.status, result.turn_deg), (Status::Pass, Some(45)));
+    assert_eq!((result.excess_mm, result.zones), (None, None));
+    assert_eq!(result.size_mm, Some(size.to_vec()));
+    // Its box alone says too little of a part that is thin at its ends. What
+    // the worker measured of it does.
+    let long = [340.0, 40.0, 10.0];
+    assert_eq!(fit(&target(), long).status, Status::Fail);
+    let mut rebuilt = rebuilt(&[([0.0; 3], long)]);
+    let corners = [[0.0, 20.0], [170.0, 0.0], [340.0, 20.0], [170.0, 40.0]];
+    let reach: Vec<f64> = (0..360)
+        .map(|deg| {
+            let (sin, cos) = f64::from(deg).to_radians().sin_cos();
+            let along = corners.iter().map(|[x, y]| x * cos + y * sin);
+            along.fold(f64::MIN, f64::max)
+        })
+        .collect();
+    rebuilt["reach_mm"] = json!(reach);
+    let [result] = boxed(&target(), &rebuilt).unwrap().try_into().unwrap();
+    assert_eq!((result.status, result.turn_deg), (Status::Pass, Some(135)));
+    // Something that is no measure leaves the box.
+    rebuilt["reach_mm"] = json!([1.0, "far"]);
+    let [result] = boxed(&target(), &rebuilt).unwrap().try_into().unwrap();
+    assert_eq!(result.status, Status::Fail);
 }
 
 #[test]
@@ -589,14 +619,14 @@ fn a_box_that_fits_only_turned_passes_and_says_so() {
     wide.printer.usable.exclusion_zones.clear();
     let result = fit(&wide, [200.0, 280.0, 10.0]);
     assert_eq!(result.status, Status::Pass);
-    assert_eq!(result.turned, Some(true));
+    assert_eq!(result.turn_deg, Some(90));
     assert_eq!(result.usable_mm, Some(vec![300.0, 256.0, 250.0]));
     // Too big as modeled, turned it meets only the cutter corner.
     let mut long = target();
     long.printer.usable.x_mm = 300.0;
     let result = fit(&long, [250.0, 290.0, 10.0]);
     assert_eq!(result.status, Status::Warn);
-    assert_eq!(result.turned, Some(true));
+    assert_eq!(result.turn_deg, Some(90));
     assert_eq!(
         result.zones,
         Some(vec!["Filament cutter stopper".to_string()])
@@ -611,13 +641,13 @@ fn a_box_that_fits_only_turned_passes_and_says_so() {
 #[test]
 fn the_box_spans_every_body_wherever_they_sit() {
     let two = rebuilt(&[
-        ([-150.0, 0.0, 0.0], [-10.0, 40.0, 5.0]),
+        ([-190.0, 0.0, 0.0], [-10.0, 40.0, 5.0]),
         ([10.0, -20.0, 0.0], [130.0, 20.0, 30.0]),
     ]);
     let [result] = boxed(&target(), &two).unwrap().try_into().unwrap();
     assert_eq!(result.status, Status::Fail);
-    assert_eq!(result.size_mm, Some(vec![280.0, 60.0, 30.0]));
-    assert_eq!(result.excess_mm, Some(vec![24.0, 0.0, 0.0]));
+    assert_eq!(result.size_mm, Some(vec![320.0, 60.0, 30.0]));
+    assert_eq!(result.excess_mm, Some(vec![64.0, 0.0, 0.0]));
 }
 
 #[test]
@@ -703,7 +733,7 @@ fn a_build_volume_result_reads_back_as_it_was_written() {
         size_mm: Some(vec![250.0, 250.0, 10.0]),
         usable_mm: Some(vec![256.0, 256.0, 250.0]),
         zones: Some(vec!["Filament cutter stopper".into()]),
-        turned: Some(true),
+        turn_deg: Some(45),
         ..CheckResult::new(Check::BuildVolume, Status::Warn)
     };
     let text = serde_json::to_value(&result).unwrap();
@@ -711,7 +741,7 @@ fn a_build_volume_result_reads_back_as_it_was_written() {
         text,
         json!({ "check": "build_volume", "status": "warn", "size_mm": [250.0, 250.0, 10.0],
                 "usable_mm": [256.0, 256.0, 250.0], "zones": ["Filament cutter stopper"],
-                "turned": true })
+                "turn_deg": 45 })
     );
     assert_eq!(serde_json::from_value::<CheckResult>(text).unwrap(), result);
 }

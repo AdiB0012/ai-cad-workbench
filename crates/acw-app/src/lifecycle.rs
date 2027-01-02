@@ -196,12 +196,13 @@ fn required(checks: Option<&PartChecksView>, request: Option<&Value>) -> Vec<&'s
 }
 
 /// A check's status as the lifecycle counts it: a warning and a failure
-/// are both findings (AD-17), a note is none, and neither is a warning the
-/// user `accepted` (F-900).
+/// are both findings (AD-17), a note is none, and neither is what the user
+/// answered for (F-900): a warning they `accepted`, or what the supports hold
+/// that they print the part with.
 fn outcome(status: acw_checks::Status, accepted: bool) -> Outcome {
     match status {
         acw_checks::Status::Pass | acw_checks::Status::Note => Outcome::Pass,
-        acw_checks::Status::Warn if accepted => Outcome::Accepted,
+        acw_checks::Status::Warn | acw_checks::Status::Fail if accepted => Outcome::Accepted,
         acw_checks::Status::Warn => Outcome::Warn,
         acw_checks::Status::Fail => Outcome::Fail,
     }
@@ -333,14 +334,16 @@ mod tests {
         );
     }
 
-    /// F-900: only a warning can be accepted.
+    /// F-900: what the user answered for is no finding. Which failure that
+    /// can be is for the gate to say (`acw_tools::acceptance`).
     #[test]
-    fn an_accepted_warning_is_no_finding_and_a_failure_stays_one() {
+    fn what_the_user_answered_for_is_no_finding() {
         use acw_checks::Status;
 
         assert_eq!(outcome(Status::Warn, true), Outcome::Accepted);
         assert_eq!(outcome(Status::Warn, false), Outcome::Warn);
-        assert_eq!(outcome(Status::Fail, true), Outcome::Fail);
+        assert_eq!(outcome(Status::Fail, true), Outcome::Accepted);
+        assert_eq!(outcome(Status::Fail, false), Outcome::Fail);
         assert_eq!(outcome(Status::Pass, true), Outcome::Pass);
     }
 

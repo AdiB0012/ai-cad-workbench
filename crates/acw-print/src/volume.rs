@@ -2,11 +2,15 @@
 //!
 //! The check reads the box of the part as it lies on the plate: X and Y on
 //! the plate and Z up. For a part as modeled those are its own axes; one
-//! that was laid on a face has the box it has there (F-506). A quarter turn
-//! about Z is tried too: the slicer turns a part on the plate freely, and
-//! the turn changes nothing about how it prints, unlike laying it on
-//! another face.
+//! that was laid on a face has the box it has there (F-506). Turns about Z
+//! are tried too: they change nothing about how a part prints, unlike laying
+//! it on another face.
 //!
+//! - **A box** ([`Usable::fit`]) is tried as it is and turned a quarter turn.
+//! - **A part** ([`Usable::fit_turned`]) that fits neither way is tried in the
+//!   middle of the bed, in every whole degree, by its [`Outline`]. So a long
+//!   part may lie on the slant. The way that leaves the most room to the
+//!   edge wins, and of two alike the smaller turn (NF-09).
 //! - **The limits** are the usable area less the edge margin on both sides,
 //!   and the printable height (D-07, F-801). Where the box sits in model
 //!   space does not matter: the slicer places it on the plate.
@@ -15,13 +19,14 @@
 //!   256 mm plate in spite of the kernel's rounding.
 //! - **Exclusion zones** take corners and strips of the plate. A box that
 //!   fits every limit but finds no place on the plate, inside the margin,
-//!   clear of them names the zones in its way. The box is all the check knows of the part, so
-//!   it cannot tell whether the part's outline would clear them, as a round
-//!   part's may.
+//!   clear of them names the zones in its way. From the box alone nobody can
+//!   tell whether the part would clear them, as a round one may. Its outline
+//!   tells, in the middle of the bed.
 
 use serde::Serialize;
 
-use crate::packing::{HAIR_MM, ZONE_APART_MM};
+use crate::outline::Outline;
+use crate::packing::{HAIR_MM, Piece, ZONE_APART_MM};
 use crate::profile::{ExclusionZone, Usable};
 
 /// Two lengths closer than this, in mm, are equal: the kernel's numbers
@@ -41,9 +46,14 @@ pub struct VolumeFit {
     /// What the fit means: for the box as given, or turned where the turn
     /// does better.
     pub verdict: VolumeVerdict,
-    /// The verdict is that of the box turned a quarter turn about Z, which
-    /// does better than the box as given.
-    pub turned: bool,
+    /// How far the part is turned about Z for the verdict, in degrees,
+    /// counter-clockwise from above: 0 as given, 90 where a quarter turn does
+    /// better, and any other whole degree for one that fits only on the slant.
+    pub turn_deg: u16,
+    /// It fits in the middle of the bed and there alone, as far as anyone
+    /// looked: on the slant, or since a zone reaches only into a corner of
+    /// its box that holds nothing.
+    pub middle_only: bool,
     /// The exclusion zones that leave the box no place on the plate, by
     /// name, in the profile's order, for the box as the verdict has it.
     /// Only a box that fits the limits along X and Y is placed, so a box
@@ -72,10 +82,10 @@ impl VolumeFit {
     pub fn problem(&self) -> Option<String> {
         let size = triple(self.size_mm);
         let limit = triple(self.limit_mm);
-        let turned = if self.turned {
-            ", turned a quarter turn about Z,"
+        let turned = if self.turn_deg == 0 {
+            String::new()
         } else {
-            ""
+            format!(", turned {} about Z,", self.turn())
         };
         match self.verdict {
             VolumeVerdict::Fits => None,
@@ -109,15 +119,23 @@ impl VolumeFit {
     }
 
     /// How the part fits when that is worth saying, in English: a part
-    /// that fits only once turned a quarter turn about Z.
+    /// that fits only once turned about Z.
     pub fn note(&self) -> Option<String> {
-        (self.verdict == VolumeVerdict::Fits && self.turned).then(|| {
+        (self.verdict == VolumeVerdict::Fits && self.turn_deg != 0).then(|| {
             format!(
-                "its box of {} mm fits the usable {} mm once turned a quarter turn about Z",
+                "its box of {} mm fits the usable {} mm once turned {} about Z",
                 triple(self.size_mm),
-                triple(self.limit_mm)
+                triple(self.limit_mm),
+                self.turn()
             )
         })
+    }
+
+    fn turn(&self) -> String {
+        match self.turn_deg {
+            90 => "a quarter turn".into(),
+            turn => format!("by {turn} degrees"),
+        }
     }
 }
 
@@ -180,19 +198,61 @@ impl Usable {
         let limit_mm = self.limits_mm();
         let (excess_mm, verdict, zones) = self.place(size_mm, limit_mm);
         let turned = self.place([size_mm[1], size_mm[0], size_mm[2]], limit_mm);
-        let (verdict, turned, zones) = if turned.1 < verdict {
-            (turned.1, true, turned.2)
+        let (verdict, turn_deg, zones) = if turned.1 < verdict {
+            (turned.1, 90, turned.2)
         } else {
-            (verdict, false, zones)
+            (verdict, 0, zones)
         };
         VolumeFit {
             size_mm,
             limit_mm,
             excess_mm,
             verdict,
-            turned,
+            turn_deg,
+            middle_only: false,
             zones,
         }
+    }
+
+    /// How a part that looks like `outline` from above and is `height_mm` high
+    /// sits in this volume (F-802): as [`Usable::fit`] says of its box, and
+    /// where that finds no place, in the middle of the bed, turned about Z in
+    /// whole degrees. A part that is too high is not turned.
+    pub fn fit_turned(&self, outline: &Outline, height_mm: f64) -> VolumeFit {
+        let [x, y] = outline.size_mm();
+        let straight = self.fit([x, y, height_mm]);
+        if straight.verdict == VolumeVerdict::Fits || straight.excess_mm[2] > 0.0 {
+            return straight;
+        }
+        let Some(turn_deg) = self.turn_in_the_middle(outline) else {
+            return straight;
+        };
+        VolumeFit {
+            verdict: VolumeVerdict::Fits,
+            turn_deg,
+            middle_only: true,
+            zones: Vec::new(),
+            ..straight
+        }
+    }
+
+    /// The turn about Z that gives a part a place in the middle of the bed:
+    /// none or a quarter turn if that does, else the one that leaves the most
+    /// room to the edge. It stays [`ZONE_APART_MM`] off a zone, or a hair where
+    /// no turn leaves that.
+    fn turn_in_the_middle(&self, outline: &Outline) -> Option<u16> {
+        [ZONE_APART_MM, HAIR_MM].into_iter().find_map(|apart| {
+            let room = |turn: u16| {
+                let piece = Piece::of(&outline.turned(turn), false);
+                self.room_in_the_middle(&piece, apart)
+            };
+            let straight = [0, 90].into_iter().find(|turn| room(*turn).is_some());
+            straight.or_else(|| {
+                let found = (1..180).filter_map(|turn| Some((room(turn)?, turn)));
+                let best = found.min_by_key(|(room, turn)| (-room, *turn))?;
+                Some(best.1)
+            })
+        })
     }
 
     /// The excess, verdict and zones in the way of a box lying as
@@ -615,7 +675,7 @@ mod tests {
         // behind, also when turned.
         let fit = p1s().fit([240.0, 240.0, 10.0]);
         assert_eq!(fit.zones, vec![CUTTER.to_string()]);
-        assert!(!fit.turned);
+        assert_eq!(fit.turn_deg, 0);
     }
 
     #[test]
@@ -625,7 +685,7 @@ mod tests {
         for size in [[256.0, 238.0, 10.0], [239.0, 229.0, 10.0]] {
             let fit = p1s().fit(size);
             assert_eq!(fit.verdict, VolumeVerdict::Fits, "{size:?}");
-            assert!(fit.turned);
+            assert_eq!((fit.turn_deg, fit.middle_only), (90, false));
             assert!(fit.zones.is_empty());
             assert_eq!(fit.problem(), None);
         }
@@ -636,7 +696,7 @@ mod tests {
         );
         // A box that fits as modeled is not turned, and needs no note.
         let fit = p1s().fit([238.0, 256.0, 10.0]);
-        assert!(!fit.turned);
+        assert_eq!(fit.turn_deg, 0);
         assert_eq!(fit.note(), None);
     }
 
@@ -646,13 +706,13 @@ mod tests {
         // 290 deep reaches past the 200 mm; turned, 290 wide fits.
         let fit = usable.fit([190.0, 290.0, 1.0]);
         assert_eq!(fit.verdict, VolumeVerdict::Fits);
-        assert!(fit.turned);
+        assert_eq!(fit.turn_deg, 90);
         assert_eq!(fit.excess_mm, [0.0, 90.0, 0.0]);
 
         usable.exclusion_zones = vec![zone("corner", [0.0, 20.0], [0.0, 20.0])];
         let fit = usable.fit([190.0, 290.0, 1.0]);
         assert_eq!(fit.verdict, VolumeVerdict::Zones);
-        assert!(fit.turned);
+        assert_eq!(fit.turn_deg, 90);
         assert_eq!(
             fit.problem().unwrap(),
             "its box of 190 x 290 x 1 mm, turned a quarter turn about Z, fits the usable \
@@ -663,8 +723,109 @@ mod tests {
         // Too big either way: the excess as modeled.
         let fit = usable.fit([310.0, 290.0, 1.0]);
         assert_eq!(fit.verdict, VolumeVerdict::TooBig);
-        assert!(!fit.turned);
+        assert_eq!(fit.turn_deg, 0);
         assert_eq!(fit.excess_mm, [10.0, 90.0, 0.0]);
+    }
+
+    /// A part whose box is all anyone knows of it, `x` by `y` mm.
+    fn boxed(x: f64, y: f64) -> Outline {
+        Outline::of_box([0.0, 0.0], [x, y])
+    }
+
+    /// How far a ring of `points` reaches in each whole degree.
+    fn reach(points: &[[f64; 2]]) -> Vec<f64> {
+        let along = |deg: f64| {
+            let (sin, cos) = deg.to_radians().sin_cos();
+            let points = points.iter().map(move |[x, y]| x * cos + y * sin);
+            points.fold(f64::MIN, f64::max)
+        };
+        (0..360).map(|deg| along(f64::from(deg))).collect()
+    }
+
+    // ACW-281: 277 x 80.2 x 93.2 mm was refused on 256 x 256 x 250 mm, and
+    // turned by 45 degrees it takes 252.6 mm each way.
+    #[test]
+    fn a_long_part_may_lie_on_the_slant() {
+        let fit = p1s().fit_turned(&boxed(277.0, 80.2), 93.2);
+        assert_eq!(fit.verdict, VolumeVerdict::Fits);
+        assert_eq!((fit.turn_deg, fit.middle_only), (45, true));
+        // The excess stays that of the box as given.
+        assert_eq!(fit.excess_mm, [21.0, 0.0, 0.0]);
+        assert_eq!(fit.problem(), None);
+        assert_eq!(
+            fit.note().unwrap(),
+            "its box of 277 x 80.2 x 93.2 mm fits the usable 256 x 256 x 250 mm once turned \
+             by 45 degrees about Z"
+        );
+        // A little more, and no turn helps: the box speaks for itself.
+        let fit = p1s().fit_turned(&boxed(283.0, 80.2), 93.2);
+        assert_eq!((fit.verdict, fit.turn_deg), (VolumeVerdict::TooBig, 0));
+        assert_eq!(fit, p1s().fit([283.0, 80.2, 93.2]));
+    }
+
+    #[test]
+    fn a_part_that_fits_straight_is_not_laid_on_the_slant() {
+        for (x, y) in [(200.0, 80.0), (256.0, 238.0), (238.0, 256.0)] {
+            let fit = p1s().fit_turned(&boxed(x, y), 10.0);
+            assert_eq!(fit, p1s().fit([x, y, 10.0]));
+            assert!(!fit.middle_only);
+        }
+        // No turn about Z makes a part lower.
+        let tall = p1s().fit_turned(&boxed(277.0, 80.0), 251.0);
+        assert_eq!((tall.verdict, tall.turn_deg), (VolumeVerdict::TooBig, 0));
+        assert_eq!(tall.excess_mm, [21.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn the_part_itself_counts_where_it_was_measured() {
+        // A rhombus: 340 mm long, 40 mm across, and thin at its ends.
+        let bow = [[-170.0, 0.0], [0.0, -20.0], [170.0, 0.0], [0.0, 20.0]];
+        let boxed = Outline::of_box([-170.0, -20.0], [170.0, 20.0]);
+        let fit = p1s().fit_turned(&boxed, 10.0);
+        assert_eq!(fit.verdict, VolumeVerdict::TooBig);
+        let fit = p1s().fit_turned(&boxed.reaching(&reach(&bow)), 10.0);
+        assert_eq!((fit.verdict, fit.turn_deg), (VolumeVerdict::Fits, 135));
+    }
+
+    #[test]
+    fn a_slant_keeps_off_the_zones() {
+        // A thin bar of 320 mm would reach the cutter's corner from the front
+        // left to the back right. The other way round it is clear.
+        let fit = p1s().fit_turned(&boxed(320.0, 10.0), 10.0);
+        assert_eq!((fit.verdict, fit.turn_deg), (VolumeVerdict::Fits, 135));
+        // On a plate without the corner, the smaller turn of the two wins.
+        let open = plain(256.0, 256.0, 250.0, 0.0);
+        assert_eq!(open.fit_turned(&boxed(320.0, 10.0), 10.0).turn_deg, 45);
+        // With a zone in each corner neither way is clear.
+        let mut closed = open;
+        let corner = |x: [f64; 2], y: [f64; 2]| zone("corner", x, y);
+        let (low, high) = ([0.0, 50.0], [206.0, 256.0]);
+        closed.exclusion_zones = vec![
+            corner(low, low),
+            corner(high, low),
+            corner(low, high),
+            corner(high, high),
+        ];
+        let fit = closed.fit_turned(&boxed(320.0, 10.0), 10.0);
+        assert_eq!(fit.verdict, VolumeVerdict::TooBig);
+    }
+
+    #[test]
+    fn a_round_part_as_wide_as_the_plate_clears_a_zone_in_the_corner() {
+        let circle: Vec<[f64; 2]> = (0..360)
+            .map(|deg| {
+                let (sin, cos) = f64::from(deg).to_radians().sin_cos();
+                [128.0 * cos, 128.0 * sin]
+            })
+            .collect();
+        let disc = Outline::of_box([-128.0; 2], [128.0; 2]);
+        // From its box alone nobody can tell.
+        let fit = p1s().fit_turned(&disc, 10.0);
+        assert_eq!(fit.verdict, VolumeVerdict::Zones);
+        let fit = p1s().fit_turned(&disc.reaching(&reach(&circle)), 10.0);
+        assert_eq!(fit.verdict, VolumeVerdict::Fits);
+        assert_eq!((fit.turn_deg, fit.middle_only), (0, true));
+        assert_eq!(fit.note(), None);
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //!
 //! - [`connect`]: Bambu Connect on this computer, and how it gets a sliced
 //!   plate (F-807).
+//! - [`outline`]: a part from above, and the room it takes when it is turned.
 //! - [`packing`]: several parts on one plate, and as few plates as they need
 //!   (F-511).
 //! - [`profile`]: the profile, how it is read and the rules it keeps.
@@ -22,8 +23,9 @@
 //! - [`target`]: manufacturing targets (F-800, D-12): the printer, nozzle,
 //!   plate, material and fit table a part is made for, pinned with their
 //!   values in `targets.lock` (AD-13).
-//! - [`volume`]: whether a part's box fits a printer's usable volume, and
-//!   by how much it reaches past it along each axis (F-802).
+//! - [`volume`]: whether a part fits a printer's usable volume, as it lies or
+//!   turned about Z, and by how much it reaches past it along each axis
+//!   (F-802).
 //!
 //! The default fit table each built-in profile ships per material (F-501,
 //! D-07) lives in `acw-rules`, keyed by the profile's id and the
@@ -37,6 +39,7 @@ pub mod connect;
 pub mod error;
 pub mod library;
 pub mod open;
+pub mod outline;
 pub mod packing;
 pub mod profile;
 pub mod slice;
@@ -46,6 +49,7 @@ pub mod volume;
 
 pub use error::Error;
 pub use library::{Entry, Origin, printers};
+pub use outline::{Outline, Turned};
 pub use profile::{
     BuildVolume, Enclosure, ExclusionZone, Imported, Nozzle, NozzleMaterial, Plate, PrinterProfile,
     Slicer, Source, Usable,

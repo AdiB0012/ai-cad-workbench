@@ -344,6 +344,7 @@ fn no_tool_changes_the_features_of_a_part_that_follows() {
         "mirror_part",
         "optimize_part",
         "place_part",
+        "print_with_supports",
         "propose_fit_correction",
         "record_print",
         "record_test_piece",

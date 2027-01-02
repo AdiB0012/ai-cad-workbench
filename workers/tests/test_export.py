@@ -27,6 +27,7 @@ from acw_geometry.export import STEP_TIME_STAMP, export_part, export_plate
 from acw_geometry.facets import ANGULAR_DEG, triangles
 from acw_geometry.rebuild import replay
 
+from test_checks import outline
 from test_rebuild import extrude, part, plate, rect, sketch
 from test_server import kernel, ready_kernel
 
@@ -382,6 +383,9 @@ def test_a_3mf_for_a_slicer_gives_the_same_bytes_every_time(tmp_path: Path) -> N
     {"plate_center_mm": [128.0, 128.0], "metadata": {"material": "p\x01la"}},
     {"plate_center_mm": [128.0, 128.0], "metadata": {"material": "x" * 513}},
     {"plate_center_mm": [128.0, 128.0], "metadata": {}, "extra": 1},
+    {"plate_center_mm": [128.0, 128.0], "metadata": {}, "turn_deg": 45.5},
+    {"plate_center_mm": [128.0, 128.0], "metadata": {}, "turn_deg": 360},
+    {"plate_center_mm": [128.0, 128.0], "metadata": {}, "turn_deg": True},
 ])
 def test_the_server_refuses_a_malformed_print_field(tmp_path: Path, bad: object) -> None:
     folder = project(tmp_path)
@@ -481,6 +485,29 @@ def test_a_piece_turns_counter_clockwise_about_its_middle(tmp_path: Path) -> Non
         assert (middle > 5) if end == "high" else (middle < -5), (turn, middle)
 
 
+@pytest.mark.parametrize("turn", [45, 133])
+def test_what_lies_on_the_slant_lies_over_its_place(tmp_path: Path, turn: int) -> None:
+    # ACW-281: the box of an L does not turn with it, so its middle moves.
+    folder = project(tmp_path)
+    shape = [sketch("s", outline("e", [(0.0, 0.0), (200.0, 0.0), (200.0, 10.0), (10.0, 10.0),
+                                       (10.0, 60.0), (0.0, 60.0)])), extrude("main", "s", 5.0)]
+    spec = {**part(*shape), "part": "ell", "name": "Ell", "pieces": pieces((120.0, 130.0, turn))}
+    plate_file = (folder / export_plate(on_a_plate(folder, spec))["file"]).read_bytes()
+    alone = {**part(*shape), "format": "3mf", "out_dir": str(folder),
+             "print": {**print_layout_of([120.0, 130.0]), "turn_deg": turn}}
+    part_file = (folder / export_part(alone)["file"]).read_bytes()
+    cos, sin = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    corners = [(x * cos - y * sin, x * sin + y * cos)
+               for x, y in ((0, 0), (200, 0), (200, 10), (10, 60), (0, 60))]
+    sides = [max(c[i] for c in corners) - min(c[i] for c in corners) for i in (0, 1)]
+    for data in (plate_file, part_file):
+        (_, low, high), = boxes(model_root(data))
+        assert [(a + b) / 2 for a, b in zip(low, high, strict=True)][:2] == \
+            pytest.approx([120.0, 130.0], abs=1e-3)
+        assert [b - a for a, b in zip(low, high, strict=True)][:2] == pytest.approx(sides, abs=1e-3)
+        assert low[2] == pytest.approx(0.0, abs=1e-6)
+
+
 def test_a_plate_lays_each_part_down_as_it_prints(tmp_path: Path) -> None:
     folder = project(tmp_path)
     spec = {**two_bodies(), "part": "pair", "name": "Pair", "orientation": {"up": "+X"},
@@ -545,7 +572,7 @@ def test_the_server_exports_a_plate_and_refuses_a_malformed_one(tmp_path: Path) 
         {**good, "metadata": None}, {**good, "metadata": {"A": "b"}},
         {**good, "out_dir": str(tmp_path)}, {**good, "parts": [{**spec, "name": "a\x00"}]},
         {**good, "parts": [{**spec, "pieces": []}]}, {**good, "parts": [{**spec, "part": 3}]},
-        {**good, "parts": [{**spec, "pieces": pieces((50.0, 50.0, 45))}]},
+        {**good, "parts": [{**spec, "pieces": pieces((50.0, 50.0, 360))}]},
         {**good, "parts": [{**spec, "pieces": pieces((float("inf"), 50.0, 0))}]},
         {**good, "parts": [{**spec, "pieces": pieces(*[(50.0, 50.0, 0)] * 301)}]},
         {**good, "parts": [{**spec, "pieces": [{"center_mm": [1.0, 2.0]}]}]},

@@ -2,8 +2,9 @@
 //!
 //! The worker describes a part that lies otherwise than modeled in its
 //! rebuild result: which way is up and the box of the turned part, or why
-//! the part cannot lie on the face it was laid on. [`print_size`] is the
-//! box every check of the fit and every placement on the plate reads.
+//! the part cannot lie on the face it was laid on. [`Lying`] is what every
+//! check of the fit and every placement on the plate reads: its box, and for a
+//! long part how far it reaches each way round.
 //!
 //! For the ways to lay a part down, the worker measures and
 //! [`acw_rules::orientation`] scores (AD-04). [`scored`] puts them in
@@ -16,7 +17,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use acw_print::{Target, VolumeVerdict};
+use acw_print::{Outline, Target, Usable, VolumeFit, VolumeVerdict};
 use acw_rules::orientation::{Axis, Laid, Up, Whole, points};
 use acw_rules::printability::Printability;
 use schemars::JsonSchema;
@@ -92,7 +93,7 @@ pub fn longest(rebuilt: &Value) -> Result<Axis, Error> {
 }
 
 /// A part as it prints: which way it is turned, and the box around it then.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Lying {
     /// The direction of the model that points up, a unit vector.
     pub up: [f64; 3],
@@ -100,16 +101,20 @@ pub struct Lying {
     /// onto a plate.
     pub min_mm: [f64; 3],
     pub max_mm: [f64; 3],
+    /// How far the turned part reaches from the origin in each whole degree
+    /// along the plate ([`Outline::reaching`]). Empty where the worker did not
+    /// measure it, as of a part that is short enough for every printer.
+    pub reach_mm: Vec<f64>,
 }
 
 impl Lying {
     /// How the part of the rebuild result `rebuilt` lies as it prints.
     pub fn of(rebuilt: &Value) -> Result<Self, Error> {
         let up = up(rebuilt)?;
+        part_box(rebuilt)?.ok_or(Error::NoBody)?;
         let (min_mm, max_mm) = match rebuilt.get("orientation") {
             None => part_corners(rebuilt)?.ok_or(Error::NoBody)?,
             Some(orientation) => {
-                part_corners(rebuilt)?.ok_or(Error::NoBody)?;
                 let corner = |key: &str| {
                     let corner = orientation.get("bbox_mm").and_then(|b| b.get(key));
                     corner.and_then(point).ok_or_else(|| {
@@ -119,7 +124,30 @@ impl Lying {
                 (corner("min")?, corner("max")?)
             }
         };
-        Ok(Self { up, min_mm, max_mm })
+        let reach = rebuilt.get("reach_mm").and_then(Value::as_array);
+        let reach_mm: Option<Vec<f64>> = reach.map_or_else(
+            || Some(Vec::new()),
+            |reach| reach.iter().map(Value::as_f64).collect(),
+        );
+        Ok(Self {
+            up,
+            min_mm,
+            max_mm,
+            // Without it, the box says what there is to say.
+            reach_mm: reach_mm.unwrap_or_default(),
+        })
+    }
+
+    /// The part from above, for its place on a plate (F-802).
+    pub fn outline(&self) -> Outline {
+        let flat = |[x, y, _]: [f64; 3]| [x, y];
+        Outline::of_box(flat(self.min_mm), flat(self.max_mm)).reaching(&self.reach_mm)
+    }
+
+    /// How the part sits in the volume `usable` of its printer, turned about Z
+    /// where it fits no other way (F-802).
+    pub fn fit(&self, usable: &Usable) -> VolumeFit {
+        usable.fit_turned(&self.outline(), self.size_mm()[2])
     }
 
     /// The box's size along X, Y and Z.
@@ -350,7 +378,19 @@ pub fn scored(
     load: Option<Axis>,
     rules: &Printability,
 ) -> Vec<Way> {
-    let now = up(rebuilt).ok();
+    let now = Lying::of(rebuilt).ok();
+    let usable = &target.printer.usable;
+    // A way the part does not lie in now is known by its box alone.
+    let fits = |way: &MeasuredWay, chosen: Option<&Lying>| {
+        let fit = chosen.map_or_else(
+            || {
+                let [x, y, height] = way.size_mm;
+                usable.fit_turned(&Outline::of_box([0.0; 2], [x, y]), height)
+            },
+            |now| now.fit(usable),
+        );
+        fit.verdict != VolumeVerdict::TooBig
+    };
     let whole = Whole {
         volume_mm3: ways.volume_mm3,
         size_mm: ways.size_mm,
@@ -375,6 +415,7 @@ pub fn scored(
                 load,
                 &rules.orientation,
             );
+            let chosen = now.as_ref().filter(|now| same_way(now.up, way.up));
             Way {
                 face: way.face.clone(),
                 up: way.axis.clone(),
@@ -388,8 +429,8 @@ pub fn scored(
                 contact_mm2: way.contact_mm2,
                 holds: points.holds,
                 size_mm: way.size_mm,
-                fits: target.printer.usable.fit(way.size_mm).verdict != VolumeVerdict::TooBig,
-                chosen: now.is_some_and(|now| same_way(now, way.up)),
+                fits: fits(way, chosen),
+                chosen: chosen.is_some(),
             }
         })
         .collect();

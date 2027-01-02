@@ -4,7 +4,10 @@
 //! Both put pieces only where they lie clear of the plate's edge, of its
 //! exclusion zones and of each other, at the distance a slicer keeps
 //! ([`acw_print::packing`]). Each part lies as the user laid it down (F-506),
-//! and a piece is turned about Z alone, in quarter turns.
+//! and a piece is turned about Z alone: in quarter turns, or as far as a part
+//! needs that fits its plate only on the slant (F-802). Such a part gets a
+//! plate to itself, in the middle, and so does one that is clear of a zone
+//! only there.
 //!
 //! **A slicer moves a plate** to its middle, as one
 //! ([`acw_print::Usable::slicer_move`]). So what the app places by itself
@@ -139,7 +142,7 @@ impl Laying {
     fn free(&self, others: &[Lying], wish: [f64; 2], turns: &[u16]) -> Option<([f64; 2], u16)> {
         let usable = &self.target.printer.usable;
         turns.iter().find_map(|turn| {
-            let laid = self.footprint.laid(turn % 180 == 90);
+            let laid = self.footprint.laid(*turn);
             Some((usable.nearest_free(&laid, others, wish)?, *turn))
         })
     }
@@ -160,12 +163,19 @@ impl Laying {
         let mut tried = wishes.flat_map(|wish| turns.iter().map(move |turn| (wish, *turn)));
         tried.find_map(|(wish, turn)| {
             let (center_mm, turn) = self.free(others, wish, &[turn])?;
-            let piece = self.footprint.laid(turn % 180 == 90);
+            let piece = self.footprint.laid(turn);
             let mut all = others.to_vec();
             all.push(Lying { piece, center_mm });
             let clear = usable.in_the_slicers_way(&all).is_empty();
             clear.then_some((center_mm, turn))
         })
+    }
+
+    /// The turn with which the part fits its plate in the middle and nowhere
+    /// else ([`acw_print::VolumeFit::middle_only`]).
+    fn middle_only(&self) -> Option<u16> {
+        let fit = self.footprint.fit(&self.target);
+        fit.middle_only.then_some(fit.turn_deg)
     }
 
     /// The middle of the plate.
@@ -231,6 +241,8 @@ pub fn arrange(
     // Each target gets plates of its own, in the order the call names them.
     let mut targets: Vec<(String, Target)> = Vec::new();
     let mut pieces: BTreeMap<String, Vec<(&str, Laid)>> = BTreeMap::new();
+    // What gets a plate to itself: the part, where it goes and its turn.
+    let mut alone: Vec<(&str, [f64; 2], u16)> = Vec::new();
     for PartCount { part, count } in input.pieces.iter() {
         let laying = laying(gate, model, part.as_str())?;
         if too_tall(&laying.target, &laying.footprint) {
@@ -240,9 +252,14 @@ pub fn arrange(
             });
             continue;
         }
+        if let Some(turn) = laying.middle_only() {
+            let own = (part.as_str(), laying.middle(), turn);
+            alone.extend((0..*count).map(|_| own));
+            continue;
+        }
         let piece = (part.as_str(), *count);
         let count = beside(gate, model, &mut plates, piece, &laying);
-        let laid = laying.footprint.laid(false);
+        let laid = laying.footprint.laid(0);
         let of_target = pieces.entry(laying.target_name.clone()).or_default();
         of_target.extend((0..count).map(|_| (part.as_str(), laid)));
         if !targets.iter().any(|(name, _)| *name == laying.target_name) {
@@ -293,6 +310,20 @@ pub fn arrange(
                 ),
             }
         }
+    }
+    for (part, [x_mm, y_mm], turn_deg) in alone {
+        let piece = Piece {
+            part: part.to_owned(),
+            copy: plates.free_copy(part),
+            x_mm,
+            y_mm,
+            turn_deg,
+        };
+        plates.0.push(BuildPlate {
+            number: plates.free_number(),
+            locked: false,
+            pieces: vec![piece],
+        });
     }
     let plates = plates.sorted();
     let change = change_to(&plates)?;
@@ -427,9 +458,15 @@ fn put(
             .at_mm
             .or_else(|| stays.map(|piece| [piece.x_mm, piece.y_mm]))
             .unwrap_or_else(|| laying.middle());
-        let turns = match (place.turn_deg, was.map_or(0, |piece| piece.turn_deg)) {
+        let own = laying.middle_only();
+        let turns = match (place.turn_deg, was.map(|piece| piece.turn_deg).or(own)) {
             (Some(turn), _) => vec![turn],
-            (None, turn) => vec![turn, (turn + 90) % 360],
+            (None, turn) => {
+                let turn = turn.unwrap_or(0);
+                // A part that changed since may fit only on the slant now.
+                let turns = [turn, (turn + 90) % 360];
+                turns.into_iter().chain(own).collect()
+            }
         };
         let others = others_on(gate, model, plate);
         let free = || laying.free(&others, wish, &turns);

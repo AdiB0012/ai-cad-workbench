@@ -31,7 +31,8 @@ pub struct PartChecked {
     pub checks: PartChecks,
     /// How the part lies as it was checked ([`acw_core::rebuild::lies`]).
     pub lies: String,
-    /// The warnings among them the user accepted (F-900).
+    /// The findings among them the user answered for: the warnings they
+    /// accepted, and what supports hold on a part they print with them (F-900).
     pub accepted: Vec<Covered>,
     /// The checks that have no result yet: their rebuild or their worker
     /// call waits, as the caller asked.
@@ -358,10 +359,10 @@ impl Gate {
         Ok((checked, question))
     }
 
-    /// Whether the user accepted a warning of `part` that support in the
-    /// slicer answers, such as an overhang, and the part still gives it as
-    /// `request` lays it down (F-900). Only the checks they accepted are
-    /// asked. One that cannot run says nothing here: the panel says why.
+    /// Whether the user wants supports for something `part` finds as
+    /// `request` lays it down, such as an overhang: they accepted that
+    /// warning, or print the whole part with supports (F-900). Only the checks
+    /// they answered for are asked. One that cannot run says nothing here: the panel says why.
     pub(super) fn wants_supports(
         &mut self,
         state: &ProjectState,

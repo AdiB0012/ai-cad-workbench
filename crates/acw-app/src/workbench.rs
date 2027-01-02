@@ -734,7 +734,7 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
             was => Viewed {
                 key: Some(key),
                 of: None,
-                lying: was.as_ref().and_then(|w| w.lying),
+                lying: was.as_ref().and_then(|w| w.lying.clone()),
                 mesh: PartMesh::building(part, was.map(|w| w.mesh.bodies).unwrap_or_default()),
                 measured: None,
                 built: false,

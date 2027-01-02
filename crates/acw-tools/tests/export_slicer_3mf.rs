@@ -288,20 +288,14 @@ fn a_part_that_does_not_fit_goes_out_with_the_reason() {
     for (size, says, centre) in [
         // Too wide: it goes on the middle, and the slicer shows it off the plate.
         (
-            [300.0, 20.0, 10.0],
+            [360.0, 20.0, 10.0],
             "reaches past the usable",
             [128.0, 128.0],
         ),
         // Too tall: it has a place on the plate, but not the height.
         ([20.0, 20.0, 300.0], "by 50 mm along Z", [128.0, 128.0]),
-        // As modeled, every place reaches into the cutter stopper; turned
-        // a quarter turn about Z, which the slicer does, it clears it.
-        (
-            [250.0, 230.0, 10.0],
-            "once turned a quarter turn about Z; turn it in the slicer",
-            [128.0, 128.0],
-        ),
-        // Square, turning does not help.
+        // It reaches into the cutter stopper, and it is square: no turn
+        // helps.
         (
             [250.0, 250.0, 10.0],
             "exclusion zone \"Filament cutter stopper\"",
@@ -325,6 +319,40 @@ fn a_part_that_does_not_fit_goes_out_with_the_reason() {
         assert!(message.contains(says), "{size:?}: {message}");
         let layout = files.asked.lock().unwrap()[0].1.clone();
         assert_eq!(layout["plate_center_mm"], json!(centre), "{size:?}");
+        assert_eq!(layout.get("turn_deg"), None, "{size:?}");
+        assert_eq!(done.measure.get("turn_deg"), None, "{size:?}");
+    }
+}
+
+/// ACW-281 (F-802): what fits its plate only turned about Z lies like that in
+/// the file, and the answer says by how much.
+#[test]
+fn a_part_that_fits_only_turned_goes_out_turned() {
+    let p1s = target("bambu-lab-p1s", "pla");
+    for (size, turn) in [
+        // As modeled, every place reaches into the cutter stopper.
+        ([250.0, 230.0, 10.0], Some(90)),
+        // Longer than the plate.
+        ([277.0, 80.2, 93.2], Some(45)),
+        // No turn is needed.
+        ([250.0, 20.0, 10.0], None),
+    ] {
+        let files = Files {
+            box_mm: Some(size),
+            ..Files::default()
+        };
+        let mut path = project(&files, Some(&p1s), None);
+        let done = hand(&mut path, &plate());
+        assert!(done.ok, "{size:?}: {done:?}");
+        let misfits = done.warnings.iter().any(|w| w.code == "DOES_NOT_FIT");
+        assert!(!misfits, "{size:?}: {done:?}");
+        let turned = turn.map(|turn| json!(turn));
+        assert_eq!(done.measure.get("turn_deg"), turned.as_ref(), "{size:?}");
+        let layout = files.asked.lock().unwrap()[0].1.clone();
+        assert_eq!(layout.get("turn_deg"), turned.as_ref(), "{size:?}");
+        if turn == Some(45) {
+            assert_eq!(layout["plate_center_mm"], json!([128.0, 128.0]));
+        }
     }
 }
 
@@ -550,14 +578,15 @@ fn a_slicer_s_file_is_the_tool_s_and_is_asked_once() {
 
 /// F-510, F-802: a box that reaches into the corner of the filament cutter
 /// goes to the slicer, since the part's outline may clear it. One past a
-/// limit does not, also when it would fit turned a quarter.
+/// limit does not, whichever way it is turned.
 #[test]
 fn a_part_goes_to_the_slicer_unless_its_box_is_past_a_limit() {
     let p1s = target("bambu-lab-p1s", "pla");
     for (size, goes) in [
         ([20.0, 20.0, 4.0], true),
         ([250.0, 250.0, 4.0], true),
-        ([300.0, 20.0, 4.0], false),
+        ([360.0, 20.0, 4.0], false),
+        ([277.0, 80.2, 93.2], true),
         ([20.0, 20.0, 260.0], false),
     ] {
         let files = Files {
@@ -653,7 +682,7 @@ fn a_slicer_s_file_counts_for_its_version_and_target_only() {
 #[test]
 fn a_slicer_s_file_that_fails_waits_for_nobody() {
     let files = Files {
-        box_mm: Some([300.0, 20.0, 4.0]),
+        box_mm: Some([360.0, 20.0, 4.0]),
         ..Files::default()
     };
     let p1s = target("bambu-lab-p1s", "pla");

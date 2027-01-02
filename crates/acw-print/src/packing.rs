@@ -3,8 +3,8 @@
 //!
 //! [`Usable::pack`] lays pieces out on as few plates as it finds, and
 //! [`Usable::nearest_free`] says where a piece the user drops comes to lie.
-//! Both know a piece by its box as it lies on the plate: X and Y, turned by
-//! nothing or a quarter turn about Z.
+//! Both know a piece by its box as it lies on the plate: X and Y. The packer
+//! turns it by nothing or a quarter turn about Z.
 //!
 //! - **The distance** between two pieces is what a slicer leaves. PrusaSlicer
 //!   keeps [`APART_MM`] by default (`ArrangeSettingsView.hpp`, `d_obj`, in
@@ -19,6 +19,10 @@
 //!   with supports keeps its reach from the edge and the zones too. Where no
 //!   place is left that way, a hair from the zone will do: OrcaSlicer refuses
 //!   a plate where a part touches one.
+//! - **The corners of a box** may hold nothing of the piece, as those of a long
+//!   one on the slant. A zone that reaches only into such a corner is not in
+//!   its way ([`Piece::cut_mm`]). Two pieces keep their distance by their
+//!   boxes all the same.
 //! - **In the middle**: a slicer moves everything it opens to the middle of
 //!   its bed, as one ([`Usable::slicer_move`]). So a piece goes on a plate
 //!   only if all on it stay clear there, and the plate then lies there. One
@@ -33,6 +37,7 @@
 //!   millimetre, no try is random, and equal pieces go down in the order
 //!   they came.
 
+use crate::outline::Turned;
 use crate::profile::Usable;
 use crate::volume::SLACK_MM;
 
@@ -77,6 +82,31 @@ pub struct Piece {
     pub size_mm: [f64; 2],
     /// Whether it prints with supports, which need room beside it.
     pub supports: bool,
+    /// How much of the box's corners holds nothing of it, in mm: front left,
+    /// front right, back left and back right. Each is the length, along X and
+    /// along Y alike, of what a line across the corner at 45 degrees may cut
+    /// off. 0 for a piece of which only the box is known.
+    pub cut_mm: [f64; 4],
+}
+
+impl Piece {
+    /// A piece of which the box is known.
+    pub fn boxed(size_mm: [f64; 2], supports: bool) -> Self {
+        Self {
+            size_mm,
+            supports,
+            cut_mm: [0.0; 4],
+        }
+    }
+
+    /// A part as it lies, turned about Z.
+    pub fn of(turned: &Turned, supports: bool) -> Self {
+        Self {
+            size_mm: turned.size_mm,
+            supports,
+            cut_mm: turned.cut_mm,
+        }
+    }
 }
 
 /// A piece where it lies on a plate.
@@ -141,6 +171,8 @@ impl Rect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Sized {
     size: [Units; 2],
+    /// What its corners leave free, as [`Piece::cut_mm`].
+    cut: [Units; 4],
     /// What it keeps free around it.
     reach: Units,
     /// What it keeps free to the plate's edge.
@@ -150,9 +182,12 @@ struct Sized {
 }
 
 impl Sized {
+    /// Turned a quarter turn, or seen with X and Y changed over: for a box
+    /// that is the same. Its corners count as full.
     fn turned(self) -> Self {
         Self {
             size: [self.size[1], self.size[0]],
+            cut: [0; 4],
             ..self
         }
     }
@@ -164,6 +199,7 @@ struct Put {
     piece: usize,
     turned: bool,
     rect: Rect,
+    cut: [Units; 4],
     reach: Units,
     edge: Units,
     zone: Units,
@@ -257,13 +293,28 @@ impl Area {
         along.iter().all(|[from, to]| from <= to).then_some(along)
     }
 
+    /// Where the corner of `piece` may not be for the zones, if all of its
+    /// box is full.
+    fn by_zones(&self, piece: &Sized) -> Vec<[[Units; 2]; 2]> {
+        let zones = self.zones.iter();
+        zones.map(|z| z.blocks(piece.size, piece.zone)).collect()
+    }
+
     /// Where the corner of `piece` may not be, beside `others`.
-    fn blocked(&self, piece: &Sized, others: &[Put]) -> Vec<[[Units; 2]; 2]> {
-        let zones = self.zones.iter().map(|z| z.blocks(piece.size, piece.zone));
-        let pieces = others
+    fn by_pieces(piece: &Sized, others: &[Put]) -> Vec<[[Units; 2]; 2]> {
+        let apart = |other: &Put| gap(piece.reach, other.reach);
+        let others = others.iter();
+        others
+            .map(|o| o.rect.blocks(piece.size, apart(o)))
+            .collect()
+    }
+
+    /// Whether a box at `rect`, whose corners leave `cut` free, is nearer than
+    /// `apart` to a zone.
+    fn in_a_zone(&self, rect: &Rect, cut: &[Units; 4], apart: Units) -> bool {
+        self.zones
             .iter()
-            .map(|o| o.rect.blocks(piece.size, gap(piece.reach, o.reach)));
-        zones.chain(pieces).collect()
+            .any(|zone| meet(zone, rect, apart) && !passes(zone, rect, cut, apart))
     }
 
     /// The corner that puts `piece` as far to the front as it goes, and there
@@ -274,7 +325,8 @@ impl Area {
     /// the piece goes back past whatever is in its way.
     fn front(&self, piece: &Sized, others: &[Put]) -> Option<[Units; 2]> {
         let [[left, right], [front, back]] = self.corners(piece)?;
-        let mut blocked = self.blocked(piece, others);
+        let mut blocked = self.by_zones(piece);
+        blocked.extend(Self::by_pieces(piece, others));
         blocked.sort_unstable_by_key(|[_, [from, _]]| *from);
         let mut xs: Vec<Units> = std::iter::once(left)
             .chain(blocked.iter().map(|[[_, to], _]| *to))
@@ -309,6 +361,7 @@ impl Area {
                         at,
                         size: piece.size,
                     },
+                    cut: piece.cut,
                     reach: piece.reach,
                     edge: piece.edge,
                     zone: piece.zone,
@@ -341,15 +394,23 @@ impl Area {
     /// one nearest `wish` is `wish` itself, or lies on an edge of what blocks
     /// it or of the area, at the wish's own coordinate along that edge or at
     /// another edge's. Those few points are all to try.
+    ///
+    /// A piece with free corners may lie in more places than that. Of those
+    /// only the points above and the middle of the bed are tried.
     fn nearest(&self, piece: &Sized, others: &[Put], wish: [Units; 2]) -> Option<[Units; 2]> {
         let corners = self.corners(piece)?;
-        let blocked = self.blocked(piece, others);
+        let zones = self.by_zones(piece);
+        let pieces = Self::by_pieces(piece, others);
+        let cut = piece.cut != [0; 4];
+        let centred = self.centred(piece.size);
         let [xs, ys] = [0, 1].map(|i| {
             let [from, to] = corners[i];
-            let mut at: Vec<Units> = blocked
+            let mut at: Vec<Units> = zones
                 .iter()
+                .chain(&pieces)
                 .flat_map(|b| b[i])
                 .chain([wish[i].clamp(from, to), from, to])
+                .chain(cut.then_some(centred[i]))
                 .filter(|v| (from..=to).contains(v))
                 .collect();
             at.sort_unstable();
@@ -367,10 +428,14 @@ impl Area {
                 if best.is_some_and(|best| far(best) <= far(at)) {
                     continue;
                 }
-                let free = !blocked
+                let taken = pieces
                     .iter()
                     .any(|[[x0, x1], [y0, y1]]| *x0 < x && x < *x1 && *y0 < *y && *y < *y1);
-                if free {
+                let rect = Rect {
+                    at,
+                    size: piece.size,
+                };
+                if !taken && !self.in_a_zone(&rect, &piece.cut, piece.zone) {
                     best = Some(at);
                 }
             }
@@ -418,7 +483,18 @@ impl Area {
         let inside = [0, 1].iter().all(|&i| {
             rect.at[i] >= self.low[i] + put.edge && rect.end(i) <= self.high[i] - put.edge
         });
-        inside && !self.zones.iter().any(|zone| meet(zone, rect, put.zone))
+        inside && !self.in_a_zone(rect, &put.cut, put.zone)
+    }
+
+    /// The corner of a box of `size` in the middle of the bed.
+    fn centred(&self, size: [Units; 2]) -> [Units; 2] {
+        [0, 1].map(|i| (self.twice_middle[i] - size[i]) / 2)
+    }
+
+    /// The room a box at `rect` leaves to the nearest side of the area.
+    fn room(&self, rect: &Rect) -> Units {
+        let sides = [0, 1].map(|i| (rect.at[i] - self.low[i]).min(self.high[i] - rect.end(i)));
+        sides[0].min(sides[1])
     }
 
     /// `put`, which lies alone and is not clear in the middle, as near to it
@@ -426,11 +502,12 @@ impl Area {
     fn near_the_middle(&self, put: &Put) -> Put {
         let piece = Sized {
             size: put.rect.size,
+            cut: put.cut,
             reach: put.reach,
             edge: put.edge,
             zone: put.zone,
         };
-        let wish = [0, 1].map(|i| (self.twice_middle[i] - piece.size[i]) / 2);
+        let wish = self.centred(piece.size);
         let mut put = *put;
         put.rect.at = self.nearest(&piece, &[], wish).unwrap_or(put.rect.at);
         put
@@ -517,6 +594,7 @@ impl Usable {
                     left.push(index);
                     Sized {
                         size: [0; 2],
+                        cut: [0; 4],
                         reach: 0,
                         edge: 0,
                         zone: 0,
@@ -656,7 +734,7 @@ impl Usable {
         let outside = [0, 1]
             .iter()
             .any(|&i| own.rect.at[i] < area.low[i] || own.rect.end(i) > area.high[i]);
-        if outside || area.zones.iter().any(|zone| meet(zone, &own.rect, HAIR)) {
+        if outside || area.in_a_zone(&own.rect, &own.cut, HAIR) {
             found.push(InTheWay::Plate);
         }
         let others: Vec<(usize, Put)> = others
@@ -726,6 +804,26 @@ impl Usable {
             .collect()
     }
 
+    /// The room that `piece` leaves to the nearest side of the usable area in
+    /// the middle of the bed, in hundredths of a millimetre. `None` where it
+    /// reaches past the area there, or is nearer than `apart_mm` to a zone.
+    pub(crate) fn room_in_the_middle(&self, piece: &Piece, apart_mm: f64) -> Option<i64> {
+        let area = Area::of(self);
+        let piece = as_sized(piece)?;
+        let rect = Rect {
+            at: area.centred(piece.size),
+            size: piece.size,
+        };
+        let room = area.room(&rect);
+        (room >= 0 && !area.in_a_zone(&rect, &piece.cut, up(apart_mm))).then_some(room)
+    }
+
+    /// Whether `piece` is clear of the edge and of every zone in the middle of
+    /// the bed, where a slicer puts what lies alone.
+    pub fn clears_the_middle(&self, piece: &Piece) -> bool {
+        self.room_in_the_middle(piece, HAIR_MM).is_some()
+    }
+
     /// `piece` with the distance to the plate's edge and zones it can keep,
     /// in the middle of the plate if it is clear there at all. `None` when it
     /// fits the plate neither way round.
@@ -749,6 +847,28 @@ fn meet(a: &Rect, b: &Rect, apart: Units) -> bool {
         .all(|&i| a.at[i] < b.end(i) + apart && b.at[i] < a.end(i) + apart)
 }
 
+/// Whether `zone`, which reaches into the box `rect`, stays `apart` from what
+/// the box holds: it lies within a corner that `cut` leaves free.
+///
+/// The line across that corner runs at 45 degrees. So the zone's own corner
+/// that reaches furthest past it says it all, by how far it lies from the
+/// box's corner along X and Y together.
+fn passes(zone: &Rect, rect: &Rect, cut: &[Units; 4], apart: Units) -> bool {
+    let from_left = zone.end(0) + apart - rect.at[0];
+    let from_right = rect.end(0) + apart - zone.at[0];
+    let from_front = zone.end(1) + apart - rect.at[1];
+    let from_back = rect.end(1) + apart - zone.at[1];
+    [
+        from_left + from_front,
+        from_right + from_front,
+        from_left + from_back,
+        from_right + from_back,
+    ]
+    .iter()
+    .zip(cut)
+    .any(|(reach, cut)| reach <= cut)
+}
+
 /// What a piece keeps to the plate's edge and to a zone, the best first: room
 /// for its supports, then none for them at a zone, then none at all, then as
 /// near as a slicer takes it.
@@ -767,6 +887,12 @@ fn as_sized(piece: &Piece) -> Option<Sized> {
     let reach = reach(piece.supports);
     ok.then(|| Sized {
         size: piece.size_mm.map(up),
+        // The box is rounded up, and its place to the nearest unit: both
+        // may take a hair of the corner.
+        cut: piece.cut_mm.map(|cut| {
+            let cut = if cut.is_finite() { cut } else { 0.0 };
+            (down(cut) - 2 * HAIR).max(0)
+        }),
         reach,
         edge: if piece.supports { reach } else { 0 },
         zone: if piece.supports {
@@ -797,6 +923,7 @@ fn puts(lying: &[Lying]) -> Vec<Put> {
                     at,
                     size: piece.size,
                 },
+                cut: piece.cut,
                 reach: piece.reach,
                 edge: piece.edge,
                 zone: piece.zone,
@@ -823,10 +950,7 @@ mod tests {
     }
 
     fn plain(x: f64, y: f64) -> Piece {
-        Piece {
-            size_mm: [x, y],
-            supports: false,
-        }
+        Piece::boxed([x, y], false)
     }
 
     fn supported(x: f64, y: f64) -> Piece {
@@ -916,6 +1040,85 @@ mod tests {
         }
         seen.sort_unstable();
         assert_eq!(seen, (0..pieces.len()).collect::<Vec<_>>());
+    }
+
+    /// A bar of `x` by `y` mm, turned by `turn` degrees.
+    fn slanted(x: f64, y: f64, turn: u16) -> Piece {
+        let bar = crate::outline::Outline::of_box([0.0, 0.0], [x, y]);
+        Piece::of(&bar.turned(turn), false)
+    }
+
+    #[test]
+    fn a_zone_may_reach_into_a_corner_that_holds_nothing() {
+        // ACW-281: the box of the slanted bar covers the cutter's corner, and
+        // the bar does not.
+        let usable = p1s();
+        let bar = slanted(277.0, 80.2, 45);
+        assert!(bar.size_mm.iter().all(|s| (s - 252.57).abs() < 0.01));
+        let there = Lying {
+            piece: bar,
+            center_mm: [128.0, 128.0],
+        };
+        assert!(usable.in_the_way(&there, &[]).is_empty());
+        assert!(usable.in_the_slicers_way(&[there]).is_empty());
+        let full = Lying {
+            piece: Piece::boxed(bar.size_mm, false),
+            ..there
+        };
+        assert_eq!(usable.in_the_way(&full, &[]), [InTheWay::Plate]);
+        // By hand it goes where there is room for it, wherever it is let go.
+        for wish in [[128.0, 128.0], [0.0, 0.0], [256.0, 40.0]] {
+            let center_mm = usable.nearest_free(&bar, &[], wish).unwrap();
+            let there = Lying {
+                piece: bar,
+                center_mm,
+            };
+            assert!(usable.in_the_way(&there, &[]).is_empty(), "{center_mm:?}");
+        }
+        // A thin one reaches into that corner itself.
+        let thin = Lying {
+            piece: slanted(340.0, 10.0, 45),
+            center_mm: [128.0, 128.0],
+        };
+        assert_eq!(usable.in_the_way(&thin, &[]), [InTheWay::Plate]);
+        let other = slanted(340.0, 10.0, 135);
+        assert!(
+            usable
+                .in_the_way(
+                    &Lying {
+                        piece: other,
+                        ..thin
+                    },
+                    &[]
+                )
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_free_corner_is_free_to_the_hundredth() {
+        // Against the bar's own numbers: a zone with its corner right on the
+        // line across the box's corner touches, and a hair off it is clear.
+        let mut usable = p1s();
+        let bar = slanted(200.0, 40.0, 45);
+        let low = 128.0 - bar.size_mm[0] / 2.0;
+        let clear = |into: f64| {
+            let mut usable = usable.clone();
+            usable.exclusion_zones[0].x_max_mm = low + into;
+            usable.exclusion_zones[0].y_max_mm = low + into;
+            let there = Lying {
+                piece: bar,
+                center_mm: [128.0, 128.0],
+            };
+            usable.in_the_way(&there, &[]).is_empty()
+        };
+        let line = bar.cut_mm[0] / 2.0;
+        assert!(line > 14.1 && line < 14.2, "{line}");
+        assert!(clear(line - 0.05));
+        assert!(!clear(line));
+        assert!(!clear(line + 0.05));
+        usable.exclusion_zones.clear();
+        assert!(usable.nearest_free(&bar, &[], [0.0, 0.0]).is_some());
     }
 
     #[test]
@@ -1039,6 +1242,7 @@ mod tests {
         };
         (0..count)
             .map(|_| Piece {
+                cut_mm: [0.0; 4],
                 size_mm: [next(5.0, 130.0), next(5.0, 90.0)],
                 supports: next(0.0, 1.0) > 0.8,
             })

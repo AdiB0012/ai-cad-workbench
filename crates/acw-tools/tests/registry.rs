@@ -296,6 +296,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     // without asking or planning again (F-204); it alone corrects a check of
     // that plan. So it has every other tool but
     // measure_cut, record_print, report_failure, report_fit, accept_warning,
+    // print_with_supports,
     // set_project_plan, set_decisions, set_clearance, nudge_part, set_cable, set_prices,
     // set_export_resolution, export_shopping_list, start_layout, trace_line, the
     // five that bring files in, the four of the build plates, the two of a test piece,
@@ -303,9 +304,9 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     // (never_ai, F-109, F-903, F-907, F-904, F-900, F-901, F-212, F-112, F-406,
     // F-409, F-702, F-706, F-413, F-700, F-701, F-511, F-513, F-114, F-810).
     let all = registry.entries().count();
-    assert_eq!(all, 104);
+    assert_eq!(all, 105);
     let act = ids(&Context::agent(Phase::Act));
-    assert_eq!(act.len(), all - 34);
+    assert_eq!(act.len(), all - 35);
     assert!(act.contains(&"set_scale@1".to_string()));
     assert!(act.contains(&"correct_checks@1".to_string()));
     assert!(!act.contains(&"ask_questions@1".to_string()));
@@ -319,6 +320,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     assert!(!act.contains(&"report_failure@1".to_string()));
     assert!(!act.contains(&"report_fit@1".to_string()));
     assert!(!act.contains(&"accept_warning@1".to_string()));
+    assert!(!act.contains(&"print_with_supports@1".to_string()));
     assert!(!act.contains(&"set_clearance@1".to_string()));
     assert!(!act.contains(&"nudge_part@1".to_string()));
     assert!(!act.contains(&"set_cable@1".to_string()));

@@ -156,11 +156,19 @@ impl Check {
         matches!(self, Self::Overhang | Self::HorizontalHole | Self::Bridge)
     }
 
+    /// Whether a part that prints with supports has nothing left of what it
+    /// finds: also of a place that starts in mid-air, which is a failure
+    /// without them. Supports make no wall thicker and no part smaller, and
+    /// nothing takes them out of a closed hollow.
+    pub fn held_by_supports(self) -> bool {
+        self.needs_support() || self == Self::Island
+    }
+
     /// Whether a finding of it is a place that hangs over, so a slicer that
     /// makes supports makes one there. The window's own list is `SUPPORT` in
     /// `ui/src/lib/analyze.ts`.
     pub fn hangs(self) -> bool {
-        self.needs_support() || matches!(self, Self::Island | Self::TrappedVolume)
+        self.held_by_supports() || self == Self::TrappedVolume
     }
 
     /// Whether the part of `request` has what the check is about: a part
@@ -266,10 +274,11 @@ pub struct CheckResult {
     /// clears them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zones: Option<Vec<String>>,
-    /// build_volume: true when the box fits only turned a quarter turn
-    /// about Z, as the slicer may turn it on the plate.
+    /// build_volume: how far the part is turned about Z where it fits only
+    /// like that, counter-clockwise from above. The file for the slicer and
+    /// the plates turn it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turned: Option<bool>,
+    pub turn_deg: Option<u16>,
 }
 
 impl CheckResult {
@@ -289,7 +298,7 @@ impl CheckResult {
             size_mm: None,
             usable_mm: None,
             zones: None,
-            turned: None,
+            turn_deg: None,
         }
     }
 }
@@ -319,12 +328,12 @@ pub struct PartChecks {
     pub not_checked: Vec<NotChecked>,
 }
 
-/// The worst status among `results`; `None` for none. A warning of a check
-/// in `accepted` counts as a note: the user accepted it, so it holds
-/// nothing (F-900).
+/// The worst status among `results`; `None` for none. A finding of a check
+/// in `accepted` counts as a note: the user accepted it, or prints the part
+/// with the supports that hold it, so it holds nothing back (F-900).
 pub fn worst(results: &[CheckResult], accepted: &[Check]) -> Option<Status> {
     let status = |result: &CheckResult| match result.status {
-        Status::Warn if accepted.contains(&result.check) => Status::Note,
+        Status::Warn | Status::Fail if accepted.contains(&result.check) => Status::Note,
         status => status,
     };
     results.iter().map(status).max()
@@ -868,14 +877,14 @@ fn made_by(rebuilt: &Value, id: &str) -> Vec<String> {
     names.filter(|name| made(name)).cloned().collect()
 }
 
-/// The fit of the part's box in the usable volume of the target's printer
-/// (F-802), as `acw_print::Usable::fit` decides it. A box past a limit
-/// does not print: it fails, with the excess per axis. A box that fits but
-/// finds no place clear of the exclusion zones warns with their names: the
-/// box cannot say whether the part's outline clears them.
+/// The fit of the part in the usable volume of the target's printer (F-802),
+/// as `acw_print::Usable::fit_turned` decides it. A part past a limit, however
+/// it is turned about Z, does not print: it fails, with the excess per axis of
+/// its box. A box that fits but finds no place clear of the exclusion zones
+/// warns with their names: nobody can say whether the part clears them where
+/// its outline is not known, or does not in the middle of the bed.
 fn build_volume(target: &Target, rebuilt: &Value) -> Result<CheckResult, Error> {
-    let size = orientation::print_size(rebuilt)?;
-    let fit = target.printer.usable.fit(size);
+    let fit = orientation::Lying::of(rebuilt)?.fit(&target.printer.usable);
     let status = match fit.verdict {
         VolumeVerdict::Fits => Status::Pass,
         VolumeVerdict::Zones => Status::Warn,
@@ -886,7 +895,7 @@ fn build_volume(target: &Target, rebuilt: &Value) -> Result<CheckResult, Error> 
         size_mm: Some(fit.size_mm.to_vec()),
         usable_mm: Some(fit.limit_mm.to_vec()),
         zones: (status == Status::Warn).then_some(fit.zones),
-        turned: fit.turned.then_some(true),
+        turn_deg: (fit.turn_deg != 0).then_some(fit.turn_deg),
         ..CheckResult::new(Check::BuildVolume, status)
     })
 }

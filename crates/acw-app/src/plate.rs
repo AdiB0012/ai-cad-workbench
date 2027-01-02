@@ -76,11 +76,21 @@ impl Plate {
 
 /// Where a part that lies as `lying` stands on the plate of `target`.
 fn pose(target: &Target, lying: &Lying) -> Pose {
-    let [x, y] = placement(target, Some(lying.size_mm())).plate_center_mm;
-    let middle = |axis: usize| (lying.min_mm[axis] + lying.max_mm[axis]) / 2.0;
+    let placed = placement(target, Some(lying));
+    standing(lying, placed.turn_deg, placed.plate_center_mm)
+}
+
+/// The pose of the part's own mesh, as it lies and turned about Z by
+/// `turn_deg`, with the middle of its box over `center_mm` of the plate.
+pub(crate) fn standing(lying: &Lying, turn_deg: u16, center_mm: [f64; 2]) -> Pose {
+    let middle = lying.outline().turned(turn_deg).middle_mm;
     Pose {
-        move_mm: [x - middle(0), y - middle(1), 0.0 - lying.min_mm[2]],
-        ..Pose::upright(lying.up)
+        move_mm: [
+            center_mm[0] - middle[0],
+            center_mm[1] - middle[1],
+            0.0 - lying.min_mm[2],
+        ],
+        ..Pose::upright(lying.up).turned_about_z(f64::from(turn_deg))
     }
 }
 
@@ -147,6 +157,7 @@ mod tests {
             up: [0.0, 0.0, 1.0],
             min_mm: [10.0, -20.0, -3.0],
             max_mm: [70.0, 20.0, 2.0],
+            reach_mm: Vec::new(),
         };
         let shown = on_plate(&state, Some(&lying));
         assert_eq!(shown.plate.size_mm, [256.0, 256.0]);
@@ -175,7 +186,12 @@ mod tests {
             ([0.0, 0.0, -1.0], [0.0, -120.0, -10.0], [60.0, 0.0, 0.0]),
             ([-1.0, 0.0, 0.0], [0.0, 0.0, -60.0], [10.0, 120.0, 0.0]),
         ] {
-            let lying = Lying { up, min_mm, max_mm };
+            let lying = Lying {
+                up,
+                min_mm,
+                max_mm,
+                reach_mm: Vec::new(),
+            };
             let pose = on_plate(&state, Some(&lying)).pose.unwrap();
             let (low, high) = pose.box_of(modeled.0, modeled.1);
             let size = lying.size_mm();
@@ -199,11 +215,32 @@ mod tests {
             up: [0.0, 0.0, 1.0],
             min_mm: [0.0, 0.0, 0.0],
             max_mm: [250.0, 200.0, 4.0],
+            reach_mm: Vec::new(),
         };
         let pose = on_plate(&state, Some(&lying)).pose.unwrap();
-        let [x, y] = placement(&target, Some(lying.size_mm())).plate_center_mm;
+        let [x, y] = placement(&target, Some(&lying)).plate_center_mm;
         assert_eq!(pose.move_mm, [x - 125.0, y - 100.0, 0.0]);
         assert!(pose.move_mm[1] >= 28.0, "it lies on the cutter's zone");
+    }
+
+    /// ACW-281: what fits only on the slant is shown like that, over the
+    /// middle of the plate, as the file for the slicer lays it.
+    #[test]
+    fn a_long_part_shows_on_the_slant() {
+        let state = model();
+        let lying = Lying {
+            up: [0.0, 0.0, 1.0],
+            min_mm: [-20.0, 5.0, 0.0],
+            max_mm: [257.0, 85.2, 93.2],
+            reach_mm: Vec::new(),
+        };
+        let pose = on_plate(&state, Some(&lying)).pose.unwrap();
+        let (low, high) = pose.box_of(lying.min_mm, lying.max_mm);
+        for axis in 0..2 {
+            let (long, middle) = (high[axis] - low[axis], (high[axis] + low[axis]) / 2.0);
+            assert!((long - 252.578).abs() < 1e-2, "{low:?} {high:?}");
+            assert!((middle - 128.0).abs() < 1e-9, "{low:?} {high:?}");
+        }
     }
 
     #[test]

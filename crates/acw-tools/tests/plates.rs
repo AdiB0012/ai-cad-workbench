@@ -31,8 +31,9 @@ const PLA: &str = "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla";
 const PETG: &str = "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg";
 
 /// A stand-in for the worker. A part is as long as its circle is wide, half
-/// as wide when its id starts with `bar`, and as high as its extrude. One
-/// whose id starts with `hook` hangs over. It keeps each plate it is asked to
+/// as wide when its id starts with `bar` and 80 mm wide when it starts with
+/// `beam`, and as high as its extrude. One whose id starts with `hook` hangs
+/// over. It keeps each plate it is asked to
 /// write.
 #[derive(Clone, Default)]
 struct Worker {
@@ -57,7 +58,11 @@ impl Geometry for Worker {
         }
         let number = |at: &str| request.pointer(at).and_then(Value::as_f64).unwrap();
         let x = number("/features/0/entities/0/circle/d_mm");
-        let y = if part.starts_with("bar") { x / 2.0 } else { x };
+        let y = match part {
+            _ if part.starts_with("bar") => x / 2.0,
+            _ if part.starts_with("beam") => 80.0,
+            _ => x,
+        };
         let z = number("/features/1/distance_mm");
         if z > 900.0 {
             return Err(ToolError::new(ErrorCode::KernelFailed, "it fails").at_feature("body"));
@@ -425,6 +430,56 @@ fn a_part_too_large_for_the_plate_is_left_over() {
             format!("{part} fits no plate of its printer as it lies")
         );
     }
+}
+
+/// ACW-281 (F-802): what fits its plate only on the slant gets a plate to
+/// itself, in the middle and turned, by arranging and by hand.
+#[test]
+fn a_part_longer_than_the_plate_lies_on_the_slant() {
+    let (mut path, worker) = project(&[("beam", 277.0, 20.0), ("cube", 40.0, 40.0)]);
+    let answer = arrange(&mut path, &[("beam", 2), ("cube", 1)]);
+    assert_eq!(answer.measure["left"], json!([]));
+    assert!(answer.warnings.is_empty(), "{:?}", answer.warnings);
+    assert_eq!(
+        on_plates(&path),
+        [
+            (1, vec!["cube 1".to_owned()]),
+            (2, vec!["beam 1".to_owned()]),
+            (3, vec!["beam 2".to_owned()]),
+        ]
+    );
+    let lies = |path: &CommandPath, plate: usize| {
+        let piece = &model(path).plates().0[plate].pieces[0];
+        (piece.x_mm, piece.y_mm, piece.turn_deg)
+    };
+    assert_eq!(lies(&path, 1), (128.0, 128.0, 45));
+    assert!(whys(&now(&mut path)).iter().all(Vec::is_empty));
+
+    // The file holds it turned, and no slicer moves it.
+    let file = done(&mut path, "export_plate", json!({ "plate": 2 }));
+    assert_eq!(file.measure.get("slicer_move_mm"), None);
+    let written = worker.written.lock().unwrap().pop().unwrap();
+    assert!(
+        written.to_string().contains(r#""turn_deg":45"#),
+        "{written}"
+    );
+
+    // By hand it goes there too, and no other way.
+    let place = |turn: Value| json!({ "place": { "part": "beam", "copy": 1, "turn_deg": turn } });
+    let took = json!({ "take_off": [{ "part": "beam", "copy": 2 }] });
+    done(&mut path, "change_plates", took);
+    let added = done(
+        &mut path,
+        "change_plates",
+        json!({ "place": { "part": "beam" } }),
+    );
+    assert_eq!(added.measure["placed"]["turn_deg"], 45);
+    assert_eq!(added.measure["placed"]["at_mm"], json!([128.0, 128.0]));
+    let (_, why) = refused(&mut path, "change_plates", place(json!(0)));
+    assert!(why.contains("beam"), "{why}");
+    // The other way round, it is clear as well.
+    let turned = done(&mut path, "change_plates", place(json!(135)));
+    assert_eq!(turned.measure["placed"]["turn_deg"], 135);
 }
 
 /// Arranging goes round a locked plate, and nothing changes on it by hand.

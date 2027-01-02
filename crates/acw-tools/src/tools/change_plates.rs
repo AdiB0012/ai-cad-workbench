@@ -41,9 +41,10 @@ pub struct PlacePiece {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_mm: Option<[f64; 2]>,
     /// Turned about Z from the way the part lies, counter-clockwise from
-    /// above: 0, 90, 180 or 270. Default: as it is.
+    /// above, in whole degrees. Default: as it is; for one more piece, as the
+    /// part fits the plate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 0, max = 270))]
+    #[schemars(range(min = 0, max = 359))]
     pub turn_deg: Option<u16>,
 }
 
@@ -119,9 +120,10 @@ impl Validate for ChangePlatesInput {
             }
             if place
                 .turn_deg
-                .is_some_and(|turn| !matches!(turn, 0 | 90 | 180 | 270))
+                .is_some_and(|turn| turn > plates::MAX_TURN_DEG)
             {
-                return Err(Problem::new("place.turn_deg", "0, 90, 180 or 270"));
+                let most = plates::MAX_TURN_DEG;
+                return Err(Problem::new("place.turn_deg", format!("0 to {most}")));
             }
         }
         if let Some(lock) = &self.lock {

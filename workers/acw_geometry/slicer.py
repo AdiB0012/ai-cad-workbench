@@ -31,11 +31,13 @@ MAX_PIECES = 300
 
 def print_layout(value: object) -> dict[str, Any]:
     """The checked `print` field: `plate_center_mm`, two finite numbers in
-    millimetres, and `metadata`, names to text. Raises `ValueError` with the
-    reason otherwise."""
-    if not isinstance(value, dict) or set(value) != {"plate_center_mm", "metadata"}:
-        raise ValueError("print takes plate_center_mm and metadata")
+    millimetres, `metadata`, names to text, and `turn_deg`, 0 when it is left
+    out. Raises `ValueError` with the reason otherwise."""
+    if not isinstance(value, dict) \
+            or set(value) | {"turn_deg"} != {"plate_center_mm", "metadata", "turn_deg"}:
+        raise ValueError("print takes plate_center_mm and metadata, and may take turn_deg")
     return {"plate_center_mm": _point(value["plate_center_mm"], "print.plate_center_mm"),
+            "turn_deg": _turn(value.get("turn_deg", 0), "print.turn_deg"),
             "metadata": _metadata(value["metadata"], "print.metadata")}
 
 
@@ -45,6 +47,13 @@ def _point(value: object, field: str) -> list[float]:
             for n in value):
         raise ValueError(f"{field} is two finite numbers")
     return [float(n) for n in value]
+
+
+def _turn(value: object, field: str) -> int:
+    """How far something is turned about Z, in whole degrees."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 360:
+        raise ValueError(f"{field} is a whole number from 0 to 359")
+    return value
 
 
 def _is_text(value: object) -> bool:
@@ -92,7 +101,7 @@ def plate_request(params: object) -> None:
     """Raises `ValueError` with the reason unless `params` are those of an
     `export_plate`, as far as they concern the plate: `parts`, each part once
     with a `name` and its `pieces`, and `metadata`. A piece has a `center_mm`
-    and is turned by `turn_deg`, a quarter turn or several. With a `cut`, an
+    and is turned by `turn_deg`, in whole degrees. With a `cut`, an
     entry is a block of the part, so the part may be there for each of its
     blocks. With `supports`, true or false, an entry says whether its pieces
     get them, and then each entry does."""
@@ -125,8 +134,6 @@ def plate_request(params: object) -> None:
             if not isinstance(piece, dict) or set(piece) != {"center_mm", "turn_deg"}:
                 raise ValueError(f"{field} takes center_mm and turn_deg")
             _point(piece["center_mm"], f"{field}.center_mm")
-            turn = piece["turn_deg"]
-            if isinstance(turn, bool) or turn not in (0, 90, 180, 270):
-                raise ValueError(f"{field}.turn_deg is 0, 90, 180 or 270")
+            _turn(piece["turn_deg"], f"{field}.turn_deg")
     if count > MAX_PIECES:
         raise ValueError(f"a plate holds at most {MAX_PIECES} pieces")

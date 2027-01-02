@@ -63,7 +63,8 @@ pub struct OpenedInSlicer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<SlicerSettings>,
     /// true when the user accepted a warning that needs it, such as an
-    /// overhang: turn supports on in the slicer (F-900). Left out otherwise.
+    /// overhang, or prints the part with supports and it has a place for
+    /// them: turn supports on in the slicer (F-900). Left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports: Option<bool>,
     /// With `supports`: the threshold angle to set there. What leaves small
@@ -76,6 +77,10 @@ pub struct OpenedInSlicer {
     /// plate. Left out when it lies there already.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slicer_move_mm: Option<[f64; 2]>,
+    /// How far the part is turned about Z in the file, counter-clockwise from
+    /// above, since it fits the plate only like that. Left out when it is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_deg: Option<u16>,
 }
 
 /// Opens the file `exported` names in `slicer`, and says so in the answer.

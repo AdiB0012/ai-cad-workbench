@@ -157,13 +157,15 @@ pub struct Facts<'a> {
 pub struct Lifecycle {
     pub status: Status,
     /// The checks of this version that failed against the part's target.
-    /// Each holds the part at Modeled (AD-17) and cannot be accepted.
+    /// Each holds the part at Modeled (AD-17). Only supports answer one: of a
+    /// place that starts in mid-air, on a part printed with them.
     pub failures: usize,
     /// The warnings of this version against the part's target that nobody
     /// accepted. Each holds the part at Modeled too (AD-17).
     pub warnings: usize,
-    /// The warnings of this version the user accepted for the part's
-    /// target. They hold nothing.
+    /// The findings of this version the user answered for: the warnings they
+    /// accepted for the part's target, and what supports hold on a part they
+    /// print with them (F-900). They hold nothing back.
     pub accepted: usize,
     /// The part has features but does not rebuild, so it is Planned.
     pub failed: bool,
