@@ -32,6 +32,8 @@ among those. Each holds:
 - `face`, the name of the flat face that lies on the plate, when one does;
 - `size_mm`, the box of the turned part, and `contact_mm2`, how much of the
   part lies flat on the plate;
+- `reach_mm`, how far it reaches over the plate each way round (`reach.py`),
+  when a side of that box along the plate is over `LONG_MM`;
 - `foot_mm`, how wide that contact is at its narrowest: the short side of
   the rectangle with the same area and the same resistance to tipping, its
   least second moment. A strip is as narrow as it looks, and feet that stand
@@ -68,6 +70,7 @@ from acw_geometry import bounds
 from acw_geometry.flat import plane_of
 from acw_geometry.freeform import area_of, volume_of
 from acw_geometry.naming import Names
+from acw_geometry.reach import LONG_MM, reach_of
 from acw_geometry.rebuild import SAME_FACING_RAD, Body, Replay, _angle
 from acw_geometry.roofs import Hang, needing_support, roofs_of
 from acw_geometry.sketch import outward_normal
@@ -543,6 +546,9 @@ def _measured(surface: _Surface, up: Vec, axis: str | None, seat: _Seat, size: S
         "support_mm3": _rounded(_support(surface, up, down, propped, lowest)),
         "rough_share": _rounded(float((surface.areas * rough).sum()) / total) if total else 0.0,
     }
+    if max(size[0], size[1]) > LONG_MM:
+        entry["reach_mm"] = reach_of([(surface.skin.points, surface.skin.deflection_mm)],
+                                     rotation(up))
     if axis is not None:
         entry["axis"] = axis
     if seat.face is not None:

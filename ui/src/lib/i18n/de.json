@@ -4347,7 +4347,7 @@
   "lifecycle.failures": "{count} Fehler",
   "lifecycle.warning": "1 Warnung",
   "lifecycle.warnings": "{count} Warnungen",
-  "lifecycle.warnings.title": "Befunde der Prüfungen halten das Teil bei Modelliert, bis sie behoben oder, bei einer Warnung, akzeptiert sind.",
+  "lifecycle.warnings.title": "Befunde der Prüfungen halten das Teil bei Modelliert, bis Sie sie beheben, eine Warnung akzeptieren oder sagen, dass Sie das Teil mit den Stützen drucken, die sie halten.",
   "lifecycle.warnings.printed.title": "Befunde der Prüfungen sind offen. Der Druck gilt, aber beheben Sie sie, bevor Sie erneut drucken.",
   "lifecycle.accepted": "{count} akzeptiert",
   "lifecycle.accepted.title": "Sie haben einen Befund der Prüfungen akzeptiert oder drucken das Teil mit Stützen, die ihn halten: Er hält das Teil nicht mehr auf.",

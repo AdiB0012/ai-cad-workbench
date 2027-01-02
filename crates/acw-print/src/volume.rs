@@ -237,8 +237,9 @@ impl Usable {
     }
 
     /// The turn about Z that gives a part a place in the middle of the bed:
-    /// none or a quarter turn if that does, else the one that leaves the most
-    /// room to the edge. It stays [`ZONE_APART_MM`] off a zone, or a hair where
+    /// none or one by quarters if that does, else the one that leaves the most
+    /// room to the edge. Half a turn more takes the same room, but puts other
+    /// corners of the part over the zones. It stays [`ZONE_APART_MM`] off a zone, or a hair where
     /// no turn leaves that.
     fn turn_in_the_middle(&self, outline: &Outline) -> Option<u16> {
         [ZONE_APART_MM, HAIR_MM].into_iter().find_map(|apart| {
@@ -246,9 +247,10 @@ impl Usable {
                 let piece = Piece::of(&outline.turned(turn), false);
                 self.room_in_the_middle(&piece, apart)
             };
-            let straight = [0, 90].into_iter().find(|turn| room(*turn).is_some());
+            let mut quarters = [0, 90, 180, 270].into_iter();
+            let straight = quarters.find(|turn| room(*turn).is_some());
             straight.or_else(|| {
-                let found = (1..180).filter_map(|turn| Some((room(turn)?, turn)));
+                let found = (1..360).filter_map(|turn| Some((room(turn)?, turn)));
                 let best = found.min_by_key(|(room, turn)| (-room, *turn))?;
                 Some(best.1)
             })
@@ -808,6 +810,32 @@ mod tests {
         ];
         let fit = closed.fit_turned(&boxed(320.0, 10.0), 10.0);
         assert_eq!(fit.verdict, VolumeVerdict::TooBig);
+    }
+
+    #[test]
+    fn half_a_turn_more_may_clear_a_zone() {
+        // A wide part that leaves one corner of its box free, which only
+        // turned by 355 degrees lies over the cutter.
+        let corners = [
+            [239.0, 257.8],
+            [274.1, 25.8],
+            [195.1, 13.1],
+            [8.8, 240.5],
+            [56.9, 82.1],
+            [196.3, 259.1],
+        ];
+        let about = |sign: f64| {
+            let points = corners.map(|[x, y]| [sign * x, sign * y]);
+            let ends = |end: fn(f64, f64) -> f64, from: f64| {
+                [0, 1].map(|i| points.iter().map(|p| p[i]).fold(from, end))
+            };
+            let (low, high) = (ends(f64::min, f64::MAX), ends(f64::max, f64::MIN));
+            let outline = Outline::of_box(low, high).reaching(&reach(&points));
+            let fit = p1s().fit_turned(&outline, 10.0);
+            (fit.verdict, fit.turn_deg)
+        };
+        assert_eq!(about(1.0), (VolumeVerdict::Fits, 355));
+        assert_eq!(about(-1.0), (VolumeVerdict::Fits, 175));
     }
 
     #[test]

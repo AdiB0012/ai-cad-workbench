@@ -370,32 +370,59 @@ fn twelve_parts_of_a_car_lie_on_plates_as_the_file_has_them() {
     run.stop();
 }
 
+/// The outline of a part with these corners.
+fn lines(corners: &[[f64; 2]]) -> Value {
+    let next = corners.iter().cycle().skip(1);
+    let lines = corners.iter().zip(next).enumerate();
+    lines
+        .map(|(n, (from, to))| {
+            json!({ "id": format!("l{n}"), "line": { "from_mm": from, "to_mm": to } })
+        })
+        .collect()
+}
+
+/// That `file` holds one piece, where the window shows it: at `rect`. The
+/// window shows a turned piece a little larger than it is, by how far a mesh
+/// may lie off the part's surface.
+fn holds_it_there(file: &Path, rect: &Rect) {
+    let there = in_file(file);
+    assert_eq!(there.len(), 1);
+    for (now, shown) in there[0].iter().zip(rect) {
+        let more = [now[0] - shown[0], shown[1] - now[1]];
+        let close = more.iter().all(|mm| (-NOISE_MM..MESH_MM).contains(mm));
+        assert!(close, "{there:?} is not {rect:?}");
+    }
+}
+
 /// ACW-281 (F-802): a beam longer than the plate passes its checks, since it
 /// fits on the slant. It gets a plate to itself, and its files hold it as the
 /// window shows it. A longer one with slender ends fits by its outline, where
-/// its box does not.
+/// its box does not. A small one the user turns by hand is where the window
+/// shows it too.
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_part_longer_than_the_plate_lies_on_the_slant_in_its_files() {
     let dir = tempfile::tempdir().unwrap();
     let run = window::start(dir.path(), None);
     part(&run, "beam", rect(277.0, 80.2), 20.0);
-    part(&run, "clip", rect(30.0, 20.0), 5.0);
     let corners = [
-        (-165.0, -3.0),
-        (0.0, -30.0),
-        (165.0, -3.0),
-        (165.0, 3.0),
-        (0.0, 30.0),
-        (-165.0, 3.0),
+        [-165.0, -3.0],
+        [0.0, -30.0],
+        [165.0, -3.0],
+        [165.0, 3.0],
+        [0.0, 30.0],
+        [-165.0, 3.0],
     ];
-    let lines: Vec<Value> = (0..6)
-        .map(|n| {
-            let (from, to) = (corners[n], corners[(n + 1) % 6]);
-            json!({ "id": format!("l{n}"), "line": { "from_mm": [from.0, from.1], "to_mm": [to.0, to.1] } })
-        })
-        .collect();
-    part(&run, "blade", json!(lines), 4.0);
+    part(&run, "blade", lines(&corners), 4.0);
+    let corners = [
+        [0.0, 0.0],
+        [90.0, 0.0],
+        [90.0, 20.0],
+        [20.0, 20.0],
+        [20.0, 90.0],
+        [0.0, 90.0],
+    ];
+    part(&run, "elbow", lines(&corners), 5.0);
 
     let laid = arrange(&run, 3);
     let all = laid.as_array().unwrap();
@@ -420,16 +447,19 @@ fn a_part_longer_than_the_plate_lies_on_the_slant_in_its_files() {
         let own = for_slicer(&run, "export_slicer_3mf", json!({ "part": name }));
         assert_eq!(own["turn_deg"].as_u64(), Some(turn), "{own}");
         for file in [export(&run, plate), written(&run, &own)] {
-            let there = in_file(&file);
-            assert_eq!(there.len(), 1);
-            // The window shows it a little larger than it is: by how far a
-            // mesh may lie off the part's surface.
-            for (now, shown) in there[0].iter().zip(&rect) {
-                let more = [now[0] - shown[0], shown[1] - now[1]];
-                let close = more.iter().all(|mm| (-NOISE_MM..MESH_MM).contains(mm));
-                assert!(close, "{name}: {there:?} is not {rect:?}");
-            }
+            holds_it_there(&file, &rect);
         }
     }
+
+    let of_elbow = |p: &&Value| p["pieces"][0]["part"] == "elbow";
+    let number = all.iter().find(of_elbow).unwrap()["number"].clone();
+    run.edit(
+        "change_plates",
+        json!({ "place": { "part": "elbow", "copy": 1, "plate": number, "turn_deg": 45 } }),
+    );
+    let now = plates(&run)["plates"].clone();
+    let plate = now.as_array().unwrap().iter().find(of_elbow).unwrap();
+    assert_eq!(plate["pieces"][0]["turn_deg"], 45);
+    holds_it_there(&export(&run, plate), &shown(plate).remove(0).1);
     run.stop();
 }

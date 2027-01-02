@@ -15,8 +15,9 @@ from collections.abc import Sequence
 import numpy as np
 from numpy.typing import NDArray
 
-# A part whose sides along the plate are all shorter fits every printer as it
-# lies, so nobody asks. The smallest plates are 120 mm wide.
+# A way to lie whose sides along the plate are all shorter fits every printer
+# straight, so `orient.py` leaves its reach out. The smallest plates are 120 mm
+# wide.
 LONG_MM = 100.0
 
 # How many digits of a reach are kept, in mm.

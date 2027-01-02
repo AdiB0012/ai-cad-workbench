@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 
 from acw_geometry import mesh, rebuild
-from acw_geometry.reach import LONG_MM
 from acw_geometry.rebuild import rebuild_part
 from test_checks import outline
 from test_orient import lying
@@ -59,14 +58,19 @@ def test_the_reach_is_that_of_the_part_as_it_lies() -> None:
                           (180, -box["min"][0]), (270, -box["min"][1])):
             assert result["reach_mm"][deg] == pytest.approx(side, abs=0.25)
             assert result["reach_mm"][deg] >= side
-    # Stood on its end, nothing of it is long.
-    assert "reach_mm" not in rebuild_part(lying(wedge, up="+Y"))
 
 
-def test_only_a_long_part_has_one() -> None:
-    assert "reach_mm" not in rebuild_part(part(*bar(LONG_MM, LONG_MM)))
-    assert "reach_mm" in rebuild_part(part(*bar(20.0, LONG_MM + 1.0)))
-    # One that cannot lie as it was laid has no place on a plate.
+def test_a_small_part_has_one_too() -> None:
+    # The user may turn it on its plate by any angle. An L of 90 x 90 mm with
+    # arms of 20 mm: turned by 45 degrees its corner points down, and nothing
+    # is where its box has the corner at the top.
+    corners = [(0.0, 0.0), (90.0, 0.0), (90.0, 20.0), (20.0, 20.0), (20.0, 90.0), (0.0, 90.0)]
+    reach = rebuild_part(part(sketch("s", outline("e", corners)), extrude("elbow", "s", 6.0)))["reach_mm"]
+    assert reach[45] == pytest.approx(110.0 / math.sqrt(2), abs=0.15)
+    assert reach[225] == pytest.approx(0.0, abs=0.15)
+
+
+def test_a_part_that_cannot_lie_as_it_was_laid_has_no_place_on_a_plate() -> None:
     lost = rebuild_part(lying(bar(150.0, 20.0), face="nothing.end"))
     assert "lost" in lost["orientation"] and "reach_mm" not in lost
 

@@ -150,7 +150,7 @@ from acw_geometry.naming import (
 )
 from acw_geometry.packing import pack, packed_class, unpack
 from acw_geometry.placing import frames
-from acw_geometry.reach import LONG_MM, reach_of
+from acw_geometry.reach import reach_of
 from acw_geometry.sketch import (
     SQUARE_RAD,
     Frame,
@@ -4098,16 +4098,10 @@ def _mesh(name: str, body: Body, folder: Path, made: dict[str, Mesh]) -> dict[st
 
 def _reach(state: Replay, result: dict[str, Any], made: dict[str, Mesh]) -> list[float] | None:
     """How far the part of `result` reaches over the plate each way round, as
-    it lies, when it is long enough for that to count (F-802). `made` holds the
-    meshes there are already. A body that does not mesh leaves the part
-    without, and then its box counts."""
+    it lies (F-802). `made` holds the meshes there are already. A body that
+    does not mesh leaves the part without, and then its box counts."""
     lies = result.get("orientation", {"up": (0.0, 0.0, 1.0)})
     if "up" not in lies or not state.bodies:
-        return None
-    boxes = [lies["bbox_mm"]] if "bbox_mm" in lies else \
-        [body["bbox_mm"] for body in result["bodies"].values()]
-    if all(max(box["max"][i] for box in boxes) - min(box["min"][i] for box in boxes) <= LONG_MM
-           for i in (0, 1)):
         return None
     # orient.py builds on this module.
     from acw_geometry.orient import rotation  # noqa: PLC0415
@@ -4164,8 +4158,8 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     With an `orientation`, the result says beside the bodies as modeled how
     the part prints: which way is up and the box of the turned part, or why
     it cannot lie that way, which stops no rebuild (F-506). `reach_mm` says
-    of a long part how far it reaches over the plate each way round, as it
-    lies (F-802, `reach.py`).
+    how far the part reaches over the plate each way round, as it lies
+    (F-802, `reach.py`).
 
     With a `cut`, the result describes the block it asks for in place of the
     part: the bodies as they lie on the plate, and nothing beside them

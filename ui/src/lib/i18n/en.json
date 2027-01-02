@@ -4347,7 +4347,7 @@
   "lifecycle.failures": "{count} failures",
   "lifecycle.warning": "1 warning",
   "lifecycle.warnings": "{count} warnings",
-  "lifecycle.warnings.title": "Check findings hold the part at Modeled until they are fixed or, for a warning, accepted.",
+  "lifecycle.warnings.title": "Check findings hold the part at Modeled until you fix them, accept a warning, or say that you print the part with the supports that hold them.",
   "lifecycle.warnings.printed.title": "Check findings are open. The print stands, but fix them before you print again.",
   "lifecycle.accepted": "{count} accepted",
   "lifecycle.accepted.title": "You accepted what a check found, or print the part with supports that hold it, so it no longer holds the part back.",
