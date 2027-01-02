@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use acw_app::commands::Bench;
 use acw_app::startup::StartClock;
+use acw_app::workbench::{Failure, Workbench};
 use acw_app::{Options, Shell};
 use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
@@ -300,18 +301,23 @@ fn a_click_selects_while_a_command_holds_the_workbench() {
     invoke_with(&window, "project_open", plate).unwrap();
     while next(&rx)["set"]["meshes"][0]["state"] != "failed" {}
 
-    let bench = app.state::<Bench>().inner().clone();
-    let (holds, held) = mpsc::channel();
-    let (let_go, waits) = mpsc::channel();
-    let handle = app.handle().clone();
-    let command = std::thread::spawn(move || {
-        bench.change(&handle, |wb, _| {
-            holds.send(()).unwrap();
-            waits.recv().unwrap();
-            wb.close()
-        })
-    });
-    held.recv().unwrap();
+    // Holds the workbench until the sender says so, then does `last`.
+    let hold = |last: fn(&mut Workbench) -> Result<(), Failure>| {
+        let bench = app.state::<Bench>().inner().clone();
+        let (holds, held) = mpsc::channel();
+        let (let_go, waits) = mpsc::channel::<()>();
+        let handle = app.handle().clone();
+        let command = std::thread::spawn(move || {
+            bench.change(&handle, |wb, _| {
+                holds.send(()).unwrap();
+                waits.recv().unwrap();
+                last(wb)
+            })
+        });
+        held.recv().unwrap();
+        (let_go, command)
+    };
+    let (let_go, command) = hold(|_| Ok(()));
     let before = invoke(&window, "project_snapshot").unwrap();
     assert_eq!(before["slices"]["selection"], json!([]));
     // Each of these would wait for the command's end, which never comes here.
@@ -330,9 +336,17 @@ fn a_click_selects_while_a_command_holds_the_workbench() {
     let clicked = click().unwrap();
     assert_eq!(next(&rx)["revision"], clicked["revision"]);
 
+    // The command knew nothing of the click, which stays.
     let_go.send(()).unwrap();
     command.join().unwrap().unwrap();
-    // What was selected goes with its project.
+    let now = invoke(&window, "project_snapshot").unwrap();
+    assert_eq!(now["slices"]["selection"], plate);
+
+    // What was selected goes with its project, also when it was clicked
+    // while that closed.
+    let (let_go, command) = hold(Workbench::close);
+    let_go.send(()).unwrap();
+    command.join().unwrap().unwrap();
     let closed = next(&rx);
     assert_eq!(closed["base"], clicked["revision"]);
     assert!(closed["set"]["project"].is_null());

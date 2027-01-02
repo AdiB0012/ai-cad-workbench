@@ -294,7 +294,7 @@ impl Gate {
         left_out: &BTreeSet<String>,
     ) -> AssemblyOrder {
         match self.looking(state, left_out) {
-            Err(waits) => waits,
+            Err(waits) => *waits,
             Ok(mut looking) => {
                 self.look_on(&mut looking, &Trouble::default());
                 let order = looking.order.clone();
@@ -317,7 +317,7 @@ impl Gate {
             .collisions(state, clearance_mm, None, false)
             .waiting_parts;
         let mut order = match self.looking(state, &left_out) {
-            Err(waits) => waits,
+            Err(waits) => *waits,
             Ok(looking) => self.look_through(looking),
         };
         if order.waits {
@@ -470,15 +470,15 @@ impl Gate {
         &mut self,
         state: &ProjectState,
         left_out: &BTreeSet<String>,
-    ) -> Result<Looking, AssemblyOrder> {
+    ) -> Result<Looking, Box<AssemblyOrder>> {
         let collisions = self.collisions(state, state.clearance_mm(), None, false);
         let wanted = self.wanted_pairs(state, None, None, Run::Kept);
         if collisions.waiting_count > 0 || !wanted.waiting_parts.is_subset(left_out) {
-            return Err(AssemblyOrder {
+            return Err(Box::new(AssemblyOrder {
                 not_looked_at: wanted.not_compared,
                 waits: true,
                 ..AssemblyOrder::default()
-            });
+            }));
         }
         let overlaps: Vec<(&Side, &Side)> = (collisions.findings.iter())
             .filter(|found| matches!(found.how, Meets::Overlap { .. }))
