@@ -40,7 +40,8 @@
 //!
 //! A finding never blocks a commit; only a failed rebuild does (AD-17). It
 //! holds the part's status until the user accepts it, which only a warning
-//! allows: [`acceptance`].
+//! allows ([`acceptance`]), or prints the part with the supports that hold it
+//! ([`Check::held_by_supports`]).
 
 pub mod acceptance;
 pub mod apart;

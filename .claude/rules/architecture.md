@@ -25,7 +25,7 @@ From spec section 8 and `docs/architecture.md`. Breaking one of these needs a ne
 12. Before adding a crate, process or outside dependency that the architecture doesn't name, say why.
 13. A part's version is its geometry hash. Lifecycle status and outdated prints are derived from it, never stored (AD-14).
 14. One writer at a time: the UI, the agent and MCP clients change the model through one command queue and one staged workspace (AD-16).
-15. Only a failed rebuild blocks a commit. A check finding holds the lifecycle status until the user accepts it, and only a warning can be accepted (AD-17).
+15. Only a failed rebuild blocks a commit. A check finding holds the lifecycle status until the user answers for it: they accept a warning, or print the part with the supports that hold it. No other failure can be accepted (AD-17).
 16. The model never marks its own work as done. Verify runs in the core on the plan's assertions (AD-18).
 17. Leave the hooks for later releases that `docs/architecture.md`, "Hooks R1 must leave for later" lists.
 
