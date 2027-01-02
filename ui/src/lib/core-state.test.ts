@@ -463,6 +463,33 @@ describe('core state', () => {
     expect(state.chat.messages[0]?.selection).toMatchObject([{ part: 'motor_mount' }]);
   });
 
+  it('keeps a click after Send out of the message, also while that waits (F-110, F-200)', async () => {
+    const core = createMockCore(undefined, undefined, undefined, 'Mock model');
+    const state = new CoreState(core);
+    await state.start();
+    await state.run('project_open', { folder: '/projects/gearbox' });
+    await state.selectTarget({ part: { part: 'motor_mount' } }, false);
+    const letGo = core.hold('problem_dismiss');
+    const waiting = state.dismissLastRun();
+    const sending = state.sendMessage('Make it stiffer.');
+    const clearing = state.clearSelection();
+    await vi.waitFor(() => expect(core.calls.at(-1)?.command).toBe('problem_dismiss'));
+    letGo();
+    await Promise.all([waiting, sending, clearing]);
+    expect(core.calls.slice(-2).map((call) => call.command)).toEqual(['chat_send', 'selection_clear']);
+    expect(state.chat.messages[0]?.selection).toMatchObject([{ part: 'motor_mount' }]);
+    expect(state.selectedRefs).toEqual([]);
+
+    // An Allow runs the call that waited, which can take a minute.
+    const call = core.hold('chat_confirm');
+    const allowing = state.confirmCall(true);
+    await vi.waitFor(() => expect(core.calls.at(-1)?.command).toBe('chat_confirm'));
+    expect(await state.selectTarget({ part: { part: 'motor_mount' } }, false)).toBe(true);
+    expect(state.telling).toBe('sent');
+    call();
+    await allowing;
+  });
+
   it('exports a part, keeps the answer until the model changes, and shows a failed command', async () => {
     const mock = createMockCore();
     // Every command waits for `gate`, as an export waits for the worker.

@@ -246,13 +246,13 @@ def test_only_a_wide_face_without_a_mesh_keeps_a_part_from_being_looked_at(
     two lofts nearly meet. What is narrower than what counts is no reason to
     say nothing. For a wider one, the answer says which face it is, and of
     which of the two parts."""
-    wedge = outline([(0, 0), (40, 0), (40, 0.3), (0, 8)], 30)
+    wedge = outline([(0, 0), (40, 0), (40, 0.1), (0, 8)], 30)
     above = at(z=40.0)
     whole = stops(wedge, wedge, above, Z)
     assert whole == (True, False)
-    missing = 0.3
+    missing = 0.1
     monkeypatch.setattr("acw_geometry.apart._triangles", lambda face: (
-        None if abs(_width(face) - 2 * missing * 30 / (2 * (missing + 30))) < 1e-6 else _triangles(face)))
+        None if abs(_width(face) - 2 * missing * 30 / (missing + 30)) < 1e-6 else _triangles(face)))
     forget()
     assert stops(wedge, wedge, above, Z) == whole
     missing = 8.0
@@ -261,12 +261,14 @@ def test_only_a_wide_face_without_a_mesh_keeps_a_part_from_being_looked_at(
     assert re.fullmatch(r"the face \S+ of hood has no mesh", failed["message"])
 
 
-def test_a_sliver_is_as_wide_as_it_is_on_the_whole() -> None:
-    """A crescent 13 mm long is 0.07 mm wide in its middle and no wider than
-    0.05 mm on the whole, however long it is."""
+def test_a_long_sliver_is_narrow_and_a_small_square_is_not() -> None:
+    """A crescent 13 mm long that is 0.07 mm wide in its middle covers no three
+    points in a row, and a square of 0.6 mm does."""
     ends = (-6.5, 0), (6.5, 0)
     arcs = [ThreePointArc(ends[0], (0, high), ends[1]) for high in (1.0, 1.07)]
-    assert 0.04 < _width(Face(Wire(arcs)).wrapped) < 0.05 < NARROW_MM
+    assert 0.08 < _width(Face(Wire(arcs)).wrapped) < 0.1 < NARROW_MM
+    square = Face(Wire.make_rect(0.6, 0.6)).wrapped
+    assert NARROW_MM < _width(square) == pytest.approx(0.6)
 
 
 def test_an_item_is_read_once_however_often_it_is_asked_about(monkeypatch: pytest.MonkeyPatch) -> None:

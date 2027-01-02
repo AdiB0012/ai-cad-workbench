@@ -24,7 +24,7 @@ other begins. What covers fewer than `SPOTS` points in a row does not count:
 two things that slide along each other, a press fit or a lip of up to 0.4 mm
 are no obstacle, and one that is 0.6 mm wide always is. A mesh strays from
 its surface by at most 0.1 mm, which the same rule takes in, and so it does a
-face that narrow which the kernel finds no triangles for, as the sliver where
+face that small which the kernel finds no triangles for, as the sliver where
 two lofts nearly meet.
 
 A snap hook bends out of the way, so its arm stops nothing, and nor does the
@@ -199,12 +199,12 @@ def _triangles(face: TopoDS_Face) -> Array | None:
 
 
 def _width(face: TopoDS_Face) -> float:
-    """How wide `face` is on the whole: that of a strip as large and as long
-    round."""
+    """How wide `face` is at most, on the whole: as a square or a disc that is
+    as large for how long it is round. A long strip is half as wide."""
     inside, around = GProp_GProps(), GProp_GProps()
     BRepGProp.SurfaceProperties_s(face, inside)
     BRepGProp.LinearProperties_s(face, around)
-    return 2.0 * inside.Mass() / around.Mass() if around.Mass() > 0 else 0.0
+    return 4.0 * inside.Mass() / around.Mass() if around.Mass() > 0 else 0.0
 
 
 def _things(part: dict[str, Any]) -> list[_Thing]:
