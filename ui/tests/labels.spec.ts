@@ -219,8 +219,9 @@ test('a finding has one sign, however many faces it names, and it stands where t
   await check(['base.end']);
   await expect(signs(page)).toHaveCount(2);
   const wall = page.locator('.label.sign:not([title*="Overhang"])');
-  // From every side one of its faces is in sight, and so is its sign.
-  for (const key of ['1', '2', '3', '4']) {
+  // Isometric, from the front, the back and the left: one of its faces is in
+  // sight each time, and so is its sign. On the right stands the gear.
+  for (const key of ['0', '1', '4', '6']) {
     await page.keyboard.press(key);
     await expect(wall).toBeVisible();
   }

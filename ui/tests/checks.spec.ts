@@ -300,13 +300,16 @@ test('a warning can be accepted with a reason, and the part goes on to the slice
 test('a part the user prints with supports keeps only what supports do not solve', async ({ page }, info) => {
   const { errors } = await open(page);
   await openGearbox(page);
-  await page.evaluate(() =>
-    window.__acwMockCore?.checkAs('motor_mount', [
-      { check: 'overhang', status: 'warn', angle_deg: 62, limit_deg: 45, faces: ['base.side[front]'] },
-      { check: 'island', status: 'fail', count: 1, faces: ['base.end'] },
-      { check: 'min_wall', status: 'warn', value_mm: 0.6, limit_mm: 0.84, faces: ['base.side[left]'] },
-    ]),
-  );
+  await page.evaluate(async () => {
+    const core = window.__acwMockCore!;
+    const { results } = (await core.invoke('project_snapshot')).slices.checks!.find((row) => row.part === 'motor_mount')!;
+    const found = [
+      { check: 'overhang' as const, status: 'warn' as const, angle_deg: 62, limit_deg: 45, faces: ['base.side[front]'] },
+      { check: 'island' as const, status: 'fail' as const, count: 1, faces: ['base.end'] },
+      { check: 'min_wall' as const, status: 'warn' as const, value_mm: 0.6, limit_mm: 0.84, faces: ['base.side[left]'] },
+    ];
+    core.checkAs('motor_mount', results.map((passed) => found.find(({ check }) => check === passed.check) ?? passed));
+  });
   const mount = part(page, 'motor_mount');
   const row = (check: string) => mount.locator(`li[data-check="${check}"]`);
   const signs = page.locator('.label.sign');
