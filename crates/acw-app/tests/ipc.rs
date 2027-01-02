@@ -6,6 +6,7 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use acw_app::commands::Bench;
 use acw_app::startup::StartClock;
 use acw_app::{Options, Shell};
 use serde_json::{Value, json};
@@ -14,7 +15,7 @@ use tauri::test::{
     INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
 };
 use tauri::webview::InvokeRequest;
-use tauri::{App, Listener, WebviewWindow, WebviewWindowBuilder};
+use tauri::{App, Listener, Manager, WebviewWindow, WebviewWindowBuilder};
 
 fn app(started: Instant) -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
     let shell = Shell::new(Options::default(), StartClock::started_at(started));
@@ -220,15 +221,13 @@ fn the_fix_commands_answer_without_a_failure() {
     assert!(rx.try_recv().is_err());
 }
 
-#[test]
-fn a_part_s_meshes_are_built_after_the_open_in_a_patch_of_their_own() {
-    let (app, window) = app(Instant::now());
-    let rx = patches(&app);
-    let dir = tempfile::TempDir::new().unwrap();
-    let folder = dir.path().join("plate");
+/// A project in `dir` with one part, a round plate, that is not open yet.
+/// Answers the argument that opens it.
+fn plate_project(window: &WebviewWindow<MockRuntime>, dir: &std::path::Path) -> Value {
+    let folder = dir.join("plate");
     let folder_text = folder.to_str().unwrap();
-    invoke_with(&window, "project_create", json!({ "folder": folder_text })).unwrap();
-    invoke(&window, "project_close").unwrap();
+    invoke_with(window, "project_create", json!({ "folder": folder_text })).unwrap();
+    invoke(window, "project_close").unwrap();
     let part = json!({
         "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
         "features": [
@@ -246,9 +245,18 @@ fn a_part_s_meshes_are_built_after_the_open_in_a_patch_of_their_own() {
 "#,
     )
     .unwrap();
+    json!({ "folder": folder_text })
+}
+
+#[test]
+fn a_part_s_meshes_are_built_after_the_open_in_a_patch_of_their_own() {
+    let (app, window) = app(Instant::now());
+    let rx = patches(&app);
+    let dir = tempfile::TempDir::new().unwrap();
+    let plate = plate_project(&window, dir.path());
     while rx.try_recv().is_ok() {}
 
-    invoke_with(&window, "project_open", json!({ "folder": folder_text })).unwrap();
+    invoke_with(&window, "project_open", plate).unwrap();
     // The open answers at once; the part waits for its rebuild.
     let opened = next(&rx);
     assert_eq!(opened["set"]["meshes"][0]["state"], "building");
@@ -268,6 +276,68 @@ fn a_part_s_meshes_are_built_after_the_open_in_a_patch_of_their_own() {
     );
     // It is not tried again.
     assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+}
+
+/// ACW-282 (F-110, NF-05): a click counts while a command holds the
+/// workbench, as the assistant's Verify of a whole car does for minutes. The
+/// patches still come one after another, and the command's own keeps what was
+/// clicked meanwhile.
+#[test]
+fn a_click_selects_while_a_command_holds_the_workbench() {
+    let (app, window) = app(Instant::now());
+    let rx = patches(&app);
+    let dir = tempfile::TempDir::new().unwrap();
+    let plate = plate_project(&window, dir.path());
+    let click = || {
+        let target = json!({ "part": { "part": "plate" } });
+        invoke_with(
+            &window,
+            "selection_set",
+            json!({ "target": target, "add": false }),
+        )
+    };
+    assert_eq!(click().unwrap_err()["code"], "no_project");
+    invoke_with(&window, "project_open", plate).unwrap();
+    while next(&rx)["set"]["meshes"][0]["state"] != "failed" {}
+
+    let bench = app.state::<Bench>().inner().clone();
+    let (holds, held) = mpsc::channel();
+    let (let_go, waits) = mpsc::channel();
+    let handle = app.handle().clone();
+    let command = std::thread::spawn(move || {
+        bench.change(&handle, |wb, _| {
+            holds.send(()).unwrap();
+            waits.recv().unwrap();
+            wb.close()
+        })
+    });
+    held.recv().unwrap();
+    let before = invoke(&window, "project_snapshot").unwrap();
+    assert_eq!(before["slices"]["selection"], json!([]));
+    // Each of these would wait for the command's end, which never comes here.
+    let clicked = click().unwrap();
+    let plate = json!([{ "part": "plate", "kind": "part", "reference": null }]);
+    let shown = next(&rx);
+    assert_eq!(shown["base"], before["revision"]);
+    assert_eq!(shown["revision"], clicked["revision"]);
+    assert_eq!(shown["set"], json!({ "selection": plate }));
+    let now = invoke(&window, "project_snapshot").unwrap();
+    assert_eq!(now["slices"]["selection"], plate);
+    // The same click once more changes nothing, so nothing is sent.
+    assert_eq!(click().unwrap(), clicked);
+    invoke(&window, "selection_clear").unwrap();
+    assert_eq!(next(&rx)["set"], json!({ "selection": [] }));
+    let clicked = click().unwrap();
+    assert_eq!(next(&rx)["revision"], clicked["revision"]);
+
+    let_go.send(()).unwrap();
+    command.join().unwrap().unwrap();
+    // What was selected goes with its project.
+    let closed = next(&rx);
+    assert_eq!(closed["base"], clicked["revision"]);
+    assert!(closed["set"]["project"].is_null());
+    assert_eq!(closed["set"]["selection"], json!([]));
+    assert_eq!(click().unwrap_err()["code"], "no_project");
 }
 
 /// F-213, AC-05: the window reads the timeline by a command of its own, and

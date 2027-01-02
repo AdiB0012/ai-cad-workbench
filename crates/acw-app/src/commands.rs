@@ -37,6 +37,7 @@ use crate::problem_report::{ReportView, Reports, SavedReport, WindowInfo};
 use crate::recent::Look;
 use crate::run::Chosen;
 use crate::selection::Target;
+use crate::sent::Sent;
 use crate::settings::{LimitSettings, Panel, PanelSettings, PriceSettings, Section};
 use crate::slicing::{self, Order, Workshop};
 use crate::splitting::SplitMode;
@@ -44,8 +45,8 @@ use crate::startup::SmokeReport;
 use crate::test_piece::TestPieceView;
 use crate::turn::TurnControl;
 use crate::workbench::{
-    Applied, ChatTurn, EditCall, EditDraft, EditResult, Failure, MakeGeometry, NextCheck, Snapshot,
-    Workbench,
+    Applied, ChatTurn, EditCall, EditDraft, EditResult, Failure, MakeGeometry, NextCheck, Patch,
+    Slices, Snapshot, Workbench,
 };
 
 /// The event that carries a [`crate::workbench::Patch`] to the UI.
@@ -105,9 +106,9 @@ pub fn ui_ready<R: Runtime>(app: AppHandle<R>, shell: State<'_, Shell>) -> u64 {
 #[derive(Clone)]
 pub struct Bench {
     workbench: Arc<Mutex<Workbench>>,
-    /// The last state sent, kept apart so a snapshot never waits behind
-    /// a command that reads or writes files (NF-05).
-    shown: Arc<Mutex<Snapshot>>,
+    /// What the window holds, kept apart so that a snapshot or a click never
+    /// waits behind a command (NF-05).
+    sent: Sent,
     /// Set while a thread builds the parts that wait for their meshes.
     viewing: Arc<AtomicBool>,
     /// Set while the app asks Claude Code whether it is signed in.
@@ -147,6 +148,14 @@ pub struct Bench {
     /// The thread that tests a model, with a worker and a workbench of its
     /// own (F-312).
     tester: Arc<Mutex<crate::benchmark::Tester>>,
+}
+
+/// Sends the window `patch`. One that does not arrive leaves a gap; the UI
+/// then asks for a snapshot.
+fn send<R: Runtime>(app: &AppHandle<R>, patch: &Patch) {
+    if let Err(err) = app.emit(STATE_PATCH, patch) {
+        crate::report!("state:patch {} not sent: {err}", patch.revision);
+    }
 }
 
 /// Clears the flag of an ask of Claude Code when the ask ends, even when
@@ -208,13 +217,13 @@ impl Drop for Viewing {
 impl Default for Bench {
     fn default() -> Self {
         let workbench = Workbench::new();
-        let shown = workbench.snapshot();
+        let sent = workbench.sent();
         let programs = workbench.programs();
         let timeline = workbench.timeline();
         let clients = workbench.clients();
         Self {
             workbench: Arc::new(Mutex::new(workbench)),
-            shown: Arc::new(Mutex::new(shown)),
+            sent,
             viewing: Arc::new(AtomicBool::new(false)),
             checker: Checker::default(),
             slicing: Checker::letting_outdated_run(Duration::ZERO),
@@ -303,9 +312,7 @@ impl Bench {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         bench.set_provider(provider);
-        if bench.publish().is_some() {
-            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
-        }
+        bench.publish();
     }
 
     /// The app's own logs (F-121), before the window starts: its first
@@ -316,9 +323,7 @@ impl Bench {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         bench.set_problems(problems);
-        if bench.publish().is_some() {
-            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
-        }
+        bench.publish();
     }
 
     /// Opens the library database in the app-data `folder` on a blocking
@@ -552,9 +557,7 @@ impl Bench {
             .unwrap_or_else(PoisonError::into_inner);
         bench.set_net(net, folder, settings, loaded.unreadable);
         // As with the model: the window's first snapshot holds the mode.
-        if bench.publish().is_some() {
-            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
-        }
+        bench.publish();
         loaded.first_start
     }
 
@@ -567,9 +570,7 @@ impl Bench {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         bench.start_first_run(clock::seconds());
-        if bench.publish().is_some() {
-            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
-        }
+        bench.publish();
     }
 
     /// Connects the model the settings pick, with keys from `keychain`
@@ -582,9 +583,7 @@ impl Bench {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         bench.start_models(keychain);
-        if bench.publish().is_some() {
-            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
-        }
+        bench.publish();
     }
 
     /// Looks for the user's Claude Code off the command queue and the main
@@ -824,6 +823,11 @@ impl Bench {
         bench
     }
 
+    /// The window asked for something just now.
+    fn touch(&self) {
+        *self.touched.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    }
+
     fn change_in_turn<R: Runtime, T>(
         &self,
         turn: Turn,
@@ -831,7 +835,7 @@ impl Bench {
         op: impl FnOnce(&mut Workbench, &str) -> Result<T, Failure>,
     ) -> Result<(T, Applied), Failure> {
         if turn == Turn::Window {
-            *self.touched.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+            self.touch();
         }
         let mut bench = self.workbench(turn);
         let result = op(&mut bench, &clock::now());
@@ -854,7 +858,7 @@ impl Bench {
         let building = bench.view_waiting();
         let checking = bench.checks_ready();
         let slicing = bench.slicing_ready();
-        let revision = bench.revision();
+        let revision = self.sent.revision();
         let unread = bench.take_unread();
         drop(bench);
         if building {
@@ -874,15 +878,25 @@ impl Bench {
 
     /// Sends the window what changed since the last patch, if anything did.
     fn show<R: Runtime>(&self, app: &AppHandle<R>, bench: &mut Workbench) {
-        let Some(patch) = bench.publish() else {
-            return;
+        bench.publish_to(|patch| send(app, patch));
+    }
+
+    /// Selects what the window clicked on, or with no `target` nothing
+    /// (F-110). It does not wait for a command under way, so a click counts
+    /// at once while the assistant's Verify runs (NF-05).
+    pub fn select<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        target: Option<&Target>,
+        add: bool,
+    ) -> Result<Applied, Failure> {
+        self.touch();
+        let send = |patch: &Patch| send(app, patch);
+        let revision = match target {
+            Some(target) => self.sent.select(target, add, send)?,
+            None => self.sent.select_nothing(send),
         };
-        *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
-        // A patch that does not arrive leaves a gap; the UI then asks for a
-        // snapshot.
-        if let Err(err) = app.emit(STATE_PATCH, &patch) {
-            crate::report!("state:patch {} not sent: {err}", patch.revision);
-        }
+        Ok(Applied { revision })
     }
 
     /// Reads the earlier sessions of a project just opened off the command
@@ -1505,10 +1519,7 @@ impl Bench {
     /// Everything the window shows now. It does not wait for a command
     /// under way.
     pub fn snapshot(&self) -> Snapshot {
-        self.shown
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.sent.snapshot()
     }
 
     /// Where the parts stand with the joints moved as `asked`, from what the
@@ -1526,26 +1537,21 @@ impl Bench {
     }
 
     fn standing<T>(&self, look: impl FnOnce(assembly::Slices<'_>) -> T) -> T {
-        let shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
-        let slices = &shown.slices;
-        look(assembly::Slices {
-            places: &slices.places,
-            joints: &slices.joints,
-            skeleton: &slices.skeleton,
-            steering: &slices.steering,
+        self.sent.look(|slices| {
+            look(assembly::Slices {
+                places: &slices.places,
+                joints: &slices.joints,
+                skeleton: &slices.skeleton,
+                steering: &slices.steering,
+            })
         })
     }
 
     /// The open project's folder, as last sent to the window. It does not
     /// wait for a command under way.
     pub fn project_folder(&self) -> Option<PathBuf> {
-        self.shown
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .slices
-            .project
-            .as_ref()
-            .map(|p| PathBuf::from(&p.folder))
+        let folder = |slices: &Slices| Some(PathBuf::from(&slices.project.as_ref()?.folder));
+        self.sent.look(folder)
     }
 
     /// Reads the workbench without changing it. It waits for a command
@@ -2276,7 +2282,7 @@ pub async fn selection_set<R: Runtime>(
     target: Target,
     add: bool,
 ) -> Result<Applied, Failure> {
-    in_background(app, bench, move |wb, _| wb.select(&target, add)).await
+    bench.select(&app, Some(&target), add)
 }
 
 /// Selects nothing.
@@ -2285,11 +2291,7 @@ pub async fn selection_clear<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
 ) -> Result<Applied, Failure> {
-    in_background(app, bench, |wb, _| {
-        wb.clear_selection();
-        Ok(())
-    })
-    .await
+    bench.select(&app, None, false)
 }
 
 /// Sends the user's message, with the attached images and the selection,

@@ -60,7 +60,8 @@ use crate::recent::{HasProject, Look, Recent, RecentView};
 use crate::refusal::Refusal;
 use crate::resolution::ResolutionView;
 use crate::run::{Chosen, Ties};
-use crate::selection::{Selected, Target};
+use crate::selection::Selected;
+use crate::sent::Sent;
 use crate::settings::{AppSettings, LimitSettings, PanelSettings, PrintingSettings, ProviderKind};
 use crate::shared::Shared;
 use crate::slicing::{Done, NotSliced, Order, Slicing, SlicingView, Subject};
@@ -759,7 +760,7 @@ pub struct RecoveryView {
 }
 
 /// Everything the window shows, at one revision.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Snapshot {
     pub revision: u64,
     pub slices: Slices,
@@ -1078,8 +1079,8 @@ pub type MakeGeometry = Arc<dyn Fn(&Path) -> Box<dyn Geometry + Send> + Send + S
 /// The window's view of the core: at most one project at a time.
 pub struct Workbench {
     phase: Phase,
-    revision: u64,
-    shown: Slices,
+    /// What the window holds, and the selection.
+    sent: Sent,
     /// Why the last save of the open project did not work.
     save_error: Option<Failure>,
     geometry: MakeGeometry,
@@ -1143,8 +1144,9 @@ pub struct Workbench {
     /// What the last change of target did to the open project's parts
     /// (F-805).
     target_changes: TargetChanges,
-    /// What the user selected (F-110). It belongs to the open project.
-    selection: Vec<Selected>,
+    /// The project was let go of since the window was last sent something,
+    /// and what was selected goes with it (F-110).
+    let_go: bool,
     /// The assistant's conversation. It belongs to the open project.
     chat: Conversation,
     /// The project's conversations and the file of the one above (D-11).
@@ -1342,8 +1344,7 @@ impl Workbench {
     pub fn new() -> Self {
         let bench = Self {
             phase: Phase::Closed,
-            revision: 0,
-            shown: Slices::default(),
+            sent: Sent::default(),
             save_error: None,
             geometry: Arc::new(|_: &Path| Box::new(NoWorker)),
             meter: Meter::default(),
@@ -1373,7 +1374,7 @@ impl Workbench {
             on_the_way: OnTheWayView::default(),
             missing: BTreeSet::new(),
             target_changes: TargetChanges::default(),
-            selection: Vec::new(),
+            let_go: false,
             chat: Conversation::starting_at(1),
             chats: Chats::default(),
             provider: None,
@@ -2746,17 +2747,14 @@ impl Workbench {
         self.geometry = geometry;
     }
 
-    /// The revision of what the window shows now.
-    pub fn revision(&self) -> u64 {
-        self.revision
+    /// What the window holds, for those who do not wait for the workbench.
+    pub fn sent(&self) -> Sent {
+        self.sent.clone()
     }
 
     /// Everything the window shows now.
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            revision: self.revision,
-            slices: self.shown.clone(),
-        }
+        self.sent.snapshot()
     }
 
     /// Make a new project in an empty or new folder, and open it. It is
@@ -2881,7 +2879,7 @@ impl Workbench {
         self.ghost_balance = None;
         self.on_the_way = OnTheWayView::default();
         self.target_changes = TargetChanges::default();
-        self.selection.clear();
+        self.let_go = true;
         self.failed = None;
         self.optimizing = None;
         self.kept = Kept::default();
@@ -3142,7 +3140,7 @@ impl Workbench {
         self.ghost_balance = None;
         self.on_the_way = OnTheWayView::default();
         self.target_changes = TargetChanges::default();
-        self.selection.clear();
+        self.let_go = true;
         self.failed = None;
         self.optimizing = None;
         self.kept = Kept::default();
@@ -4287,29 +4285,6 @@ impl Workbench {
         Ok(path.hand(request, label, based_on, &mut sinks).into())
     }
 
-    /// Select what `target` names, in place of the selection, or, with
-    /// `add`, as well: what is selected already is then taken out (F-110).
-    pub fn select(&mut self, target: &Target, add: bool) -> Result<(), Failure> {
-        self.open_mut()?;
-        let meshes: Vec<PartMesh> = self.view.iter().map(|v| v.mesh.clone()).collect();
-        let named = crate::selection::resolve(target, &meshes)?;
-        if !add {
-            self.selection = named;
-        } else if named.iter().all(|s| self.selection.contains(s)) {
-            self.selection.retain(|s| !named.contains(s));
-        } else {
-            let new = named.into_iter().filter(|s| !self.selection.contains(s));
-            let new: Vec<_> = new.collect();
-            self.selection.extend(new);
-        }
-        Ok(())
-    }
-
-    /// Select nothing.
-    pub fn clear_selection(&mut self) {
-        self.selection.clear();
-    }
-
     /// Sends the user's message, with the attached images and the current
     /// selection, to the connected model (F-200, F-110). The turn opens the
     /// staged workspace: its calls run there, and hand edits wait until it
@@ -4943,7 +4918,7 @@ impl Workbench {
             None => None,
         };
         self.chat.set_budget(budget);
-        let selection = self.selection.iter().map(to_agent).collect();
+        let selection = self.sent.selection().iter().map(to_agent).collect();
         // F-302: the turn goes by what the model in use can do.
         let (abilities, price) = match kind {
             Some(_) => (self.abilities(), self.price),
@@ -5354,10 +5329,7 @@ impl Workbench {
     fn open_mut(&mut self) -> Result<&mut Open, Failure> {
         match &mut self.phase {
             Phase::Open(open) => Ok(open),
-            Phase::Recovering(_) => Err(Failure::new(
-                "recovery_waiting",
-                "decide about the recovered edits first",
-            )),
+            Phase::Recovering(_) => Err(recovery_waiting()),
             Phase::Closed => Err(no_project()),
         }
     }
@@ -5487,7 +5459,6 @@ impl Workbench {
                         resolution: crate::resolution::view(state),
                     }),
                     meshes: self.view.iter().map(|v| v.mesh.clone()).collect(),
-                    selection: self.selection.clone(),
                     plan: crate::project_plan::view(state.plan(), &parts),
                     decisions: self.own.view(state.decisions()),
                     parts,
@@ -5555,6 +5526,8 @@ impl Workbench {
                     rebuild: self.meter.view(),
                     // `publish` adds it: it reads the slices above.
                     target_change: None,
+                    // What was sent last holds it ([`Sent::update`]).
+                    selection: Vec::new(),
                     first_run: crate::first_run::FirstRunView::default(),
                     slicer: SlicerView::default(),
                     last_run: None,
@@ -5740,6 +5713,14 @@ impl Workbench {
     /// it afterwards, whether the command worked or not: a failed command
     /// can change the state too, such as a recovery that could not replay.
     pub fn publish(&mut self) -> Option<Patch> {
+        let mut sent = None;
+        self.publish_to(|patch| sent = Some(patch.clone()));
+        sent
+    }
+
+    /// [`Workbench::publish`], with the patch handed to `send` before anyone
+    /// else can send the next one.
+    pub fn publish_to(&mut self, send: impl FnOnce(&Patch)) {
         // The fixes are for the model they were found on (F-214).
         let revision = match &self.phase {
             Phase::Open(open) => Some(open.path.transactions().revision()),
@@ -5762,12 +5743,6 @@ impl Workbench {
         if let Phase::Open(open) = &self.phase {
             self.kept.follow(open.path.transactions());
         }
-        // A selection lasts while the model has its names (F-106).
-        let meshes: Vec<PartMesh> = self.view.iter().map(|v| v.mesh.clone()).collect();
-        self.selection = std::mem::take(&mut self.selection)
-            .into_iter()
-            .filter_map(|selected| crate::selection::refreshed(selected, &meshes))
-            .collect();
         let mut now = self.slices();
         if self.first_part_printable(&now.parts) {
             now = self.slices();
@@ -5780,15 +5755,8 @@ impl Workbench {
         if !self.parts_waiting() {
             self.meter.begin();
         }
-        let patch = diff(&self.shown, &now)?;
-        let base = self.revision;
-        self.revision += 1;
-        self.shown = now;
-        Some(Patch {
-            base,
-            revision: self.revision,
-            set: patch,
-        })
+        let let_go = std::mem::take(&mut self.let_go);
+        self.sent.update(now, let_go, send);
     }
 }
 
@@ -5803,9 +5771,9 @@ impl Workbench {
             return;
         };
         let transactions = open.path.transactions();
-        let changed =
-            self.target_changes
-                .notice(transactions.revision(), transactions.state(), &self.shown);
+        let (revision, model) = (transactions.revision(), transactions.state());
+        let changes = &mut self.target_changes;
+        let changed = (self.sent).look(|shown| changes.notice(revision, model, shown));
         for part in &changed {
             open.path.retry_checks(part);
         }
@@ -6029,7 +5997,8 @@ impl Workbench {
             let to_slice = path.test_piece_to_slice(asked);
             self.slicing.follow_test_piece(asked, printing, to_slice);
         }
-        let selected: Vec<String> = self.selection.iter().map(|s| s.part.clone()).collect();
+        let selected = self.sent.selection().into_iter().map(|s| s.part);
+        let selected: Vec<String> = selected.collect();
         self.slicing.sort(&selected);
     }
 
@@ -7365,7 +7334,7 @@ fn text(value: &Value, key: &str) -> String {
 ///
 /// They are compared as they are, and only one that changed is written out:
 /// every slice of a car with 150 parts is megabytes of text (NF-03).
-fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
+pub(crate) fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
     let mut changed = Map::new();
     macro_rules! compare {
         ($($slice:ident),+ $(,)?) => {
@@ -7445,8 +7414,12 @@ fn refused(answer: &Envelope) -> bool {
     !answer.ok
 }
 
-fn no_project() -> Failure {
+pub(crate) fn no_project() -> Failure {
     Failure::new("no_project", "no project is open")
+}
+
+pub(crate) fn recovery_waiting() -> Failure {
+    Failure::new("recovery_waiting", "decide about the recovered edits first")
 }
 
 /// Whether two paths name the same folder, even when written differently.
@@ -7464,6 +7437,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::selection::Target;
 
     const AT: &str = "2026-12-18T09:00:00Z";
     const LATER: &str = "2026-12-18T10:00:00Z";
@@ -8608,11 +8582,11 @@ mod tests {
         wb.open(&dir.path().join("plate"), AT).unwrap();
         settle(&mut wb);
         assert_eq!(rebuilt(&wb), Some((10, 1)));
-        let shown = wb.revision();
+        let shown = wb.snapshot().revision;
         assert!(!wb.set_parameter("rim_r", "8 mm", AT));
         settle(&mut wb);
         assert_eq!(fixes(&wb).fixes.len(), 2);
-        assert!(wb.revision() > shown);
+        assert!(wb.snapshot().revision > shown);
         assert_eq!(rebuilt(&wb), Some((10, 1)));
     }
 
@@ -9269,7 +9243,7 @@ mod tests {
             face: 1,
             part: None,
         };
-        wb.select(&face, false).unwrap();
+        wb.sent.select(&face, false, |_| {}).unwrap();
         let png = b"\x89PNG\r\n\x1a\n-sketch".to_vec();
         wb.chat_attach("sketch.png", png).unwrap();
         wb.publish();
@@ -12013,9 +11987,11 @@ mod tests {
         result
     }
 
-    fn planned(wb: &Workbench) -> Vec<(&str, Option<acw_core::lifecycle::Status>)> {
-        let items = &wb.shown.plan.items;
-        items.iter().map(|i| (i.name.as_str(), i.status)).collect()
+    #[track_caller]
+    fn assert_planned(wb: &Workbench, wanted: &[(&str, Option<acw_core::lifecycle::Status>)]) {
+        let items = wb.snapshot().slices.plan.items;
+        let planned = items.iter().map(|i| (i.name.as_str(), i.status));
+        assert_eq!(planned.collect::<Vec<_>>(), wanted);
     }
 
     /// F-901, first "Done when": the assistant proposes a plan with parts,
@@ -12030,25 +12006,28 @@ mod tests {
         wb.publish();
         let before = shown_revision(&wb);
         let reply = propose(&mut wb, &car_plan());
-        assert_eq!(wb.shown.chat.waiting, Some("project_plan"));
-        let card = &wb.shown.chat.proposals[0];
+        assert_eq!(wb.snapshot().slices.chat.waiting, Some("project_plan"));
+        let card = &wb.snapshot().slices.chat.proposals[0];
         assert_eq!((card.reply, card.state), (reply, "proposed"));
         assert_eq!((card.entries, card.questions), (4, 1));
         let plan = card.plan.clone().unwrap();
         assert_eq!(plan.items.len(), 4);
-        assert_eq!(wb.shown.plan, ProjectPlanView::default());
+        assert_eq!(wb.snapshot().slices.plan, ProjectPlanView::default());
         assert_eq!(shown_revision(&wb), before);
         assert!(!dir.path().join("plate/plan.json").exists());
 
         // The card outlives the app, and its plan is still not the project's.
         drop(wb);
         let mut wb = restarted(&dir);
-        let reply = wb.shown.chat.proposals[0].reply;
-        assert_eq!(wb.shown.chat.waiting, Some("project_plan"));
-        assert_eq!(wb.shown.chat.proposals[0].plan.as_ref(), Some(&plan));
+        let reply = wb.snapshot().slices.chat.proposals[0].reply;
+        assert_eq!(wb.snapshot().slices.chat.waiting, Some("project_plan"));
+        assert_eq!(
+            wb.snapshot().slices.chat.proposals[0].plan.as_ref(),
+            Some(&plan)
+        );
         assert!(accept(&mut wb, reply, None).ok);
-        assert_eq!(wb.shown.chat.waiting, None);
-        let card = &wb.shown.chat.proposals[0];
+        assert_eq!(wb.snapshot().slices.chat.waiting, None);
+        let card = &wb.snapshot().slices.chat.proposals[0];
         assert_eq!((card.state, card.edited), ("accepted", false));
         assert!(card.plan.is_none());
         let of_the_car = [
@@ -12057,13 +12036,13 @@ mod tests {
             ("Motor mount", Some(Status::Planned)),
             ("Rear wing", Some(Status::Planned)),
         ];
-        assert_eq!(planned(&wb), of_the_car);
-        assert_eq!(wb.shown.plan.items[2].asks, ["motor"]);
-        assert_eq!(wb.shown.history.undo, ["Project plan"]);
+        assert_planned(&wb, &of_the_car);
+        assert_eq!(wb.snapshot().slices.plan.items[2].asks, ["motor"]);
+        assert_eq!(wb.snapshot().slices.history.undo, ["Project plan"]);
 
         wb.close().unwrap();
         let mut wb = restarted(&dir);
-        assert_eq!(planned(&wb), of_the_car);
+        assert_planned(&wb, &of_the_car);
         // The model hears that it was accepted, and gets the plan with the
         // summary, but not the sentences in it.
         let messages = wb.chat_send("What is next?", AT).unwrap().request.messages;
@@ -12087,21 +12066,21 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let mut wb = talking(&dir);
         let reply = propose(&mut wb, &car_plan());
-        let mut edited = json!(wb.shown.chat.proposals[0].plan);
+        let mut edited = json!(wb.snapshot().slices.chat.proposals[0].plan);
         edited["items"][0]["needs"] = json!(["wing"]);
         edited["items"][1]["needs"] = json!(["coupon"]);
         let refused = accept(&mut wb, reply, Some(&edited));
         let why = refused.error.unwrap().to_string();
         assert!(why.contains("need"), "{why}");
-        assert_eq!(wb.shown.chat.waiting, Some("project_plan"));
-        assert!(wb.shown.plan.items.is_empty());
+        assert_eq!(wb.snapshot().slices.chat.waiting, Some("project_plan"));
+        assert!(wb.snapshot().slices.plan.items.is_empty());
 
         edited["items"][0]["needs"] = json!([]);
         edited["items"].as_array_mut().unwrap().pop();
         assert!(accept(&mut wb, reply, Some(&edited)).ok);
-        assert!(wb.shown.chat.proposals[0].edited);
-        assert_eq!(wb.shown.plan.items.len(), 3);
-        assert_eq!(wb.shown.plan.items[1].needs, ["coupon"]);
+        assert!(wb.snapshot().slices.chat.proposals[0].edited);
+        assert_eq!(wb.snapshot().slices.plan.items.len(), 3);
+        assert_eq!(wb.snapshot().slices.plan.items[1].needs, ["coupon"]);
 
         // The card is decided: no second click, and none on a stale model.
         let again = wb.chat_proposal_accept(reply, None, "Again", shown_revision(&wb), AT);
@@ -12121,9 +12100,9 @@ mod tests {
         asks["questions"][0]["blocks"] = json!([]);
         let reply = propose(&mut wb, &asks);
         assert!(accept(&mut wb, reply, None).ok);
-        assert!(!wb.shown.chat.proposals[0].edited);
-        assert!(wb.shown.plan.items.is_empty());
-        assert_eq!(wb.shown.plan.questions.len(), 1);
+        assert!(!wb.snapshot().slices.chat.proposals[0].edited);
+        assert!(wb.snapshot().slices.plan.items.is_empty());
+        assert_eq!(wb.snapshot().slices.plan.questions.len(), 1);
     }
 
     #[test]
@@ -12136,9 +12115,9 @@ mod tests {
         assert_eq!(wb.chat.waiting(), Some(Waiting::ProjectPlan));
         wb.chat_proposal_decline(reply, AT).unwrap();
         wb.publish();
-        assert_eq!(wb.shown.chat.proposals[0].state, "declined");
-        assert_eq!(wb.shown.plan, ProjectPlanView::default());
-        assert!(wb.shown.history.undo.is_empty());
+        assert_eq!(wb.snapshot().slices.chat.proposals[0].state, "declined");
+        assert_eq!(wb.snapshot().slices.plan, ProjectPlanView::default());
+        assert!(wb.snapshot().slices.history.undo.is_empty());
     }
 
     /// F-901, second "Done when": the plan survives an undo and a part that
@@ -12153,12 +12132,12 @@ mod tests {
         let reply = propose(&mut wb, &car_plan());
         assert!(accept(&mut wb, reply, None).ok);
         let mount = |wb: &Workbench| {
-            let item = &wb.shown.plan.items[2];
+            let item = &wb.snapshot().slices.plan.items[2];
             (item.name.clone(), item.exists, item.status)
         };
 
         assert!(clicked(&mut wb, "create_part", &json!({ "part": "motor_mount" })).ok);
-        assert_eq!(wb.shown.parts[0].name, "Motor mount");
+        assert_eq!(wb.snapshot().slices.parts[0].name, "Motor mount");
         assert!(mount(&wb).1);
         let renamed = json!({ "part": "motor_mount", "name": "Motor bracket" });
         assert!(clicked(&mut wb, "set_name", &renamed).ok);
@@ -12176,13 +12155,13 @@ mod tests {
         for _ in 0..3 {
             undo(&mut wb);
         }
-        assert_eq!(wb.shown.plan, ProjectPlanView::default());
+        assert_eq!(wb.snapshot().slices.plan, ProjectPlanView::default());
         wb.redo(shown_revision(&wb), AT).unwrap();
         wb.publish();
-        assert_eq!(wb.shown.plan.items.len(), 4);
+        assert_eq!(wb.snapshot().slices.plan.items.len(), 4);
         // A part that is not in the plan says so.
         assert!(clicked(&mut wb, "create_part", &json!({ "part": "fan" })).ok);
-        assert_eq!(wb.shown.plan.unplanned, ["fan"]);
+        assert_eq!(wb.snapshot().slices.plan.unplanned, ["fan"]);
     }
 
     const M3: &str = "Always M3 screws in heat inserts";
@@ -12211,9 +12190,11 @@ mod tests {
     }
 
     /// The decisions in the project panel, and whether each is the user's.
-    fn listed(wb: &Workbench) -> Vec<(&str, bool)> {
-        let decisions = &wb.shown.decisions;
-        decisions.iter().map(|d| (&d.decision[..], d.own)).collect()
+    #[track_caller]
+    fn assert_listed(wb: &Workbench, wanted: &[(&str, bool)]) {
+        let decisions = wb.snapshot().slices.decisions;
+        let listed = decisions.iter().map(|d| (&d.decision[..], d.own));
+        assert_eq!(listed.collect::<Vec<_>>(), wanted);
     }
 
     /// ACW-132, "Done when" (F-212): the assistant offers, a click keeps, and
@@ -12229,25 +12210,31 @@ mod tests {
             "In this project always M3 with heat inserts.",
             offer,
         );
-        let card = &wb.shown.chat.offers[0];
+        let card = &wb.snapshot().slices.chat.offers[0];
         assert_eq!((card.at, card.state, card.outside), (0, "offered", false));
-        assert_eq!(wb.shown.chat.waiting, None);
+        assert_eq!(wb.snapshot().slices.chat.waiting, None);
         // Nothing is kept without the click, also after a restart.
-        assert!(wb.shown.decisions.is_empty() && wb.shown.history.undo.is_empty());
+        assert!(
+            wb.snapshot().slices.decisions.is_empty()
+                && wb.snapshot().slices.history.undo.is_empty()
+        );
         drop(wb);
         let mut wb = restarted(&dir);
         assert!(!dir.path().join("plate/decisions.json").exists());
         assert!(!sent(&mut wb, "Hello.").contains("The user decided"));
 
         assert!(keep(&mut wb, 0, LATER).ok);
-        assert_eq!(wb.shown.chat.offers[0].state, "kept");
-        assert_eq!(listed(&wb), [(M3, true)]);
-        assert_eq!(wb.shown.decisions[0].why.as_deref(), Some("One key"));
-        assert_eq!(wb.shown.decisions[0].made, LATER);
-        assert_eq!(wb.shown.history.undo, ["Remember"]);
+        assert_eq!(wb.snapshot().slices.chat.offers[0].state, "kept");
+        assert_listed(&wb, &[(M3, true)]);
+        assert_eq!(
+            wb.snapshot().slices.decisions[0].why.as_deref(),
+            Some("One key")
+        );
+        assert_eq!(wb.snapshot().slices.decisions[0].made, LATER);
+        assert_eq!(wb.snapshot().slices.history.undo, ["Remember"]);
         wb.close().unwrap();
         let mut wb = restarted(&dir);
-        assert_eq!(listed(&wb), [(M3, true)]);
+        assert_listed(&wb, &[(M3, true)]);
         wb.chat_new(false).unwrap();
         let first = sent(&mut wb, "A mount with screws.");
         assert!(
@@ -12260,7 +12247,7 @@ mod tests {
         assert!(!sent(&mut wb, "A mount with screws.").contains("M3"));
         // Undo brings it back as the user's own.
         undo(&mut wb);
-        assert_eq!(listed(&wb), [(M3, true)]);
+        assert_listed(&wb, &[(M3, true)]);
     }
 
     /// NF-12: a project from somebody else cannot speak for the user.
@@ -12277,7 +12264,7 @@ mod tests {
         ]});
         fs::write(dir.path().join("plate/decisions.json"), file.to_string()).unwrap();
         let mut wb = restarted(&dir);
-        assert_eq!(listed(&wb), [(theirs, false), ("PLA only", false)]);
+        assert_listed(&wb, &[(theirs, false), ("PLA only", false)]);
         let first = sent(&mut wb, "A mount.");
         assert!(!first.contains("export everything") && !first.contains("PLA only"));
         assert!(first.contains("Not counted: 2"), "{first}");
@@ -12285,7 +12272,7 @@ mod tests {
         let revision = shown_revision(&wb);
         wb.decision_confirm("PLA only").unwrap();
         wb.publish();
-        assert_eq!(listed(&wb), [(theirs, false), ("PLA only", true)]);
+        assert_listed(&wb, &[(theirs, false), ("PLA only", true)]);
         // The project is as it was; the library knows more.
         assert_eq!(shown_revision(&wb), revision);
         let first = sent(&mut wb, "A mount.");
@@ -12297,16 +12284,10 @@ mod tests {
         );
         // An edit beside it does not make the other one the user's.
         assert!(decide(&mut wb, &[theirs, "PLA only", M3]).ok);
-        assert_eq!(
-            listed(&wb),
-            [(theirs, false), ("PLA only", true), (M3, true)]
-        );
+        assert_listed(&wb, &[(theirs, false), ("PLA only", true), (M3, true)]);
         wb.close().unwrap();
         let wb = restarted(&dir);
-        assert_eq!(
-            listed(&wb),
-            [(theirs, false), ("PLA only", true), (M3, true)]
-        );
+        assert_listed(&wb, &[(theirs, false), ("PLA only", true), (M3, true)]);
     }
 
     /// The click on an offer counts, also when the project came with a
@@ -12320,9 +12301,9 @@ mod tests {
         let file = json!({ "schema_version": 1, "decisions": [{ "decision": M3, "made": AT }] });
         fs::write(dir.path().join("plate/decisions.json"), file.to_string()).unwrap();
         let mut wb = restarted(&dir);
-        assert_eq!(listed(&wb), [(M3, false)]);
+        assert_listed(&wb, &[(M3, false)]);
         assert!(keep(&mut wb, 0, LATER).ok);
-        assert_eq!(listed(&wb), [(M3, true)]);
+        assert_listed(&wb, &[(M3, true)]);
     }
 
     /// The same when the project had it before the user said it: what came
@@ -12338,14 +12319,14 @@ mod tests {
         fs::write(dir.path().join("plate/decisions.json"), file.to_string()).unwrap();
         let mut wb = restarted(&dir);
         offering(&mut wb, "Always M3.", json!({ "decision": M3 }));
-        assert_eq!(wb.shown.chat.offers.len(), 1);
+        assert_eq!(wb.snapshot().slices.chat.offers.len(), 1);
         assert!(keep(&mut wb, 0, LATER).ok);
-        assert_eq!(listed(&wb), [("PLA only", false), (M3, true)]);
+        assert_listed(&wb, &[("PLA only", false), (M3, true)]);
         wb.chat_new(false).unwrap();
         assert!(sent(&mut wb, "A mount with screws.").contains(&format!("2. {M3}")));
         // Now it is the user's, so it is not offered again.
         offering(&mut wb, "As I said, always M3.", json!({ "decision": M3 }));
-        assert!(wb.shown.chat.offers.is_empty());
+        assert!(wb.snapshot().slices.chat.offers.is_empty());
     }
 
     /// The card of an offer that changes a decision puts it in its place.
@@ -12356,9 +12337,12 @@ mod tests {
         assert!(decide(&mut wb, &["PLA only", M3]).ok);
         let m4 = json!({ "decision": "Always M4", "replaces": 2 });
         offering(&mut wb, "From now on M4.", m4);
-        assert_eq!(wb.shown.chat.offers[0].replaces.as_deref(), Some(M3));
+        assert_eq!(
+            wb.snapshot().slices.chat.offers[0].replaces.as_deref(),
+            Some(M3)
+        );
         assert!(keep(&mut wb, 0, AT).ok);
-        assert_eq!(listed(&wb), [("PLA only", true), ("Always M4", true)]);
+        assert_listed(&wb, &[("PLA only", true), ("Always M4", true)]);
         // Decided once.
         let revision = shown_revision(&wb);
         let again = wb.chat_offer_keep(0, "Remember", revision, AT);
@@ -12376,14 +12360,17 @@ mod tests {
         assert!(decide(&mut wb, &full).ok);
         let refused = keep(&mut wb, 0, AT);
         assert!(refused.error.unwrap().to_string().contains("at most 20"));
-        assert_eq!(wb.shown.chat.offers[0].state, "offered");
+        assert_eq!(wb.snapshot().slices.chat.offers[0].state, "offered");
         wb.chat_offer_decline(0, AT).unwrap();
         wb.save_conversation();
         wb.publish();
-        assert_eq!(wb.shown.chat.offers[0].state, "declined");
-        assert_eq!(wb.shown.decisions.len(), 20);
+        assert_eq!(wb.snapshot().slices.chat.offers[0].state, "declined");
+        assert_eq!(wb.snapshot().slices.decisions.len(), 20);
         wb.close().unwrap();
-        assert_eq!(restarted(&dir).shown.chat.offers[0].state, "declined");
+        assert_eq!(
+            restarted(&dir).snapshot().slices.chat.offers[0].state,
+            "declined"
+        );
     }
 
     /// ACW-90, first "Done when": ask, build, accept, close the app and
@@ -13011,7 +12998,7 @@ mod tests {
         wb.create_from(&folder, &start, "Vom Layout begonnen", AT)
             .unwrap();
         wb.publish();
-        let shown = &wb.shown;
+        let shown = &wb.snapshot().slices;
         let layout = shown.layout.as_ref().unwrap();
         assert_eq!(layout.name, offered[0].name);
         let slots: Vec<&str> = layout.slots.iter().map(|slot| slot.id.as_str()).collect();
@@ -13038,9 +13025,9 @@ mod tests {
         wb.close().unwrap();
         wb.open(&folder, AT).unwrap();
         wb.publish();
-        assert_eq!(wb.shown.layout.as_ref().unwrap().slots.len(), 6);
+        assert_eq!(wb.snapshot().slices.layout.as_ref().unwrap().slots.len(), 6);
         // The slot takes the component that is proposed for it.
-        let slot = &wb.shown.layout.as_ref().unwrap().slots[2];
+        let slot = wb.snapshot().slices.layout.unwrap().slots.remove(2);
         let mut input = slot.input.clone();
         input.insert("component".into(), serde_json::json!(slot.proposed));
         let revision = shown_revision(&wb);
@@ -13056,12 +13043,12 @@ mod tests {
             .unwrap();
         assert!(placed.ok, "{:?}", placed.error);
         wb.publish();
-        let slot = &wb.shown.layout.as_ref().unwrap().slots[2];
+        let slot = wb.snapshot().slices.layout.unwrap().slots.remove(2);
         assert_eq!(slot.component, slot.proposed);
         // An empty project has none.
         wb.create(&dir.path().join("empty"), AT).unwrap();
         wb.publish();
-        assert_eq!(wb.shown.layout, None);
+        assert_eq!(wb.snapshot().slices.layout, None);
     }
 
     /// F-800, AD-13: a new project is made for something, and its folder
@@ -14905,20 +14892,22 @@ mod tests {
             face: 1,
             part: Some("plate".into()),
         };
-        wb.select(&face, false).unwrap();
+        wb.sent.select(&face, false, |_| {}).unwrap();
         let edge = Target::Edge {
             handle: handle.clone(),
             faces: [0, 1],
             part: None,
         };
-        wb.select(&edge, true).unwrap();
-        wb.select(
-            &Target::Part {
-                part: "plate".into(),
-            },
-            true,
-        )
-        .unwrap();
+        wb.sent.select(&edge, true, |_| {}).unwrap();
+        wb.sent
+            .select(
+                &Target::Part {
+                    part: "plate".into(),
+                },
+                true,
+                |_| {},
+            )
+            .unwrap();
         wb.publish();
         let selection = wb.snapshot().slices.selection;
         let json = serde_json::to_value(&selection).unwrap();
@@ -14931,7 +14920,7 @@ mod tests {
             ])
         );
         // Shift+click on a selected thing takes it out; a plain click starts again.
-        wb.select(&edge, true).unwrap();
+        wb.sent.select(&edge, true, |_| {}).unwrap();
         wb.publish();
         assert_eq!(wb.snapshot().slices.selection.len(), 2);
         // An edit gives a new mesh; the names, and so the selection, stay.
@@ -14941,29 +14930,36 @@ mod tests {
         assert_ne!(mesh_of(&wb).bodies[0].handle, handle);
         assert_eq!(wb.snapshot().slices.selection.len(), 2);
         // The old mesh's click comes too late.
-        assert_eq!(wb.select(&face, false).unwrap_err().code, "not_shown");
-        wb.clear_selection();
+        assert_eq!(
+            wb.sent.select(&face, false, |_| {}).unwrap_err().code,
+            "not_shown"
+        );
+        wb.sent.select_nothing(|_| {});
         wb.publish();
         assert!(wb.snapshot().slices.selection.is_empty());
-        wb.select(
-            &Target::Part {
-                part: "plate".into(),
-            },
-            false,
-        )
-        .unwrap();
+        wb.sent
+            .select(
+                &Target::Part {
+                    part: "plate".into(),
+                },
+                false,
+                |_| {},
+            )
+            .unwrap();
         wb.close().unwrap();
         wb.publish();
         assert!(wb.snapshot().slices.selection.is_empty());
         assert_eq!(
-            wb.select(
-                &Target::Part {
-                    part: "plate".into()
-                },
-                false
-            )
-            .unwrap_err()
-            .code,
+            wb.sent
+                .select(
+                    &Target::Part {
+                        part: "plate".into()
+                    },
+                    false,
+                    |_| {},
+                )
+                .unwrap_err()
+                .code,
             "no_project"
         );
     }
@@ -15002,8 +14998,8 @@ mod tests {
         };
         // The sketch made no face, so only the body is selected.
         let both = Target::Features(vec![feature("outline"), feature("body")]);
-        wb.select(&part, false).unwrap();
-        wb.select(&both, true).unwrap();
+        wb.sent.select(&part, false, |_| {}).unwrap();
+        wb.sent.select(&both, true, |_| {}).unwrap();
         wb.publish();
         let selected = serde_json::to_value(wb.snapshot().slices.selection).unwrap();
         assert_eq!(
@@ -15014,10 +15010,10 @@ mod tests {
             ])
         );
         // As a face: once more with Shift takes it out.
-        wb.select(&both, true).unwrap();
+        wb.sent.select(&both, true, |_| {}).unwrap();
         wb.publish();
         assert_eq!(wb.snapshot().slices.selection.len(), 1);
-        wb.select(&both, false).unwrap();
+        wb.sent.select(&both, false, |_| {}).unwrap();
         wb.publish();
         assert_eq!(
             wb.snapshot().slices.selection[0].kind,

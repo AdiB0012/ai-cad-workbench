@@ -279,15 +279,87 @@ pub struct Apart {
     pub steps: Vec<Step>,
 }
 
+/// What is known of one assembly so far. Whoever takes the same one apart
+/// again, with more answers, hands it back: the search then goes on where it
+/// waited and reads no answer twice. An assembly of a hundred parts has
+/// hundreds of ways and waits at most of them.
+#[derive(Debug, Clone, Default)]
+pub struct Known {
+    /// What the tools meet and the screws hold, once all of it is known.
+    fastened: Option<Fastened>,
+    /// What stops what, by way.
+    along: BTreeMap<usize, Along>,
+    /// What leaves a group first, by the group and whether it is a part alone.
+    splits: BTreeMap<(Group, bool), Tried>,
+}
+
+/// What stops what along one way, as far as it was asked: an item, then what
+/// is in its way.
+#[derive(Debug, Clone, Default)]
+struct Along {
+    /// One bit for each two places whose answer is in here.
+    pairs: Vec<u64>,
+    /// Between two places, and in one.
+    between: Vec<(usize, usize)>,
+    inside: Vec<(usize, usize)>,
+}
+
+/// How far the ways of a group were tried.
+#[derive(Debug, Clone, Default)]
+struct Tried {
+    ways: usize,
+    /// The fewest nodes that leave together so far, and their way.
+    best: Option<(Vec<usize>, usize)>,
+    /// `best` is the answer.
+    done: bool,
+}
+
+impl Known {
+    /// What stops what along `way`, with the answers about each two of the
+    /// places `pairs` in it, of `count` places. Waits for those that are not
+    /// there yet, which are all asked for.
+    fn along(
+        &mut self,
+        ways: &mut dyn Ways,
+        way: usize,
+        count: usize,
+        pairs: impl Iterator<Item = (usize, usize)>,
+    ) -> Result<&Along, Waits> {
+        let along = self.along.entry(way).or_default();
+        along.pairs.resize((count * count).div_ceil(64), 0);
+        let mut waits = false;
+        for (p, q) in pairs {
+            let (word, bit) = ((p * count + q) / 64, 1 << ((p * count + q) % 64));
+            if along.pairs[word] & bit != 0 {
+                continue;
+            }
+            let Some(found) = ways.stops(way, p, q) else {
+                waits = true;
+                continue;
+            };
+            along.pairs[word] |= bit;
+            let of = if p == q {
+                &mut along.inside
+            } else {
+                &mut along.between
+            };
+            of.extend(found);
+        }
+        if waits { Err(Waits) } else { Ok(along) }
+    }
+}
+
 /// Takes the assembly apart: `items` at `places`, along the first `common`
-/// ways and those of each place.
+/// ways and those of each place. `known` is what came of the last time for
+/// this same assembly, or nothing.
 pub fn take_apart(
     items: &[Item],
     places: &[Place],
     common: usize,
     ways: &mut dyn Ways,
+    known: &mut Known,
 ) -> Result<Apart, Waits> {
-    let mut search = Search::new(items, places, common, ways);
+    let mut search = Search::new(items, places, common, ways, known);
     search.look_at_screws()?;
     let mut out = Apart {
         findings: search.inserts(),
@@ -346,13 +418,15 @@ pub struct Alone {
 
 /// Whether the thing `item` comes out in one straight line while nothing else
 /// is taken off, as a battery has to (F-406): along the first `common` ways
-/// and those of its place, the first that is free.
+/// and those of its place, the first that is free. `known` is as for
+/// [`take_apart`].
 pub fn out_alone(
     item: usize,
     items: &[Item],
     places: &[Place],
     common: usize,
     ways: &mut dyn Ways,
+    known: &mut Known,
 ) -> Result<Alone, Waits> {
     let own = items[item].place;
     let pair = |q: usize| (own.min(q), own.max(q));
@@ -370,28 +444,17 @@ pub fn out_alone(
     if waits {
         return Err(Waits);
     }
-    let mut tried: Vec<usize> = (0..common).collect();
-    for way in &places[own].ways {
-        if !tried.contains(way) {
-            tried.push(*way);
-        }
-    }
     let mut least: Option<Alone> = None;
-    for way in tried {
+    for way in each_once((0..common).chain(places[own].ways.iter().copied())) {
         let mut by = screws.clone();
-        for (p, q) in (0..places.len()).map(pair) {
-            match ways.stops(way, p, q) {
-                // The rest of this way is asked for along with it.
-                None => waits = true,
-                Some(found) => {
-                    let stop = found.iter().filter(|(stopped, _)| *stopped == item);
-                    by.extend(stop.map(|(_, by)| *by));
-                }
-            }
-        }
-        if waits {
-            return Err(Waits);
-        }
+        let pairs = (0..places.len()).map(pair);
+        let along = known.along(ways, way, places.len(), pairs)?;
+        let stops = along.between.iter().chain(&along.inside);
+        by.extend(
+            stops
+                .filter(|(stopped, _)| *stopped == item)
+                .map(|(_, by)| *by),
+        );
         if least.as_ref().is_none_or(|least| by.len() < least.by.len()) {
             least = Some(Alone {
                 way: Some(way),
@@ -405,6 +468,12 @@ pub fn out_alone(
     Ok(least.unwrap_or_default())
 }
 
+/// `ways` in their order, without those that were there before.
+fn each_once(ways: impl Iterator<Item = usize>) -> Vec<usize> {
+    let mut there = BTreeSet::new();
+    ways.filter(|way| there.insert(*way)).collect()
+}
+
 /// What is taken apart.
 enum Level {
     /// The assembly, part by part.
@@ -414,7 +483,7 @@ enum Level {
 }
 
 /// Some things that are still together.
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Group {
     /// The items that move as one, at least one in each.
     nodes: Vec<Vec<usize>>,
@@ -439,8 +508,7 @@ struct Search<'a> {
     across_in: BTreeSet<(usize, usize)>,
     /// What is stuck in its own part, by part and by its number there.
     grown: BTreeSet<(usize, usize)>,
-    /// What stops what, by way and pair of places.
-    stops: BTreeMap<(usize, usize, usize), Vec<(usize, usize)>>,
+    known: &'a mut Known,
     /// Each item's number in its place.
     nth: Vec<usize>,
     /// The bodies at each place.
@@ -463,7 +531,13 @@ impl From<Waits> for End {
 type Edges = Vec<BTreeSet<usize>>;
 
 impl<'a> Search<'a> {
-    fn new(items: &'a [Item], places: &'a [Place], common: usize, ways: &'a mut dyn Ways) -> Self {
+    fn new(
+        items: &'a [Item],
+        places: &'a [Place],
+        common: usize,
+        ways: &'a mut dyn Ways,
+        known: &'a mut Known,
+    ) -> Self {
         let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
         let nth = items
             .iter()
@@ -489,7 +563,7 @@ impl<'a> Search<'a> {
             across: BTreeSet::new(),
             across_in: BTreeSet::new(),
             grown: BTreeSet::new(),
-            stops: BTreeMap::new(),
+            known,
             nth,
             bodies,
         }
@@ -497,24 +571,30 @@ impl<'a> Search<'a> {
 
     /// Asks about the tools and screws of every two places, all at once.
     fn look_at_screws(&mut self) -> Result<(), Waits> {
-        let mut waits = false;
-        for p in 0..self.places.len() {
-            for q in p..self.places.len() {
-                match self.ways.fastened(p, q) {
-                    None => waits = true,
-                    Some(found) => {
-                        for (tool, by, blocked) in found.reach {
-                            self.reach.entry(tool).or_default().push((by, blocked));
-                        }
-                        for (screw, by) in found.holds {
-                            self.holds.entry(screw).or_default().push(by);
+        if self.known.fastened.is_none() {
+            let (mut all, mut waits) = (Fastened::default(), false);
+            for p in 0..self.places.len() {
+                for q in p..self.places.len() {
+                    match self.ways.fastened(p, q) {
+                        None => waits = true,
+                        Some(found) => {
+                            all.reach.extend(found.reach);
+                            all.holds.extend(found.holds);
                         }
                     }
                 }
             }
+            if waits {
+                return Err(Waits);
+            }
+            self.known.fastened = Some(all);
         }
-        if waits {
-            return Err(Waits);
+        let all = self.known.fastened.iter();
+        for (tool, by, blocked) in all.clone().flat_map(|all| &all.reach) {
+            self.reach.entry(*tool).or_default().push((*by, *blocked));
+        }
+        for (screw, by) in all.flat_map(|all| &all.holds) {
+            self.holds.entry(*screw).or_default().push(*by);
         }
         for (&screw, through) in &self.holds {
             let other = |by: &usize| self.items[*by].place != self.items[screw].place;
@@ -774,11 +854,21 @@ impl<'a> Search<'a> {
             left[*screw] = true;
         }
         let mut gone = Vec::new();
-        let free = |screw: usize, left: &[bool]| self.in_the_way(screw, |i| left[i]).is_none();
-        while let Some(n) = group.screws.iter().position(|screw| free(*screw, &left)) {
-            let screw = group.screws.remove(n);
-            left[screw] = false;
-            gone.push(screw);
+        // One that is out may free others, so until none is.
+        loop {
+            let before = gone.len();
+            group.screws.retain(|screw| {
+                let mut meets = self.reach.get(screw).into_iter().flatten();
+                let stays = meets.any(|(by, _)| left[*by]);
+                if !stays {
+                    left[*screw] = false;
+                    gone.push(*screw);
+                }
+                stays
+            });
+            if gone.len() == before {
+                break;
+            }
         }
         if !gone.is_empty() {
             gone.sort_unstable();
@@ -796,15 +886,9 @@ impl<'a> Search<'a> {
 
     /// The ways that may take something out of `group`.
     fn ways_of(&self, group: &Group) -> Vec<usize> {
-        let mut ways: Vec<usize> = (0..self.common).collect();
-        for place in self.places_of(group) {
-            for way in &self.places[place].ways {
-                if !ways.contains(way) {
-                    ways.push(*way);
-                }
-            }
-        }
-        ways
+        let places = self.places_of(group).into_iter();
+        let own = places.flat_map(|place| &self.places[place].ways).copied();
+        each_once((0..self.common).chain(own))
     }
 
     /// Which nodes of `group` stop which along `way`: for each node, those in
@@ -812,37 +896,19 @@ impl<'a> Search<'a> {
     fn edges(&mut self, group: &Group, way: usize) -> Result<Edges, Waits> {
         let node = self.node_of(group);
         let places: Vec<usize> = self.places_of(group).into_iter().collect();
+        let all = places.iter().enumerate();
+        let pairs = all.flat_map(|(i, p)| places[i..].iter().map(move |q| (*p, *q)));
+        // Whole parts do not move against themselves.
+        let pairs = pairs.filter(|(p, q)| p != q || group.fine);
+        let along = (self.known).along(self.ways, way, self.places.len(), pairs)?;
         let mut edges = vec![BTreeSet::new(); group.nodes.len()];
-        let mut waits = false;
-        for (i, &p) in places.iter().enumerate() {
-            for &q in &places[i..] {
-                // Whole parts do not move against themselves.
-                if p == q && !group.fine {
-                    continue;
-                }
-                let key = (way, p, q);
-                if !self.stops.contains_key(&key) {
-                    match self.ways.stops(way, p, q) {
-                        None => {
-                            waits = true;
-                            continue;
-                        }
-                        Some(found) => {
-                            self.stops.insert(key, found);
-                        }
-                    }
-                }
-                for (item, by) in &self.stops[&key] {
-                    if let (Some(a), Some(b)) = (node[*item], node[*by])
-                        && a != b
-                    {
-                        edges[a].insert(b);
-                    }
-                }
+        let inside = along.inside.iter().filter(|_| group.fine);
+        for (item, by) in along.between.iter().chain(inside) {
+            if let (Some(a), Some(b)) = (node[*item], node[*by])
+                && a != b
+            {
+                edges[a].insert(b);
             }
-        }
-        if waits {
-            return Err(Waits);
         }
         for screw in &group.screws {
             let held = self.held(*screw, &node);
@@ -877,11 +943,27 @@ impl<'a> Search<'a> {
             stays.extend(starts.last());
         }
         starts.retain(|n| !stays.contains(n));
-        let mut best: Option<(Vec<usize>, usize)> = None;
-        for way in self.ways_of(group) {
-            let edges = self.edges(group, way)?;
+        // Nothing may leave, whatever the worker would say.
+        if starts.is_empty() {
+            return Ok(None);
+        }
+        let key = (group.clone(), alone);
+        let mut tried = self.known.splits.remove(&key).unwrap_or_default();
+        let ways = self.ways_of(group);
+        while !tried.done && tried.ways < ways.len() {
+            let way = ways[tried.ways];
+            let edges = match self.edges(group, way) {
+                Ok(edges) => edges,
+                Err(waits) => {
+                    self.known.splits.insert(key, tried);
+                    return Err(waits);
+                }
+            };
+            tried.ways += 1;
             if let Some(free) = starts.iter().find(|n| edges[**n].is_empty()) {
-                return Ok(Some((vec![*free], way)));
+                tried.best = Some((vec![*free], way));
+                tried.done = true;
+                break;
             }
             for start in &starts {
                 // All that has to come along with it.
@@ -892,11 +974,14 @@ impl<'a> Search<'a> {
                 }
                 let leaves = along.is_disjoint(&stays);
                 let smaller = |(nodes, _): &(Vec<usize>, usize)| along.len() < nodes.len();
-                if leaves && best.as_ref().is_none_or(smaller) {
-                    best = Some((along.into_iter().collect(), way));
+                if leaves && tried.best.as_ref().is_none_or(smaller) {
+                    tried.best = Some((along.into_iter().collect(), way));
                 }
             }
         }
+        tried.done = true;
+        let best = tried.best.clone();
+        self.known.splits.insert(key, tried);
         Ok(best)
     }
 
@@ -1008,9 +1093,9 @@ impl<'a> Search<'a> {
         let mut best: Option<(Vec<usize>, usize)> = None;
         for way in self.ways_of(group) {
             self.edges(group, way)?;
-            let stops = self.stops.range((way, 0, 0)..(way + 1, 0, 0));
+            let stops = self.known.along.get(&way).into_iter();
             let by: BTreeSet<usize> = stops
-                .flat_map(|(_, found)| found)
+                .flat_map(|along| along.between.iter().chain(&along.inside))
                 .filter(|(item, by)| {
                     let with = |i: usize| node[i].map(|n| along.contains(&n));
                     with(*item) == Some(true) && with(*by) == Some(false) && !own.contains(by)

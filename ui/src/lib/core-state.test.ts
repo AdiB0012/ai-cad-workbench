@@ -257,12 +257,12 @@ describe('core state', () => {
     await state.run('chat_send', { text: 'Design a gearbox.' });
     expect(state.chat.turn).not.toBeNull();
 
-    // A selection that waits in the core, as behind a tool call of the
-    // turn, and a stop whose answer waits for that call to end.
-    core.slow('selection_set', 400);
+    // A command that waits in the core, as behind a tool call of the turn,
+    // and a stop whose answer waits for that call to end.
+    core.slow('problem_dismiss', 400);
     core.slow('chat_stop', 40);
-    const selecting = state.run('selection_set', { target: { part: { part: 'motor_mount' } }, add: false });
-    await vi.waitFor(() => expect(core.calls.at(-1)?.command).toBe('selection_set'));
+    const waiting = state.dismissLastRun();
+    await vi.waitFor(() => expect(core.calls.at(-1)?.command).toBe('problem_dismiss'));
     state.failure = { code: 'io', detail: 'an earlier command failed' };
     const stopping = state.stopReply();
     expect(state.stopping).toBe(true);
@@ -274,12 +274,12 @@ describe('core state', () => {
     expect(state.failure).toBeNull();
     expect(state.chat.turn).toBeNull();
     expect(state.chat.messages.at(-1)?.state).toBe('stopped');
-    // The selection is still under way: the stop did not wait for it.
+    // That command is still under way: the stop did not wait for it.
     expect(state.pending).toBe(1);
     const sent = core.calls.map((c) => c.command);
     expect(sent.filter((c) => c === 'chat_stop')).toHaveLength(1);
-    expect(sent.indexOf('selection_set')).toBeLessThan(sent.indexOf('chat_stop'));
-    expect(await selecting).toBe(true);
+    expect(sent.indexOf('problem_dismiss')).toBeLessThan(sent.indexOf('chat_stop'));
+    expect(await waiting).toBe(true);
     expect(state.pending).toBe(0);
   });
 
@@ -433,6 +433,34 @@ describe('core state', () => {
     await clear;
     await Promise.resolve();
     expect(state.picking).toBeNull();
+  });
+
+  it('selects while a command runs, and sends a message only after the click before it (F-110, NF-05)', async () => {
+    const core = createMockCore(undefined, undefined, undefined, 'Mock model');
+    const state = new CoreState(core);
+    await state.start();
+    await state.run('project_open', { folder: '/projects/gearbox' });
+    // A command that holds the core, as the assistant's Verify of a whole car.
+    const letGo = core.hold('problem_dismiss');
+    const waiting = state.dismissLastRun();
+    await vi.waitFor(() => expect(core.calls.at(-1)?.command).toBe('problem_dismiss'));
+    expect(await state.selectTarget({ part: { part: 'motor_mount' } }, false)).toBe(true);
+    expect(state.selectedRefs).toMatchObject([{ part: 'motor_mount' }]);
+    expect(await state.clearSelection()).toBe(true);
+    expect(state.selectedRefs).toEqual([]);
+    expect(state.pending).toBe(1);
+
+    // The message waits for both, so it goes with what was clicked.
+    const click = core.hold('selection_set');
+    const selecting = state.selectTarget({ part: { part: 'motor_mount' } }, false);
+    const sending = state.sendMessage('Make it stiffer.');
+    letGo();
+    await waiting;
+    await vi.waitFor(() => expect(core.calls.at(-1)?.command).toBe('selection_set'));
+    click();
+    expect(await selecting).toBe(true);
+    expect(await sending).toBe(true);
+    expect(state.chat.messages[0]?.selection).toMatchObject([{ part: 'motor_mount' }]);
   });
 
   it('exports a part, keeps the answer until the model changes, and shows a failed command', async () => {

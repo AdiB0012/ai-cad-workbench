@@ -67,6 +67,7 @@ pub mod resolution;
 pub mod run;
 pub mod scrub;
 pub mod selection;
+pub mod sent;
 pub mod settings;
 pub mod shared;
 pub mod slicing;

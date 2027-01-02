@@ -22,8 +22,9 @@ struct Blocks {
     tools: Vec<Option<Corners>>,
     holds: Vec<(usize, usize)>,
     parts: Vec<usize>,
-    /// What was asked: with `slow`, an answer comes only once it was.
-    asked: BTreeSet<(usize, usize, usize)>,
+    /// What was asked, and how often: with `slow`, an answer comes only once
+    /// it was.
+    asked: BTreeMap<(usize, usize, usize), usize>,
     slow: bool,
 }
 
@@ -69,7 +70,9 @@ impl Blocks {
     }
 
     fn known(&mut self, ask: (usize, usize, usize)) -> bool {
-        !self.asked.insert(ask) || !self.slow
+        let times = self.asked.entry(ask).or_default();
+        *times += 1;
+        *times > 1 || !self.slow
     }
 
     fn pairs(&self, p: usize, q: usize) -> Vec<(usize, usize)> {
@@ -96,8 +99,21 @@ impl Blocks {
             })
             .collect();
         let items = self.items.clone();
+        self.asked.clear();
+        let mut known = Known::default();
         for _ in 0..100 {
-            if let Ok(apart) = take_apart(&items, &places, WAYS.len(), self) {
+            if let Ok(apart) = take_apart(&items, &places, WAYS.len(), self, &mut known) {
+                // What is known already gives the same once more.
+                let again = take_apart(&items, &places, WAYS.len(), self, &mut known);
+                assert_eq!(again.as_ref(), Ok(&apart));
+                // An answer along a way is read once, and asked for before
+                // that where it was not there yet: a car has too many to read
+                // all of them again whenever a few more are there.
+                let most = 1 + usize::from(self.slow);
+                let of_ways = self.asked.iter().filter(|(ask, _)| ask.0 != TOOLS);
+                for (ask, times) in of_ways {
+                    assert!(*times <= most, "{ask:?} {times} times");
+                }
                 return apart;
             }
         }
@@ -285,7 +301,6 @@ fn whatever_stands_where_each_finding_is_one_thing_with_something_in_its_way() {
         stuck += once.len();
         // Answers that come one after the other end in the same.
         car.slow = true;
-        car.asked.clear();
         assert_eq!(car.apart(), apart, "{round}");
     }
     assert!(stuck > 400, "{stuck} is too few to say much");
@@ -589,8 +604,9 @@ impl Blocks {
         };
         let places: Vec<Place> = self.parts.iter().map(place).collect();
         let items = self.items.clone();
+        let mut known = Known::default();
         for _ in 0..100 {
-            if let Ok(alone) = out_alone(item, &items, &places, WAYS.len(), self) {
+            if let Ok(alone) = out_alone(item, &items, &places, WAYS.len(), self, &mut known) {
                 return (alone.way, alone.by);
             }
         }
