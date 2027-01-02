@@ -35,6 +35,8 @@ const SUPPORTS_MM: f64 = 12.0;
 const ZONE_MM: f64 = 1.0;
 /// What two numbers of the kernel may differ by, in mm.
 const NOISE_MM: f64 = 0.01;
+/// How much larger the outline of a long part may be than the part, in mm.
+const MESH_MM: f64 = 0.5;
 
 fn rect(length: f64, width: f64) -> Value {
     json!([{ "id": "r", "rect": { "centre_mm": [0, 0], "length_mm": length, "width_mm": width } }])
@@ -379,10 +381,17 @@ fn a_part_longer_than_the_plate_lies_on_the_slant_in_its_files() {
     let run = window::start(dir.path(), None);
     part(&run, "beam", rect(277.0, 80.2), 20.0);
     part(&run, "clip", rect(30.0, 20.0), 5.0);
-    let corners = [(-165.0, 0.0), (0.0, -30.0), (165.0, 0.0), (0.0, 30.0)];
-    let lines: Vec<Value> = (0..4)
+    let corners = [
+        (-165.0, -3.0),
+        (0.0, -30.0),
+        (165.0, -3.0),
+        (165.0, 3.0),
+        (0.0, 30.0),
+        (-165.0, 3.0),
+    ];
+    let lines: Vec<Value> = (0..6)
         .map(|n| {
-            let (from, to) = (corners[n], corners[(n + 1) % 4]);
+            let (from, to) = (corners[n], corners[(n + 1) % 6]);
             json!({ "id": format!("l{n}"), "line": { "from_mm": [from.0, from.1], "to_mm": [to.0, to.1] } })
         })
         .collect();
@@ -413,9 +422,12 @@ fn a_part_longer_than_the_plate_lies_on_the_slant_in_its_files() {
         for file in [export(&run, plate), written(&run, &own)] {
             let there = in_file(&file);
             assert_eq!(there.len(), 1);
+            // The window shows it a little larger than it is: by how far a
+            // mesh may lie off the part's surface.
             for (now, shown) in there[0].iter().zip(&rect) {
-                let far = (now[0] - shown[0]).abs().max((now[1] - shown[1]).abs());
-                assert!(far < NOISE_MM, "{name}: {there:?} is not {rect:?}");
+                let more = [now[0] - shown[0], shown[1] - now[1]];
+                let close = more.iter().all(|mm| (-NOISE_MM..MESH_MM).contains(mm));
+                assert!(close, "{name}: {there:?} is not {rect:?}");
             }
         }
     }

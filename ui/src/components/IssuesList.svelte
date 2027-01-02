@@ -480,10 +480,12 @@
             <span class="against">{t('checks.against', { target: madeForLine(part.made_for, t) })}</span>
           {/if}
           {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}
-          {#if improvable(part)}<ActionButton id={`optimize.start.${part.part}`} variant="text" />{/if}
-          <!-- What a check finds on a part that is bought is no fault of it: this says so (F-404). -->
-          {#if (part.worst === 'warn' || part.worst === 'fail') && actions.has(`part.buy.${part.part}`)}<ActionButton id={`part.buy.${part.part}`} variant="text">{t('part.buyIt')}</ActionButton>{/if}
-          {#if !part.with_supports && actions.has(withSupportsId(part.part))}<ActionButton id={withSupportsId(part.part)} variant="text" />{/if}
+          <span class="ways">
+            {#if improvable(part)}<ActionButton id={`optimize.start.${part.part}`} variant="text" />{/if}
+            <!-- What a check finds on a part that is bought is no fault of it: this says so (F-404). -->
+            {#if (part.worst === 'warn' || part.worst === 'fail') && actions.has(`part.buy.${part.part}`)}<ActionButton id={`part.buy.${part.part}`} variant="text">{t('part.buyIt')}</ActionButton>{/if}
+            {#if !part.with_supports && actions.has(withSupportsId(part.part))}<ActionButton id={withSupportsId(part.part)} variant="text" />{/if}
+          </span>
         </div>
         {#if part.error}
           <p class="error">{checksError(part.error)}</p>
@@ -631,6 +633,13 @@
     gap: 2px 10px;
     min-height: 30px;
     padding: 2px 8px 0;
+  }
+  /* What can be done for the part goes to the next line as one, under its name. */
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    margin-left: 10px;
   }
   .name {
     font-weight: 600;
