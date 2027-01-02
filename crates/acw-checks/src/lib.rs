@@ -54,7 +54,7 @@ pub mod orientation;
 pub mod spaces;
 pub mod vehicle;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::OnceLock;
 
@@ -977,15 +977,20 @@ pub type Outcome<E = String> = Result<CheckResult, E>;
 /// and targets").
 #[derive(Debug, Clone)]
 pub struct Kept<E = String, T = CheckResult> {
-    kept: BTreeMap<String, Result<T, E>>,
-    order: VecDeque<String>,
+    /// Each outcome with the turn it was last used in.
+    kept: BTreeMap<String, (u64, Result<T, E>)>,
+    /// The keys by that turn, so the one used longest ago is found at once,
+    /// however many are kept.
+    used: BTreeMap<u64, String>,
+    turn: u64,
 }
 
 impl<E, T> Default for Kept<E, T> {
     fn default() -> Self {
         Self {
             kept: BTreeMap::new(),
-            order: VecDeque::new(),
+            used: BTreeMap::new(),
+            turn: 0,
         }
     }
 }
@@ -1014,18 +1019,31 @@ impl<E, T> Kept<E, T> {
 
 impl<E: Clone, T: Clone> Kept<E, T> {
     pub fn get(&mut self, key: &str) -> Option<Result<T, E>> {
-        let found = self.kept.get(key).cloned()?;
-        self.touch(key);
+        let (used, outcome) = self.kept.get_mut(key)?;
+        let found = outcome.clone();
+        self.turn += 1;
+        if let Some(key) = self.used.remove(used) {
+            self.used.insert(self.turn, key);
+        }
+        *used = self.turn;
         Some(found)
+    }
+
+    /// Whether something is kept under `key`. Asking does not count as a use.
+    pub fn has(&self, key: &str) -> bool {
+        self.kept.contains_key(key)
     }
 
     /// Keep `outcome` under `key`; at least `room` outcomes stay.
     pub fn put(&mut self, key: String, outcome: Result<T, E>, room: usize) {
-        self.kept.insert(key.clone(), outcome);
-        self.touch(&key);
-        while self.order.len() > room.max(KEPT) {
-            if let Some(old) = self.order.pop_front() {
-                self.kept.remove(&old);
+        self.turn += 1;
+        if let Some((used, _)) = self.kept.insert(key.clone(), (self.turn, outcome)) {
+            self.used.remove(&used);
+        }
+        self.used.insert(self.turn, key);
+        while self.used.len() > room.max(KEPT) {
+            if let Some((_, oldest)) = self.used.pop_first() {
+                self.kept.remove(&oldest);
             }
         }
     }
@@ -1035,21 +1053,20 @@ impl<E: Clone, T: Clone> Kept<E, T> {
     /// Results stay: a check is deterministic (NF-09).
     pub fn forget_failures(&mut self, version: &str, drop: impl Fn(&E) -> bool) {
         let prefix = format!("{version} ");
-        self.kept.retain(|key, outcome| {
-            !(key.starts_with(&prefix) && matches!(outcome, Err(err) if drop(err)))
+        self.kept.retain(|key, (used, outcome)| {
+            let goes = key.starts_with(&prefix) && matches!(outcome, Err(err) if drop(err));
+            if goes {
+                self.used.remove(used);
+            }
+            !goes
         });
-        self.order.retain(|key| self.kept.contains_key(key));
     }
 
     /// Lets go of what is kept under `key`, a result too.
     pub fn forget(&mut self, key: &str) {
-        self.kept.remove(key);
-        self.order.retain(|k| k != key);
-    }
-
-    fn touch(&mut self, key: &str) {
-        self.order.retain(|k| k != key);
-        self.order.push_back(key.to_string());
+        if let Some((used, _)) = self.kept.remove(key) {
+            self.used.remove(&used);
+        }
     }
 }
 

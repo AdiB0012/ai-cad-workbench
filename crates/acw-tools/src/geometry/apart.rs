@@ -11,13 +11,16 @@
 //!   they go are a collision and no second finding here.
 //! - **Whole or not at all.** What comes out depends on everything in the
 //!   car, so nothing shows before the last answer is there.
+//! - **Once for an assembly.** The search stands still while it waits for
+//!   answers and goes on with them. It never starts anew for the same parts
+//!   at the same places: a car of a hundred parts waits hundreds of times.
 //!
 //! Nothing here changes the model or holds a commit (AD-17).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use acw_checks::apart::{self, Apart, Fastened, Item, Kind, Place, Seen, Step, Stuck, Ways};
+use acw_checks::apart::{self, Apart, Fastened, Item, Kind, Known, Place, Seen, Step, Stuck, Ways};
 use acw_core::ProjectState;
 use acw_core::assembly::Pose;
 use acw_core::component;
@@ -26,7 +29,9 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::answers::Answers;
-use super::collisions::{Meets, NotCompared, Side, Solid, Standing, TURN_STEPS, near, settled};
+use super::collisions::{
+    Meets, NotCompared, Side, Solid, Standing, TURN_STEPS, Wanted, near, settled,
+};
 use super::{Gate, Run, is_imported, point};
 use crate::error::{ErrorCode, ToolError};
 
@@ -163,19 +168,46 @@ pub struct AssemblyOrder {
 #[derive(Default)]
 pub(super) struct Dismantling {
     answers: Answers<Seen>,
-    /// How many times the worker answered.
-    told: u64,
-    /// What came of the last look, for which assembly and after how many
-    /// answers.
-    last: Option<(String, u64, Arc<Looked>)>,
+    /// The assemblies looked at last, the newest first.
+    looks: Vec<Looking>,
 }
 
-/// What a look at the assembly came to.
-struct Looked {
-    order: AssemblyOrder,
+/// How many assemblies are remembered: the one of the project, and the one
+/// before the change that is being looked at (`crate::apart::of_build`).
+const LOOKS: usize = 2;
+
+/// An assembly, and how far it is taken apart.
+struct Looking {
+    assembly: Assembly,
+    known: Known,
+    /// The questions the search waits for.
     open: Vec<Ask>,
-    /// The parts the open questions are about, as the worker takes them.
-    calls: BTreeMap<String, (String, Value)>,
+    /// The key of every question this took, open or not.
+    asked: BTreeSet<String>,
+    /// Why two places could not be looked at.
+    failed: BTreeMap<(usize, usize), String>,
+    order: AssemblyOrder,
+}
+
+/// The parts at their places, as the search takes them. All of it follows
+/// from `key`.
+struct Assembly {
+    key: String,
+    standing: Vec<Standing>,
+    solids: BTreeMap<String, Arc<Solid>>,
+    /// What stands at each place.
+    taken: Vec<Arc<Taken>>,
+    /// The number of the first thing at each place.
+    first: Vec<usize>,
+    items: Vec<Item>,
+    places: Vec<Place>,
+    ways: Vec<[f64; 3]>,
+    /// Two things that are in each other already.
+    overlaps: BTreeSet<(usize, usize)>,
+    /// The batteries among the bought components, by number (F-406).
+    batteries: Vec<usize>,
+    not_looked_at: Vec<NotCompared>,
+    left_out: BTreeSet<String>,
 }
 
 /// One question about two shapes or one, by the key its answer is kept under.
@@ -218,6 +250,10 @@ impl Trouble {
     fn at(&self, key: &str) -> Option<&ToolError> {
         self.of.get(key).or(self.rest.as_ref())
     }
+
+    fn is_empty(&self) -> bool {
+        self.of.is_empty() && self.rest.is_none()
+    }
 }
 
 /// One thing in a part.
@@ -257,9 +293,15 @@ impl Gate {
         state: &ProjectState,
         left_out: &BTreeSet<String>,
     ) -> AssemblyOrder {
-        self.look_apart(state, left_out, &Trouble::default())
-            .order
-            .clone()
+        match self.looking(state, left_out) {
+            Err(waits) => *waits,
+            Ok(mut looking) => {
+                self.look_on(&mut looking, &Trouble::default());
+                let order = looking.order.clone();
+                self.apart.remember(looking);
+                order
+            }
+        }
     }
 
     /// [`Gate::assembly_order`] with everything looked at that can be: what
@@ -274,21 +316,10 @@ impl Gate {
         let left_out = self
             .collisions(state, clearance_mm, None, false)
             .waiting_parts;
-        let mut trouble = Trouble::default();
-        let looked = loop {
-            let looked = self.look_apart(state, &left_out, &trouble);
-            let Some((_, question, call)) = self.next_asks(&looked) else {
-                break looked;
-            };
-            let answer = self.geometry.apart(&call);
-            // What failed for several is asked again one by one.
-            if let Err(err) = self.keep_apart(&question, answer, false)
-                && let [key] = question.keys.as_slice()
-            {
-                trouble.with(key, err);
-            }
+        let mut order = match self.looking(state, &left_out) {
+            Err(waits) => *waits,
+            Ok(looking) => self.look_through(looking),
         };
-        let mut order = looked.order.clone();
         if order.waits {
             // Two places that nobody could compare hold up the whole.
             let why = (compared.not_compared.last())
@@ -311,6 +342,30 @@ impl Gate {
         order
     }
 
+    /// Takes the assembly apart to the end, with what the worker says now.
+    fn look_through(&mut self, mut looking: Looking) -> AssemblyOrder {
+        let mut trouble = Trouble::default();
+        loop {
+            self.look_on(&mut looking, &trouble);
+            let Some((_, question, call)) = self.next_asks(&looking) else {
+                break;
+            };
+            let answer = self.geometry.apart(&call);
+            // What failed for several is asked again one by one.
+            if let Err(err) = self.keep_apart(&question, answer, false)
+                && let [key] = question.keys.as_slice()
+            {
+                trouble.with(key, err);
+            }
+        }
+        let order = looking.order.clone();
+        // The trouble is this caller's alone, and so is what came of it.
+        if trouble.is_empty() {
+            self.apart.remember(looking);
+        }
+        order
+    }
+
     /// What the worker is to be asked next about it. None when nothing is
     /// open, also while a rebuild or the collisions are waited for.
     pub fn assembly_question(
@@ -318,15 +373,19 @@ impl Gate {
         state: &ProjectState,
         left_out: &BTreeSet<String>,
     ) -> Option<super::Question> {
-        let looked = self.look_apart(state, left_out, &Trouble::default());
-        let (part, question, call) = self.next_asks(&looked)?;
+        let mut looking = self.looking(state, left_out).ok()?;
+        self.look_on(&mut looking, &Trouble::default());
+        let next = self.next_asks(&looking);
+        self.apart.remember(looking);
+        let (part, question, call) = next?;
         Some(super::Question::apart(&part, question, call))
     }
 
-    /// The next questions that are open in `looked`, with the part the first
+    /// The next questions that are open in `looking`, with the part the first
     /// is about, and the call that asks them.
-    fn next_asks(&self, looked: &Looked) -> Option<(String, ApartQuestion, Value)> {
-        let batch = (self.apart.answers).batch(&looked.open, |ask| ask.key.as_str(), BATCH);
+    fn next_asks(&self, looking: &Looking) -> Option<(String, ApartQuestion, Value)> {
+        let batch = (self.apart.answers).batch(&looking.open, |ask| ask.key.as_str(), BATCH);
+        let assembly = &looking.assembly;
         let first = batch.first()?;
         let mut parts = Map::new();
         for ask in &batch {
@@ -334,8 +393,8 @@ impl Gate {
                 .into_iter()
                 .flatten()
             {
-                if let Some((_, call)) = looked.calls.get(digest) {
-                    parts.insert(digest.clone(), call.clone());
+                if let Some(taken) = assembly.part(digest) {
+                    parts.insert(digest.clone(), taken.call.clone());
                 }
             }
         }
@@ -357,7 +416,7 @@ impl Gate {
             keys: batch.iter().map(|ask| ask.key.clone()).collect(),
             along: batch.iter().map(|ask| ask.along.is_some()).collect(),
         };
-        let part = looked.calls.get(&first.a)?.0.clone();
+        let part = assembly.solids.get(&first.a)?.part.clone();
         Some((part, question, json!({ "parts": parts, "asks": asks })))
     }
 
@@ -377,8 +436,8 @@ impl Gate {
     /// shapes whatever became of the model, and takes a moment, so only one
     /// that is there already is not.
     pub(super) fn still_asks_apart(&mut self, question: &ApartQuestion) -> bool {
-        let answers = &mut self.apart.answers;
-        question.keys.iter().any(|key| answers.get(key).is_none())
+        let answers = &self.apart.answers;
+        question.keys.iter().any(|key| !answers.has(key))
     }
 
     /// Keeps what the worker said to `question`.
@@ -402,31 +461,24 @@ impl Gate {
             apart::read(&answer, &question.along)
                 .map_err(|err| ToolError::new(ErrorCode::WorkerCrashed, err.to_string()))
         });
-        self.apart.told += 1;
         self.apart.answers.keep(&question.keys, seen, keep_trouble)
     }
 
-    /// Takes the assembly apart as far as the answers go. What the worker
-    /// had `trouble` with is not asked again.
-    fn look_apart(
+    /// The assembly of `state`, and how far it is taken apart already. While
+    /// a rebuild or the collisions are waited for, the order that says so.
+    fn looking(
         &mut self,
         state: &ProjectState,
         left_out: &BTreeSet<String>,
-        trouble: &Trouble,
-    ) -> Arc<Looked> {
+    ) -> Result<Looking, Box<AssemblyOrder>> {
         let collisions = self.collisions(state, state.clearance_mm(), None, false);
         let wanted = self.wanted_pairs(state, None, None, Run::Kept);
-        let not_looked_at = wanted.not_compared;
         if collisions.waiting_count > 0 || !wanted.waiting_parts.is_subset(left_out) {
-            return Arc::new(Looked {
-                order: AssemblyOrder {
-                    not_looked_at,
-                    waits: true,
-                    ..AssemblyOrder::default()
-                },
-                open: Vec::new(),
-                calls: BTreeMap::new(),
-            });
+            return Err(Box::new(AssemblyOrder {
+                not_looked_at: wanted.not_compared,
+                waits: true,
+                ..AssemblyOrder::default()
+            }));
         }
         let overlaps: Vec<(&Side, &Side)> = (collisions.findings.iter())
             .filter(|found| matches!(found.how, Meets::Overlap { .. }))
@@ -446,66 +498,104 @@ impl Gate {
             .iter()
             .map(|(a, b)| json!([[a.place, a.item, a.body], [b.place, b.item, b.body]]))
             .collect();
-        let failed: Vec<&String> = trouble.of.keys().collect();
+        let batteries: Vec<(&str, String)> = (wanted.standing.iter())
+            .flat_map(|at| {
+                let part = state.placement(&at.place).map(|at| at.part.as_str());
+                let own = part.into_iter().flat_map(|part| batteries_in(state, part));
+                own.map(|feature| (at.place.as_str(), feature))
+            })
+            .collect();
         let key = json!([
             stands,
             apart,
-            not_looked_at,
-            wanted.waiting_parts,
-            failed,
-            trouble.rest.is_some()
+            batteries,
+            wanted.not_compared,
+            wanted.waiting_parts
         ])
         .to_string();
-        if let Some((of, told, looked)) = &self.apart.last
-            && *of == key
-            && *told == self.apart.told
-        {
-            return looked.clone();
+        let looks = &mut self.apart.looks;
+        if let Some(n) = looks.iter().position(|look| look.assembly.key == key) {
+            return Ok(looks.remove(n));
         }
-        let taken: BTreeMap<&str, Taken> = (wanted.solids.iter())
-            .map(|(digest, solid)| (digest.as_str(), Taken::of(solid)))
+        let batteries = batteries
+            .into_iter()
+            .map(|(place, feature)| (place.to_string(), feature))
             .collect();
+        let assembly = Assembly::of(key, wanted, &overlaps, batteries);
+        Ok(Looking::new(assembly))
+    }
+
+    /// Goes on with what the worker said since. What it had `trouble` with is
+    /// not asked again.
+    fn look_on(&mut self, looking: &mut Looking, trouble: &Trouble) {
+        if !looking.order.waits {
+            return;
+        }
         let answers = &mut self.apart.answers;
-        let mut look = Look::at(&wanted.standing, &taken, &overlaps, answers, trouble);
-        let places = look.places();
-        let items = look.items();
-        let out = apart::take_apart(&items, &places, COMMON.len(), &mut look);
-        let batteries = look.batteries(state);
-        let alone: Result<Vec<_>, _> = (batteries.iter())
-            .map(|item| apart::out_alone(*item, &items, &places, COMMON.len(), &mut look))
-            .collect();
-        let (open, asked) = (std::mem::take(&mut look.open), look.asked.len());
-        let mut order = match out.and_then(|out| Ok((out, alone?))) {
-            Ok((out, alone)) => AssemblyOrder {
-                batteries: look.come_out(&batteries, &alone, &wanted.solids),
-                ..look.order(&out, &wanted.solids)
-            },
-            Err(apart::Waits) => AssemblyOrder {
+        (looking.open).retain(|ask| !answers.has(&ask.key) && trouble.at(&ask.key).is_none());
+        // It gets no further before the last of them is there.
+        if looking.open.is_empty() {
+            looking.search(answers, trouble);
+            answers.make_room(looking.asked.len());
+        }
+        if looking.order.waits {
+            looking.order.open_count = looking.open.len();
+        }
+    }
+}
+
+impl Dismantling {
+    fn remember(&mut self, looking: Looking) {
+        self.looks.insert(0, looking);
+        self.looks.truncate(LOOKS);
+    }
+}
+
+impl Looking {
+    fn new(assembly: Assembly) -> Self {
+        Self {
+            order: AssemblyOrder {
+                not_looked_at: assembly.not_looked_at.clone(),
+                left_out: assembly.left_out.clone(),
                 waits: true,
-                open_count: open.len(),
                 ..AssemblyOrder::default()
             },
-        };
-        order.not_looked_at = not_looked_at;
-        order.left_out = wanted.waiting_parts;
-        if !order.waits {
-            order.not_looked_at.extend(look.not_seen());
+            assembly,
+            known: Known::default(),
+            open: Vec::new(),
+            asked: BTreeSet::new(),
+            failed: BTreeMap::new(),
         }
-        self.apart.answers.make_room(asked);
-        let called = |digest: &String| {
-            let part = wanted.solids.get(digest)?.part.clone();
-            Some((
-                digest.clone(),
-                (part, taken.get(digest.as_str())?.call.clone()),
-            ))
+    }
+
+    /// Takes the assembly apart as far as the answers go.
+    fn search(&mut self, answers: &mut Answers<Seen>, trouble: &Trouble) {
+        let Self {
+            assembly,
+            known,
+            open,
+            asked,
+            failed,
+            order,
+        } = self;
+        let mut look = Look {
+            at: assembly,
+            answers,
+            trouble,
+            open,
+            asked,
+            failed,
+            seen_along: None,
         };
-        let of = open
-            .iter()
-            .flat_map(|ask| [Some(&ask.a), ask.b.as_ref().map(|(b, _)| b)]);
-        let calls = of.flatten().filter_map(called).collect();
-        let looked = Arc::new(Looked { order, open, calls });
-        self.apart.last = Some((key, self.apart.told, looked.clone()));
-        looked
+        let (items, places) = (&assembly.items, &assembly.places);
+        let out = apart::take_apart(items, places, COMMON.len(), &mut look, known);
+        let alone: Result<Vec<_>, _> = (assembly.batteries.iter())
+            .map(|item| apart::out_alone(*item, items, places, COMMON.len(), &mut look, known))
+            .collect();
+        if let Ok((out, alone)) = out.and_then(|out| Ok((out, alone?))) {
+            *order = assembly.order(&out, &alone);
+            order.not_looked_at.extend(assembly.not_seen(failed));
+        }
     }
 }
 
@@ -740,101 +830,83 @@ fn seen_by(pose: &Pose, way: [f64; 3]) -> [f64; 3] {
     })
 }
 
-/// The assembly, with what the worker said of it.
-struct Look<'a> {
-    standing: &'a [Standing],
-    taken: Vec<&'a Taken>,
-    /// The number of the first thing at each place.
-    first: Vec<usize>,
-    ways: Vec<[f64; 3]>,
-    /// Two things that are in each other already.
-    overlaps: BTreeSet<(usize, usize)>,
-    answers: &'a mut Answers<Seen>,
-    trouble: &'a Trouble,
-    open: Vec<Ask>,
-    /// The key of every question this took, open or not.
-    asked: BTreeSet<String>,
-    /// Why two places could not be looked at.
-    failed: BTreeMap<(usize, usize), String>,
-}
-
-impl<'a> Look<'a> {
-    fn at(
-        standing: &'a [Standing],
-        taken: &'a BTreeMap<&str, Taken>,
+impl Assembly {
+    /// The parts that `wanted` found, with the things of each that are in
+    /// each other, and the batteries by place and feature.
+    fn of(
+        key: String,
+        wanted: Wanted,
         overlaps: &[(&Side, &Side)],
-        answers: &'a mut Answers<Seen>,
-        trouble: &'a Trouble,
+        batteries: Vec<(String, String)>,
     ) -> Self {
-        let taken: Vec<&Taken> = (standing.iter())
-            .filter_map(|at| taken.get(at.solid.as_str()))
+        let parts: BTreeMap<&String, Arc<Taken>> = (wanted.solids.iter())
+            .map(|(digest, solid)| (digest, Arc::new(Taken::of(solid))))
             .collect();
-        let mut first = Vec::new();
-        let mut count = 0;
-        for one in &taken {
-            first.push(count);
-            count += one.things.len();
-        }
-        let mut look = Self {
-            standing,
-            taken,
-            first,
+        let taken: Vec<Arc<Taken>> = (wanted.standing.iter())
+            .map(|at| parts[&at.solid].clone())
+            .collect();
+        let mut out = Self {
+            key,
+            first: Vec::new(),
+            items: Vec::new(),
+            places: Vec::new(),
             ways: COMMON.to_vec(),
             overlaps: BTreeSet::new(),
-            answers,
-            trouble,
-            open: Vec::new(),
-            asked: BTreeSet::new(),
-            failed: BTreeMap::new(),
+            batteries: Vec::new(),
+            not_looked_at: wanted.not_compared,
+            left_out: wanted.waiting_parts,
+            standing: wanted.standing,
+            taken,
+            solids: wanted.solids,
         };
+        for (place, one) in out.taken.iter().enumerate() {
+            out.first.push(out.items.len());
+            let kinds = one.things.iter().map(|thing| thing.kind);
+            out.items.extend(kinds.map(|kind| Item { place, kind }));
+        }
+        out.number_ways();
+        let at: BTreeMap<&str, usize> = (out.standing.iter().enumerate())
+            .map(|(p, at)| (at.place.as_str(), p))
+            .collect();
         for (a, b) in overlaps {
+            let Some((p, q)) =
+                (at.get(a.place.as_str()).copied()).zip(at.get(b.place.as_str()).copied())
+            else {
+                continue;
+            };
             // What is so inside a part is so at each of its places.
-            let inside = a.place == b.place;
-            for p in 0..standing.len() {
-                let of = |side: &Side| {
-                    if inside {
-                        let part = &look.standing[p].solid;
-                        let at = standing.iter().find(|at| at.place == side.place)?;
-                        (at.solid == *part).then_some(p)
-                    } else {
-                        standing.iter().position(|at| at.place == side.place)
-                    }
-                };
-                let number = |side: &Side| look.number(of(side)?, &side.item, &side.body);
-                if let Some((a, b)) = number(a).zip(number(b)) {
-                    look.overlaps.extend([(a, b), (b, a)]);
+            let all: Vec<(usize, usize)> = if p == q {
+                let solid = &out.standing[p].solid;
+                let every = 0..out.standing.len();
+                every
+                    .filter(|p| out.standing[*p].solid == *solid)
+                    .map(|p| (p, p))
+                    .collect()
+            } else {
+                vec![(p, q)]
+            };
+            for (p, q) in all {
+                let ends = out
+                    .number(p, &a.item, &a.body)
+                    .zip(out.number(q, &b.item, &b.body));
+                if let Some((a, b)) = ends {
+                    out.overlaps.extend([(a, b), (b, a)]);
                 }
             }
         }
-        look
-    }
-
-    /// The number of a thing at the place `p`.
-    fn number(&self, p: usize, item: &Option<String>, body: &Option<String>) -> Option<usize> {
-        let things = &self.taken.get(p)?.things;
-        let nth = (things.iter()).position(|one| one.item == *item && one.body == *body)?;
-        Some(self.first[p] + nth)
-    }
-
-    /// The place of the thing `item`, and the thing.
-    fn thing(&self, item: usize) -> (usize, &'a Thing) {
-        let place = self.first.partition_point(|first| *first <= item) - 1;
-        (place, &self.taken[place].things[item - self.first[place]])
-    }
-
-    fn items(&self) -> Vec<Item> {
-        let of = |(place, one): (usize, &&Taken)| -> Vec<Item> {
-            let kinds = one.things.iter().map(|thing| thing.kind);
-            kinds.map(|kind| Item { place, kind }).collect()
-        };
-        self.taken.iter().enumerate().flat_map(of).collect()
+        out.batteries = batteries
+            .into_iter()
+            .filter_map(|(place, feature)| {
+                out.number(*at.get(place.as_str())?, &Some(feature), &None)
+            })
+            .collect();
+        out
     }
 
     /// The places, each with the ways its part suggests, which get their
     /// numbers here.
-    fn places(&mut self) -> Vec<Place> {
+    fn number_ways(&mut self) {
         let mut parts: Vec<&str> = Vec::new();
-        let mut places = Vec::new();
         for (at, taken) in self.standing.iter().zip(&self.taken) {
             let part = (parts.iter().position(|part| *part == at.solid)).unwrap_or(parts.len());
             if part == parts.len() {
@@ -851,13 +923,31 @@ impl<'a> Look<'a> {
                     }
                 }
             }
-            places.push(Place {
+            self.places.push(Place {
                 part,
                 size: taken.volume_mm3,
                 ways: own,
             });
         }
-        places
+    }
+
+    /// The part with the shape `digest`.
+    fn part(&self, digest: &str) -> Option<&Taken> {
+        let p = self.standing.iter().position(|at| at.solid == *digest)?;
+        Some(&self.taken[p])
+    }
+
+    /// The number of a thing at the place `p`.
+    fn number(&self, p: usize, item: &Option<String>, body: &Option<String>) -> Option<usize> {
+        let things = &self.taken.get(p)?.things;
+        let nth = (things.iter()).position(|one| one.item == *item && one.body == *body)?;
+        Some(self.first[p] + nth)
+    }
+
+    /// The place of the thing `item`, and the thing.
+    fn thing(&self, item: usize) -> (usize, &Thing) {
+        let place = self.first.partition_point(|first| *first <= item) - 1;
+        (place, &self.taken[place].things[item - self.first[place]])
     }
 
     /// The boxes of everything at the place `p`.
@@ -870,8 +960,8 @@ impl<'a> Look<'a> {
             .collect()
     }
 
-    /// Whether something at `p` covers something at `q`, seen along `way`.
-    fn covers(&self, way: [f64; 3], p: usize, q: usize) -> bool {
+    /// How wide everything at each place is across `way`.
+    fn across(&self, way: [f64; 3]) -> Vec<Across> {
         // Two directions across the way, along the project's axes where they
         // can.
         let least = (0..3).min_by(|i, j| way[*i].abs().total_cmp(&way[*j].abs()));
@@ -885,25 +975,24 @@ impl<'a> Look<'a> {
             let (j, k) = ((i + 1) % 3, (i + 2) % 3);
             way[j] * u[k] - way[k] * u[j]
         });
-        let spans = |p: usize| -> Vec<[(f64, f64); 2]> {
-            let pose = &self.standing[p].pose;
-            let boxes = self.taken[p].things.iter().flat_map(|one| &one.boxes);
-            let span = |(min, max): &Corners, across: [f64; 3]| {
-                let own = seen_by(pose, across);
-                let start: f64 = (0..3).map(|i| pose.move_mm[i] * across[i]).sum();
-                let ends = (0..3).map(|i| (own[i] * min[i], own[i] * max[i]));
-                ends.fold((start, start), |(low, high), (a, b)| {
-                    (low + a.min(b), high + a.max(b))
-                })
-            };
-            boxes.map(|b| [span(b, u), span(b, v)]).collect()
-        };
-        let (ones, others) = (spans(p), spans(q));
-        ones.iter().any(|one| {
-            others.iter().any(|other| {
-                (one.iter().zip(other)).all(|(a, b)| a.1.min(b.1) - a.0.max(b.0) > COVERS_MM)
+        let places = self.standing.iter().zip(&self.taken);
+        places
+            .map(|(at, taken)| {
+                let own = [u, v].map(|across| {
+                    let start: f64 = (0..3).map(|i| at.pose.move_mm[i] * across[i]).sum();
+                    (start, seen_by(&at.pose, across))
+                });
+                let boxes = taken.things.iter().flat_map(|one| &one.boxes);
+                Across::of(boxes.map(|(min, max)| {
+                    own.map(|(start, own)| {
+                        let ends = (0..3).map(|i| (own[i] * min[i], own[i] * max[i]));
+                        ends.fold((start, start), |(low, high), (a, b)| {
+                            (low + a.min(b), high + a.max(b))
+                        })
+                    })
+                }))
             })
-        })
+            .collect()
     }
 
     /// Whether a tool or a screw at `p` comes near anything at `q`.
@@ -936,72 +1025,29 @@ impl<'a> Look<'a> {
         }
     }
 
-    /// What the worker said to `ask`: None when it was not asked yet. What it
-    /// could not look at is noted, and nothing is in the way there.
-    fn said(&mut self, ask: Ask, p: usize, q: usize) -> Option<Option<Seen>> {
-        self.asked.insert(ask.key.clone());
-        let said = match self.answers.get(&ask.key) {
-            None => {
-                let Some(err) = self.trouble.at(&ask.key) else {
-                    self.open.push(ask);
-                    return None;
-                };
-                self.failed.insert((p, q), err.message.clone());
-                None
-            }
-            Some(Ok(seen)) => {
-                if let Some(why) = seen.failed() {
-                    self.failed.insert((p, q), why.to_string());
-                }
-                Some(seen)
-            }
-            Some(Err(failed)) => {
-                self.failed.insert((p, q), failed.err.message.clone());
-                None
-            }
-        };
-        Some(said)
-    }
-
-    /// The batteries among the bought components, by number (F-406).
-    fn batteries(&self, state: &ProjectState) -> Vec<usize> {
-        let at = self.standing.iter().enumerate();
-        at.flat_map(|(p, at)| {
-            let part = state.placement(&at.place).map(|at| at.part.as_str());
-            let own = part.into_iter().flat_map(|part| batteries_in(state, part));
-            own.filter_map(move |feature| self.number(p, &Some(feature), &None))
-        })
-        .collect()
-    }
-
-    /// What became of each of the `batteries`.
-    fn come_out(
-        &self,
-        batteries: &[usize],
-        alone: &[apart::Alone],
-        solids: &BTreeMap<String, Arc<Solid>>,
-    ) -> Vec<ComesOut> {
-        let each = batteries.iter().zip(alone);
+    /// What became of each battery.
+    fn come_out(&self, alone: &[apart::Alone]) -> Vec<ComesOut> {
+        let each = self.batteries.iter().zip(alone);
         each.map(|(item, alone)| ComesOut {
-            what: self.side(*item, solids),
+            what: self.side(*item),
             way: alone.way.map(|way| self.ways[way]),
-            by: alone.by.iter().map(|by| self.side(*by, solids)).collect(),
+            by: alone.by.iter().map(|by| self.side(*by)).collect(),
         })
         .collect()
     }
 
-    fn at_place(&self, place: usize, solids: &BTreeMap<String, Arc<Solid>>) -> AtPlace {
+    fn at_place(&self, place: usize) -> AtPlace {
         let standing = &self.standing[place];
         AtPlace {
             place: standing.place.clone(),
-            part: solids[&standing.solid].part.clone(),
+            part: self.solids[&standing.solid].part.clone(),
         }
     }
 
     /// The thing `item` in the words of the project.
-    fn side(&self, item: usize, solids: &BTreeMap<String, Arc<Solid>>) -> Side {
+    fn side(&self, item: usize) -> Side {
         let (place, thing) = self.thing(item);
-        let AtPlace { place, part } = self.at_place(place, solids);
+        let AtPlace { place, part } = self.at_place(place);
         Side {
             place,
             part,
@@ -1012,9 +1058,9 @@ impl<'a> Look<'a> {
     }
 
     /// What the search came to, in the words of the project.
-    fn order(&self, out: &Apart, solids: &BTreeMap<String, Arc<Solid>>) -> AssemblyOrder {
-        let at = |place: usize| self.at_place(place, solids);
-        let side = |item: usize| self.side(item, solids);
+    fn order(&self, out: &Apart, alone: &[apart::Alone]) -> AssemblyOrder {
+        let at = |place: usize| self.at_place(place);
+        let side = |item: usize| self.side(item);
         let findings = out.findings.iter().map(|found| {
             let (kind, what) = match found.stuck {
                 Stuck::Insert(item) => (NoWay::Insert, side(item)),
@@ -1078,13 +1124,20 @@ impl<'a> Look<'a> {
             part_count: (self.taken.iter())
                 .filter(|one| !one.things.is_empty())
                 .count(),
-            ..AssemblyOrder::default()
+            batteries: self.come_out(alone),
+            not_looked_at: self.not_looked_at.clone(),
+            left_out: self.left_out.clone(),
+            waits: false,
+            open_count: 0,
         }
     }
 
     /// The places that could not be looked at, and why.
-    fn not_seen(&self) -> impl Iterator<Item = NotCompared> {
-        self.failed.iter().map(|((p, q), why)| {
+    fn not_seen(
+        &self,
+        failed: &BTreeMap<(usize, usize), String>,
+    ) -> impl Iterator<Item = NotCompared> {
+        failed.iter().map(|((p, q), why)| {
             let mut places = vec![
                 self.standing[*p].place.clone(),
                 self.standing[*q].place.clone(),
@@ -1098,36 +1151,124 @@ impl<'a> Look<'a> {
     }
 }
 
+/// From where to where something reaches, in two directions across a way.
+type Span = [(f64, f64); 2];
+
+/// How wide what stands at a place is across a way: each box, and all of
+/// them together.
+struct Across {
+    boxes: Vec<Span>,
+    whole: Option<Span>,
+}
+
+impl Across {
+    fn of(boxes: impl Iterator<Item = Span>) -> Self {
+        let boxes: Vec<Span> = boxes.collect();
+        let whole = boxes
+            .iter()
+            .copied()
+            .reduce(|a, b| std::array::from_fn(|i| (a[i].0.min(b[i].0), a[i].1.max(b[i].1))));
+        Self { boxes, whole }
+    }
+
+    /// Whether something of this covers something of `other`, seen along the
+    /// way.
+    fn covers(&self, other: &Self) -> bool {
+        let over = |one: &Span, other: &Span| {
+            (one.iter().zip(other)).all(|(a, b)| a.1.min(b.1) - a.0.max(b.0) > COVERS_MM)
+        };
+        let whole = self.whole.zip(other.whole);
+        whole.is_some_and(|(one, all)| {
+            let near = |one: &&Span| over(one, &all);
+            over(&one, &all)
+                && (self.boxes.iter().filter(near))
+                    .any(|one| other.boxes.iter().any(|other| over(one, other)))
+        })
+    }
+}
+
+/// The assembly, with what the worker said of it.
+struct Look<'a> {
+    at: &'a Assembly,
+    answers: &'a mut Answers<Seen>,
+    trouble: &'a Trouble,
+    open: &'a mut Vec<Ask>,
+    asked: &'a mut BTreeSet<String>,
+    failed: &'a mut BTreeMap<(usize, usize), String>,
+    /// What is how wide across the way asked about last.
+    seen_along: Option<(usize, Vec<Across>)>,
+}
+
+impl Look<'_> {
+    /// Whether something at `p` covers something at `q`, seen along `way`.
+    fn covers(&mut self, way: usize, p: usize, q: usize) -> bool {
+        let across = match self.seen_along.take() {
+            Some((of, across)) if of == way => across,
+            _ => self.at.across(self.at.ways[way]),
+        };
+        let (_, across) = self.seen_along.insert((way, across));
+        across[p].covers(&across[q])
+    }
+
+    /// What the worker said to `ask`: None when it was not asked yet. What it
+    /// could not look at is noted, and nothing is in the way there.
+    fn said(&mut self, ask: Ask, p: usize, q: usize) -> Option<Option<Seen>> {
+        self.asked.insert(ask.key.clone());
+        let said = match self.answers.get(&ask.key) {
+            None => {
+                let Some(err) = self.trouble.at(&ask.key) else {
+                    self.open.push(ask);
+                    return None;
+                };
+                self.failed.insert((p, q), err.message.clone());
+                None
+            }
+            Some(Ok(seen)) => {
+                if let Some(why) = seen.failed() {
+                    self.failed.insert((p, q), why.to_string());
+                }
+                Some(seen)
+            }
+            Some(Err(failed)) => {
+                self.failed.insert((p, q), failed.err.message.clone());
+                None
+            }
+        };
+        Some(said)
+    }
+}
+
 /// Why an answer is of no use that names what the rebuild did not.
 const UNKNOWN: &str = "the geometry worker names a thing the part does not have";
 
 impl Ways for Look<'_> {
     fn stops(&mut self, way: usize, p: usize, q: usize) -> Option<Vec<(usize, usize)>> {
         let alone = p == q;
-        if (alone && self.taken[p].things.len() < 2)
-            || (!alone && !self.covers(self.ways[way], p, q))
-        {
+        if (alone && self.at.taken[p].things.len() < 2) || (!alone && !self.covers(way, p, q)) {
             return Some(Vec::new());
         }
         // What stops the one on its way is stopped by it on the way back, so
         // one question is enough for both.
-        let seen = seen_by(&self.standing[p].pose, self.ways[way]);
+        let seen = seen_by(&self.at.standing[p].pose, self.at.ways[way]);
         let along = one_sided(seen);
         let back = !same(&along, &seen);
-        let ask = self.ask(p, q, Some(along));
+        let ask = self.at.ask(p, q, Some(along));
         let Some(Seen::Along { found, .. }) = self.said(ask, p, q)? else {
             return Some(Vec::new());
         };
         let mut out = Vec::new();
         for one in found {
-            let ends =
-                (self.number(p, &one.a, &one.a_body)).zip(self.number(q, &one.b, &one.b_body));
+            let ends = (self.at.number(p, &one.a, &one.a_body)).zip(self.at.number(
+                q,
+                &one.b,
+                &one.b_body,
+            ));
             let Some((a, b)) = ends else {
                 self.failed.insert((p, q), UNKNOWN.into());
                 continue;
             };
             // A component of several solids is one thing.
-            if a == b || self.overlaps.contains(&(a, b)) {
+            if a == b || self.at.overlaps.contains(&(a, b)) {
                 continue;
             }
             let (stops_a, stops_b) = if back {
@@ -1143,24 +1284,24 @@ impl Ways for Look<'_> {
 
     fn fastened(&mut self, p: usize, q: usize) -> Option<Fastened> {
         let asks = if p == q {
-            self.taken[p].things.iter().any(|one| one.tool.is_some())
+            self.at.taken[p].things.iter().any(|one| one.tool.is_some())
         } else {
-            self.fastens(p, q) || self.fastens(q, p)
+            self.at.fastens(p, q) || self.at.fastens(q, p)
         };
         if !asks {
             return Some(Fastened::default());
         }
-        let ask = self.ask(p, q, None);
+        let ask = self.at.ask(p, q, None);
         let Some(Seen::Tools { reach, holds, .. }) = self.said(ask, p, q)? else {
             return Some(Fastened::default());
         };
         let mut out = Fastened::default();
-        let pose = &self.standing[p].pose;
+        let pose = &self.at.standing[p].pose;
         for one in reach {
             let mut blocked = one.blocked;
             blocked.at_mm = pose.apply(blocked.at_mm);
             match self.ends(p, q, one.of, one.item, &one.by, &one.by_body) {
-                Some((tool, by)) if !self.overlaps.contains(&(tool, by)) => {
+                Some((tool, by)) if !self.at.overlaps.contains(&(tool, by)) => {
                     out.reach.push((tool, by, blocked));
                 }
                 Some(_) => {}
@@ -1197,7 +1338,8 @@ impl Look<'_> {
             apart::Of::A => (p, q),
             apart::Of::B => (q, p),
         };
-        self.number(own, &Some(item), &None)
-            .zip(self.number(other, by, by_body))
+        self.at
+            .number(own, &Some(item), &None)
+            .zip(self.at.number(other, by, by_body))
     }
 }

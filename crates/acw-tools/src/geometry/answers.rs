@@ -32,6 +32,10 @@ impl<T: Clone> Answers<T> {
         self.kept.get(key)
     }
 
+    pub(super) fn has(&self, key: &str) -> bool {
+        self.kept.has(key)
+    }
+
     /// Makes room for the answers to `asked` questions, and those before.
     pub(super) fn make_room(&mut self, asked: usize) {
         self.room = self.room.max(4 * asked);

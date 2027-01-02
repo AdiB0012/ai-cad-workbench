@@ -174,8 +174,9 @@ AROUND = 12
 FASTENERS = ("screw", "nut", "heat_insert", "bearing", "shaft")
 
 # How many prepared parts are kept, the one used longest ago going first: a
-# part that moves is compared again with the ones round it.
-PREPARED = 64
+# part that moves is compared again with the ones round it. An assembly with
+# more parts than that would prepare them again for every few questions.
+PREPARED = 256
 
 # The part of a face's name that is the item's: `screws[a]` of
 # `screws[a].shank`, with the copy in front of a pattern's.
@@ -216,8 +217,9 @@ class Item:
     pieces: list[TopoDS_Shape] = field(default_factory=list)
     # A screw or another standard part, which a zone does not mind.
     fastener: bool = False
-    # Its triangles, once `motion` has made them.
+    # Its triangles, once `motion` has made them, and as `apart` sees them.
     skin: Any = None
+    triangles: Any = None
 
     @property
     def bought(self) -> bool:

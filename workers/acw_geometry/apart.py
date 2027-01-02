@@ -23,7 +23,9 @@ and where it ends. One stops the other where it ends further along than the
 other begins. What covers fewer than `SPOTS` points in a row does not count:
 two things that slide along each other, a press fit or a lip of up to 0.4 mm
 are no obstacle, and one that is 0.6 mm wide always is. A mesh strays from
-its surface by at most 0.1 mm, which the same rule takes in.
+its surface by at most 0.1 mm, which the same rule takes in, and so it does a
+face that small which the kernel finds no triangles for, as the sliver where
+two lofts nearly meet.
 
 A snap hook bends out of the way, so its arm stops nothing, and nor does the
 ridge of a sliding joint that clicks in between two parts. A heat insert is
@@ -45,11 +47,13 @@ from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepGProp import BRepGProp
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+from OCP.GProp import GProp_GProps
 from OCP.gp import gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.Standard import Standard_Failure
 from OCP.TopLoc import TopLoc_Location
-from OCP.TopoDS import TopoDS_Shape
+from OCP.TopoDS import TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.bounds import box_of
 from acw_geometry.collide import ITEM, Item, _built, _held, _items, _length, _solid
@@ -66,6 +70,10 @@ SPOTS = 3
 # How much further one item ends than the other begins before it is in its
 # way (mm): two faces that lie on each other are not.
 DEEP_MM = 0.2
+
+# The widest face that may be without a mesh (mm): what is that narrow covers
+# fewer spots.
+NARROW_MM = (SPOTS - 1) * STEP_MM
 
 # How many grid points are worked out at once, so the memory stays small.
 CHUNK = 2_000_000
@@ -140,12 +148,13 @@ def apart(params: dict[str, Any]) -> dict[str, Any]:
 class _Thing:
     """An item of a part, with what this method needs of it."""
 
-    def __init__(self, item: Item, tools: dict[str, Any], hooks: set[str], kinds: dict[str, str]) -> None:
+    def __init__(self, part: str, item: Item, tools: dict[str, Any], hooks: set[str],
+                 kinds: dict[str, str]) -> None:
+        self.part = part
         self.item = item
         self.bars: list[dict[str, float]] = []
         self.kind = None
         self._hooks = hooks
-        self._mesh: Array | None = None
         if item.bought:
             found = ITEM.match(f"{item.name}.")
             feature = found[2] if found else str(item.name)
@@ -158,30 +167,51 @@ class _Thing:
 
     def mesh(self) -> Array:
         """Its triangles, one row of three corners each, without the arms of
-        what bends out of the way."""
-        if self._mesh is None:
+        what bends out of the way. They stay with the item, which is asked
+        about along hundreds of ways."""
+        if self.item.triangles is None:
             found = [np.empty((0, 3, 3))]
             for face, name in zip(self.item.faces, self.item.called, strict=True):
                 if name is not None and (of := ITEM.match(name)) and of[2] in self._hooks:
                     continue
-                location = TopLoc_Location()
-                mesh = BRep_Tool.Triangulation_s(face, location)
-                if mesh is None:
-                    raise QueryError("KERNEL_FAILED", "a face of it has no mesh")
-                stands = location.Transformation()
-                points = [mesh.Node(n).Transformed(stands) for n in range(1, mesh.NbNodes() + 1)]
-                corners = np.array([[p.X(), p.Y(), p.Z()] for p in points])
-                index = np.array([mesh.Triangle(n).Get() for n in range(1, mesh.NbTriangles() + 1)])
-                found.append(corners[index - 1])
-            self._mesh = np.concatenate(found)
-        return self._mesh
+                triangles = _triangles(face)
+                if triangles is not None:
+                    found.append(triangles)
+                elif _width(face) > NARROW_MM:
+                    which = f"the face {name}" if name is not None else "a face"
+                    raise QueryError("KERNEL_FAILED", f"{which} of {self.part} has no mesh")
+            self.item.triangles = np.concatenate(found)
+        mesh: Array = self.item.triangles
+        return mesh
+
+
+def _triangles(face: TopoDS_Face) -> Array | None:
+    """The corners of the triangles of `face`, or None where it has no mesh."""
+    location = TopLoc_Location()
+    mesh = BRep_Tool.Triangulation_s(face, location)
+    if mesh is None:
+        return None
+    stands = location.Transformation()
+    points = [mesh.Node(n).Transformed(stands) for n in range(1, mesh.NbNodes() + 1)]
+    corners = np.array([[p.X(), p.Y(), p.Z()] for p in points])
+    index = [mesh.Triangle(n).Get() for n in range(1, mesh.NbTriangles() + 1)]
+    return corners[np.array(index, dtype=int).reshape(-1, 3) - 1]
+
+
+def _width(face: TopoDS_Face) -> float:
+    """How wide `face` is at most, on the whole: as a square or a disc that is
+    as large for how long it is round. A long strip is half as wide."""
+    inside, around = GProp_GProps(), GProp_GProps()
+    BRepGProp.SurfaceProperties_s(face, inside)
+    BRepGProp.LinearProperties_s(face, around)
+    return 4.0 * inside.Mass() / around.Mass() if around.Mass() > 0 else 0.0
 
 
 def _things(part: dict[str, Any]) -> list[_Thing]:
     hooks = {f["id"] for f in part["features"]
              if (f["type"] == "snap_fit" and f.get("end") == "hook") or f.get("springs", False)}
     kinds = {f["id"]: f.get("kind", f["type"]) for f in part["features"]}
-    return [_Thing(item, part.get("tools", {}), hooks, kinds) for item in _items(part)]
+    return [_Thing(part["part"], item, part.get("tools", {}), hooks, kinds) for item in _items(part)]
 
 
 def _couples(ones: list[_Thing], others: list[_Thing] | None) -> Iterator[tuple[_Thing, _Thing]]:

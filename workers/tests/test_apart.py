@@ -7,9 +7,11 @@ from __future__ import annotations
 import io
 import json
 import math
+import re
 from typing import Any
 
 import pytest
+from build123d import Face, ThreePointArc, Wire
 from test_component import MOTOR, component
 from test_holes_patterns import circle, hole
 from test_rebuild import extrude, part, plate, rect, sketch
@@ -17,7 +19,8 @@ from test_snap_fits import LENGTH, THICK, UNDERCUT, WIDTH, hook
 from test_standard import M3, M3_INSERT, standard
 
 from acw_geometry import frame
-from acw_geometry.apart import apart, request
+from acw_geometry.apart import NARROW_MM, _triangles, _width, apart, request
+from acw_geometry.collide import forget
 from acw_geometry.server import INVALID_PARAMS, REBUILD_FAILED, Kernel, serve
 
 Features = list[dict[str, Any]]
@@ -235,6 +238,47 @@ def test_an_iron_needs_its_room_over_the_insert() -> None:
     (one,) = melted(*wall, *roof)["reach"]
     assert (one["item"], one["by_body"]) == ("i[a]", "main")
     assert one["free_mm"] == pytest.approx(25.0)
+
+
+def test_only_a_wide_face_without_a_mesh_keeps_a_part_from_being_looked_at(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The kernel's mesher leaves a face out now and then, as the sliver where
+    two lofts nearly meet. What is narrower than what counts is no reason to
+    say nothing. For a wider one, the answer says which face it is, and of
+    which of the two parts."""
+    wedge = outline([(0, 0), (40, 0), (40, 0.1), (0, 8)], 30)
+    above = at(z=40.0)
+    whole = stops(wedge, wedge, above, Z)
+    assert whole == (True, False)
+    missing = 0.1
+    monkeypatch.setattr("acw_geometry.apart._triangles", lambda face: (
+        None if abs(_width(face) - 2 * missing * 30 / (missing + 30)) < 1e-6 else _triangles(face)))
+    forget()
+    assert stops(wedge, wedge, above, Z) == whole
+    missing = 8.0
+    forget()
+    (failed,) = ask(part(*ROOF), {**part(*wedge), "part": "hood"}, at=above, along=Z)["failed"]
+    assert re.fullmatch(r"the face \S+ of hood has no mesh", failed["message"])
+
+
+def test_a_long_sliver_is_narrow_and_a_small_square_is_not() -> None:
+    """A crescent 13 mm long that is 0.07 mm wide in its middle covers no three
+    points in a row, and a square of 0.6 mm does."""
+    ends = (-6.5, 0), (6.5, 0)
+    arcs = [ThreePointArc(ends[0], (0, high), ends[1]) for high in (1.0, 1.07)]
+    assert 0.08 < _width(Face(Wire(arcs)).wrapped) < 0.1 < NARROW_MM
+    square = Face(Wire.make_rect(0.6, 0.6)).wrapped
+    assert NARROW_MM < _width(square) == pytest.approx(0.6)
+
+
+def test_an_item_is_read_once_however_often_it_is_asked_about(monkeypatch: pytest.MonkeyPatch) -> None:
+    read = []
+    monkeypatch.setattr("acw_geometry.apart._triangles",
+                        lambda face: read.append(face) or _triangles(face))
+    forget()
+    for way in (X, Y, Z):
+        ask(part(*plate()), part(*ROOF), at=at(z=60.0), along=way)
+    assert len(read) == 12
 
 
 def test_what_cannot_be_looked_at_stops_nothing_else() -> None:

@@ -148,6 +148,12 @@ const RESYNC_TRIES = 3;
  */
 const PATCH_WAIT_MS = 250;
 
+/**
+ * What the user tells the assistant that starts no turn, so the selection does
+ * not go with it. Each may wait for a tool call or a rebuild.
+ */
+const DECISIONS = new Set<string>(['chat_confirm', 'chat_accept', 'chat_reject', 'chat_run_accept']);
+
 /** Every part in its place: no joint is moved. */
 const IN_PLACE: JointsMoved = { positions: {}, poses: {} };
 
@@ -403,6 +409,8 @@ export class CoreState {
   private syncing: Promise<void> | null = null;
   /** Commands go to the core one after another (see {@link run}). */
   private queue: Promise<unknown> = Promise.resolve();
+  /** What the next click waits for, beside the queue (see {@link pick}). */
+  private picks: Promise<unknown> = Promise.resolve();
   /** How often the user told the assistant something: `telling` is about the last time. */
   private told = 0;
   /** What the window asked the core to keep of the panels, one after another. */
@@ -644,8 +652,19 @@ export class CoreState {
     command: C,
     args?: Commands[C]['args'] | (() => Commands[C]['args']),
   ): Promise<Commands[C]['result'] | null> {
+    const sent = this.changeAfter(this.queue, command, args);
+    this.queue = sent;
+    return sent;
+  }
+
+  /** Sends a {@link change} once `before` is done. */
+  private changeAfter<C extends ChangeCommand>(
+    before: Promise<unknown>,
+    command: C,
+    args?: Commands[C]['args'] | (() => Commands[C]['args']),
+  ): Promise<Commands[C]['result'] | null> {
     this.pending += 1;
-    const sent = this.queue.then(async () => {
+    return before.then(async () => {
       try {
         const answer = await this.core.invoke(command, typeof args === 'function' ? args() : args);
         this.failure = null;
@@ -658,8 +677,6 @@ export class CoreState {
         this.pending -= 1;
       }
     });
-    this.queue = sent;
-    return sent;
   }
 
   /**
@@ -1100,16 +1117,25 @@ export class CoreState {
   selectTarget(target: SelectTarget, add: boolean): Promise<boolean> {
     this.latest = 'selection';
     this.pickedLast = {};
-    return this.pick(this.run('selection_set', { target, add }));
+    return this.pick('selection_set', { target, add });
   }
 
   /** Selects nothing. */
   clearSelection(): Promise<boolean> {
-    return this.pick(this.run('selection_clear'));
+    return this.pick('selection_clear');
   }
 
-  /** Keeps `sent` as the click under way until the core has answered it. */
-  private pick(sent: Promise<boolean>): Promise<boolean> {
+  /**
+   * Sends a click. It skips the queue, since the core answers it while a
+   * command runs, such as the assistant's Verify of a whole car (NF-05). It
+   * waits for earlier clicks and for what the user told the assistant, which
+   * goes with what was selected then (see {@link tell}). What is sent after
+   * it, such as a message, waits for it and so goes with what it selects.
+   */
+  private pick<C extends 'selection_set' | 'selection_clear'>(command: C, args?: Commands[C]['args']): Promise<boolean> {
+    const sent = this.changeAfter(this.picks, command, args).then((answer) => answer !== null);
+    this.picks = sent;
+    this.queue = Promise.all([this.queue, sent]);
     this.picking = sent;
     void sent.then(() => {
       if (this.picking === sent) this.picking = null;
@@ -1279,7 +1305,7 @@ export class CoreState {
   /**
    * Stops the turn under way, also a tool call it runs or a click it waits
    * for; what it said stays (F-309, F-209). It skips the queue: a command
-   * sent before it, such as a selection, waits in the core while the turn's
+   * sent before it, such as an undo, waits in the core while the turn's
    * tool call runs, and the stop must reach the turn now to end that call.
    * It needs no revision. A second Stop while one is under way sends
    * nothing. Resolves to whether it worked.
@@ -1331,11 +1357,14 @@ export class CoreState {
     const told = (this.told += 1);
     this.telling = 'queued';
     try {
-      return await this.run(command, () => {
+      const sent = this.run(command, () => {
         // A later one still waits behind this one.
         if (told === this.told) this.telling = 'sent';
         return args;
       });
+      // A click from here on is not part of it.
+      if (!DECISIONS.has(command)) this.picks = Promise.all([this.picks, sent]);
+      return await sent;
     } finally {
       if (told === this.told) this.telling = null;
     }

@@ -939,7 +939,8 @@ impl Harness {
                     face,
                     part: Some(mesh.part.clone()),
                 };
-                return self.wb.select(&target, false).map_err(|f| f.detail);
+                let selected = self.wb.sent().select(&target, false, |_| {});
+                return selected.map(|_| ()).map_err(|f| f.detail);
             }
         }
         Err(format!(
