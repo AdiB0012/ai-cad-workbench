@@ -315,6 +315,7 @@ mod tests {
             made_for: None,
             results: Vec::new(),
             accepted: Vec::new(),
+            with_supports: false,
             not_checked: vec![NotChecked {
                 check: Check::MinWall,
                 reason: "the printer has no print settings".into(),
