@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -340,6 +341,37 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             shown.startswith("red: a::adds\n    crates/a/src/lib.rs:9:5:\n    assertion failed: one == two\nThe last "),
             shown,
         )
+
+
+class Ci(unittest.TestCase):
+    """.github/workflows/ci.yml shares the suites out to its jobs."""
+
+    def setUp(self) -> None:
+        text = (run_tests.ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.calls = re.findall(r"run_tests\.py (.+?) --kind (\S+)", text)
+        self.parts = re.findall(r"^ +suites: (.+)$", text, re.M)
+
+    def test_every_kind_runs_but_the_paid_models(self) -> None:
+        kinds = [kind for _, asked in self.calls for kind in asked.split(",")]
+        self.assertEqual(sorted(kinds), sorted(set(run_tests.KINDS) - {"model"}))
+
+    def test_what_one_kernel_job_leaves_out_runs_in_the_other(self) -> None:
+        # The targets as the layers name them, since this test runs without Rust.
+        named = [target(n, ignored=n in run_tests.IGNORED) for layer in run_tests.LAYERS for n in layer.rust]
+        every = {s.name for layer in run_tests.LAYERS for s in run_tests.suites(layer, run_tests.LAYERS, repo(*named))}
+        ran = []
+        for part in self.parts:
+            names, _, skipped = part.partition(" --skip ")
+            layers, _ = run_tests.pick([RELEASE if names == "$LAYERS" else names])
+            self.assertLessEqual({skipped} - {""}, every, "the runner says nothing of a name it does not know")
+            ran += [
+                s.name
+                for layer in layers
+                for s in run_tests.suites(layer, run_tests.LAYERS, repo(*named))
+                if s.kind in run_tests.IN_LAYERS and s.name != skipped
+            ]
+        wanted = [name for name in every if name.startswith(run_tests.IN_LAYERS)]
+        self.assertEqual(sorted(ran), sorted(wanted), "each once, and none left out")
 
 
 class Cloud(unittest.TestCase):

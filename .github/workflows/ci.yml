@@ -62,21 +62,56 @@ jobs:
       - name: Rust suites
         shell: bash
         run: python tools/run_tests.py $LAYERS --kind rust
-      # The kernel suites run through the core and the real geometry worker,
-      # on the Python the installer ships, staged by the runner: on Linux
-      # for each commit, on both systems for a release. Their times, such
-      # as NF-02's rebuild and F-309's stop, go to the run's summary. On
-      # Linux the print time runs in a real slicer too, which the runner
-      # downloads (F-510); on Windows it is left out.
+
+  # The kernel suites run through the core and the real geometry worker, on the
+  # Python the installer ships, staged by the runner: on Linux for each commit,
+  # on both systems for a release. Their times, such as NF-02's rebuild and
+  # F-309's stop, go to the run's summary. On Linux the print time runs in a
+  # real slicer too, which the runner downloads (F-510); on Windows it is left
+  # out.
+  kernel:
+    name: Kernel, ${{ matrix.part }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows too in a release.
+        os: ${{ inputs.release && fromJSON('["ubuntu-24.04", "windows-2025"]') || fromJSON('["ubuntu-24.04"]') }}
+        # The golden layer takes twice as long as all the others together, so
+        # it has a job of its own. The other job leaves out only what that one
+        # runs, so a new layer's suites land there.
+        part: [golden, others]
+        include:
+          - part: golden
+            suites: golden
+          - part: others
+            suites: $LAYERS --skip kernel-golden
+    runs-on: ${{ matrix.os }}
+    # GitHub's slowest machines take 1.6 times as long as its fastest.
+    timeout-minutes: 90
+    env:
+      # As in the Rust job, and the same, or its cache does not fit.
+      CARGO_PROFILE_DEV_DEBUG: ${{ startsWith(matrix.os, 'ubuntu') && '0' || 'full' }}
+      CARGO_PROFILE_TEST_DEBUG: ${{ startsWith(matrix.os, 'ubuntu') && '0' || 'full' }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_LINUX_PACKAGES
+      # The Rust job's cache, by the name of that job, which alone writes it.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust
+          save-if: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
       - name: uv
-        if: runner.os == 'Linux' || inputs.release
         run: python -m pip install --require-hashes --only-binary=":all:" -r workers/build-tools.txt
       - name: Kernel and slicer suites
-        if: runner.os == 'Linux' || inputs.release
         shell: bash
         run: |
           set -eu -o pipefail
-          python tools/run_tests.py $LAYERS --kind kernel,slicer 2>&1 | tee kernel.log
+          python tools/run_tests.py ${{ matrix.suites }} --kind kernel,slicer 2>&1 | tee kernel.log
           { echo "### Times through the core ($RUNNER_OS)"; echo; grep -E "^(NF-02|NF-03|F-309|F-510)" kernel.log || true; } >> "$GITHUB_STEP_SUMMARY"
 
   ui:
@@ -137,7 +172,7 @@ jobs:
 
   installer:
     name: Installer (${{ matrix.os }})
-    needs: [rust, ui, python]
+    needs: [rust, kernel, ui, python]
     # The installers take the longest, so a pull request leaves them to
     # main, to a manual run and to a release.
     if: github.event_name != 'pull_request'
